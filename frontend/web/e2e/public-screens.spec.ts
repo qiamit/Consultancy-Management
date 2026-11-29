@@ -60,8 +60,10 @@ test.describe('Sign-in', () => {
     const errors: string[] = []
     page.on('pageerror', (err) => errors.push(err.message))
     for (const path of ['/home', '/enquiry', '/auth']) {
-      await page.goto(path)
-      await page.waitForLoadState('networkidle')
+      await page.goto(path, { waitUntil: 'load' })
+      // Not 'networkidle': with the placeholder API the app keeps retrying its session calls, so the network
+      // never goes quiet. A short settle is enough for a script error to surface.
+      await page.waitForTimeout(1500)
     }
     expect(errors).toEqual([])
   })
