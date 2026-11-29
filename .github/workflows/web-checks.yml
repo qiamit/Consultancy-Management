@@ -40,8 +40,24 @@ jobs:
       - name: Install
         run: npm ci --no-audit --no-fund
 
-      - name: Typecheck
-        run: npx tsc --noEmit -p tsconfig.app.json
+      # main carries some older type errors (docs/workflow.md: "error count no higher than before"), so the gate is
+      # "no new errors": the PR's count must not exceed main's count, measured with the same compiler.
+      - name: Typecheck (no new errors compared with main)
+        run: |
+          set +e
+          npx tsc --noEmit -p tsconfig.app.json > /tmp/tsc-pr.txt 2>&1
+          PR=$(grep -c 'error TS' /tmp/tsc-pr.txt)
+          git fetch --quiet --depth=1 origin main
+          git worktree add --quiet /tmp/base origin/main
+          ln -s "$PWD/node_modules" /tmp/base/frontend/web/node_modules
+          (cd /tmp/base/frontend/web && npx tsc --noEmit -p tsconfig.app.json > /tmp/tsc-base.txt 2>&1)
+          BASE=$(grep -c 'error TS' /tmp/tsc-base.txt)
+          echo "type errors: main=$BASE  this PR=$PR"
+          if [ "$PR" -gt "$BASE" ]; then
+            echo "::error::This PR adds type errors ($PR vs $BASE on main):"
+            grep 'error TS' /tmp/tsc-pr.txt | grep -vxF -f <(grep 'error TS' /tmp/tsc-base.txt) || true
+            exit 1
+          fi
 
       - name: Build
         run: npx vite build --logLevel error
