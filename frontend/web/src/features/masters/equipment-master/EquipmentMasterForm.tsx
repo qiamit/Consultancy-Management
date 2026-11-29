@@ -23,6 +23,7 @@ import {
   limsFullscreenDialogClass,
 } from '@/lib/limsThemeUi'
 import { cn, formatDate, isCalibrationOverdue } from '@/lib/utils'
+import { evaluateFormula } from '@/lib/recordFormula'
 import { MeasurementUnitSelect } from '@/features/masters/measurement-units/MeasurementUnitSelect'
 import {
   FilterCombobox,
@@ -124,15 +125,18 @@ function emptyIntermediateCheckReading(): IntermediateCheckReading {
 const DEFAULT_INTERMEDIATE_TEMPERATURE = '27'
 const DEFAULT_INTERMEDIATE_HUMIDITY = '65'
 
+/**
+ * Quick Calculator: digits and + - * / . only, evaluated by the app's own formula parser (lib/recordFormula),
+ * never by `new Function` / eval, so the page can run under a strict Content-Security-Policy.
+ */
 function safeEvaluate(expr: string): string {
   const sanitized = expr.replace(/\s+/g, '')
   if (!/^[-+*/.0-9]+$/.test(sanitized)) {
     return 'Error'
   }
   try {
-    const fn = new Function(`return ${sanitized}`)
-    const res = fn()
-    return isFinite(res) ? String(res) : 'Error'
+    const res = evaluateFormula(sanitized, {})
+    return typeof res === 'number' && Number.isFinite(res) ? String(res) : 'Error'
   } catch {
     return 'Error'
   }
