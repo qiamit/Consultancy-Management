@@ -111,7 +111,16 @@ export const APPLICATION_DOCUMENT_COMPONENT_KINDS = [
   APPLICATION_DECLARATION_KIND,
   // Sample rows: batch number for the Test Request / Test Report file names.
   'osl-sample-requirements' as BisPrintDocumentKind,
+  // Technical Staff rows: QCI documents count only while a current staff row points at them.
+  'technical-staff' as BisPrintDocumentKind,
 ]
+
+/** QCI document kinds and the Technical Staff row key that holds each file's storage path. */
+const STAFF_FILE_KEYS: Record<string, string> = {
+  'technical-staff-appointment': 'appointmentLetterStoragePath',
+  'technical-staff-education-certificate': 'educationCertificateStoragePath',
+  'technical-staff-photo': 'photoStoragePath',
+}
 
 export function buildApplicationDocumentRows(
   row: BisProjectRow,
@@ -156,7 +165,24 @@ export function buildApplicationDocumentRows(
     const declarationText = JSON.stringify(payloads[APPLICATION_DECLARATION_KIND] ?? {})
     // The same file uploaded twice for the same document (e.g. the consent letter on Step 1 and Step 5) shows once.
     const seenFiles = new Set<string>()
+    // QCI documents: a removed or replaced staff member's old uploads stay in storage but are not listed.
+    const staffLoaded = Object.prototype.hasOwnProperty.call(payloads, 'technical-staff')
+    const staffRows = Array.isArray(payloads['technical-staff']?.rows) ? (payloads['technical-staff']!.rows as Rec[]) : []
+    // A legal document kept in Client Master and also uploaded to the application earlier (same name) shows once,
+    // from Client Master (those files come first in the list).
+    const legalKey = (file: PreviewFile) =>
+      file.doc_kind === 'legal' || file.doc_kind === 'client-legal'
+        ? `legal|${(file.title?.trim() || file.file_name).replace(/\.[a-z0-9]+$/i, '').trim().toLowerCase()}`
+        : ''
+    const seenLegal = new Set<string>()
     files.forEach((file) => {
+      const staffKey = STAFF_FILE_KEYS[file.doc_kind]
+      if (staffKey && staffLoaded && !staffRows.some((sr) => String(sr[staffKey] ?? '').trim() === file.storage_path)) return
+      const lk = legalKey(file)
+      if (lk) {
+        if (seenLegal.has(lk)) return
+        seenLegal.add(lk)
+      }
       // Test Request / Test Report uploads count only while a current sample row points at them (old uploads stay hidden).
       const sampleKey = SAMPLE_FILE_KEYS[file.doc_kind]
       if (sampleKey && !samples.some((sr) => String(sr[sampleKey] ?? '').trim() === file.storage_path)) return
