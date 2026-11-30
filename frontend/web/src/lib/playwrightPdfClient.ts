@@ -75,7 +75,12 @@ const MAP_TILE_URL = /https:\/\/mt[0-3]\.google\.com\/vt\/[^"'\s)]+/g
 const MAP_TILE_TIMEOUT_MS = 10_000
 const MAP_TILE_PARALLEL = 6
 
+/** One retry: a single failed request left a blank square in the printed map. */
 async function tileAsDataUrl(url: string): Promise<string | null> {
+  return (await tileAsDataUrlOnce(url)) ?? (await tileAsDataUrlOnce(url))
+}
+
+async function tileAsDataUrlOnce(url: string): Promise<string | null> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(MAP_TILE_TIMEOUT_MS) })
     if (!res.ok) return null
