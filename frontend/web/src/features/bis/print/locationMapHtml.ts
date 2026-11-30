@@ -1,6 +1,7 @@
 import type { BisPrintData } from './loadBisPrintData'
 import { printSignatoryDefaults } from './loadBisPrintData'
 import { escapeHtml as esc } from './openPrintHtml'
+import { inlineMapTiles } from '@/lib/playwrightPdfClient'
 import {
   applicantContextFromPrintData,
   applicationNoDisplay,
@@ -59,7 +60,9 @@ function buildBody(data: LocationMapData): string {
   )
 
   const mapImage = data.routeMapSvg.trim()
-    ? `<div class="loc-map-wrap">${data.routeMapSvg}</div>`
+    ? // data-fit-shrink: the page-splitting step shrinks the map (to 60 mm at least) before it would move the
+      // declaration and signature to a second page — the Location Map always prints on one page (owner, 30 Nov 2026).
+      `<div class="loc-map-wrap" data-fit-shrink="227">${data.routeMapSvg}</div>`
     : `<div class="loc-map-placeholder">
          Location map coordinates / route sketch not yet attached.<br/>
          From: ${valueOrBlank(data.firmLatitude)}, ${valueOrBlank(data.firmLongitude)}
@@ -136,6 +139,8 @@ const STYLES = `
   }
   .loc-map-wrap { margin: 10px 0 4px; text-align: center; border: 1.25px solid #000; background: #fff; }
   .loc-map-wrap svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+  .loc-map-wrap.pd-fit-shrunk { box-sizing: border-box; overflow: hidden; }
+  .loc-map-wrap.pd-fit-shrunk svg { width: 100%; height: 100%; max-height: 100%; }
   .cmpf-sign-right { margin-top: 14px; text-align: right; }
   .cmpf-sign-right .pd-signatory { text-align: right; margin-left: auto; }
 `
@@ -212,8 +217,16 @@ export function locationMapDataFromPrintData(printData: BisPrintData): LocationM
   }
 }
 
-/** Fetch OSRM driving geometry and rebuild print SVG with From → To road route. */
+/** Road route (when both points are known) and the map tiles embedded, ready for Preview, Print, PDF and Word. */
 export async function enrichLocationMapRoute(data: LocationMapData): Promise<LocationMapData> {
+  const routed = await withDrivingRoute(data)
+  // Tiles as data images in every output: linked tiles loaded only when the page opened, so a print that started
+  // first showed a blank map (owner, 30 Nov 2026).
+  return { ...routed, routeMapSvg: await inlineMapTiles(routed.routeMapSvg) }
+}
+
+/** Fetch OSRM driving geometry and rebuild print SVG with From → To road route. */
+async function withDrivingRoute(data: LocationMapData): Promise<LocationMapData> {
   const firmOk = isValidLatLng(data.firmLatitude, data.firmLongitude)
   const bisOk = isValidLatLng(data.bisLatitude, data.bisLongitude)
   if (!firmOk || !bisOk) return data

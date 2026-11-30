@@ -177,8 +177,32 @@ export function paginateSheetsIn(doc: Document): void {
     }
     return next
   }
+  /**
+   * Blocks marked data-fit-shrink="<min px>" (the Location Map) give up height before anything moves to a new
+   * page: a sheet that overflows a little stays one page, with its signature.
+   */
+  function fitShrink(sheet: HTMLElement): void {
+    const blocks = Array.prototype.slice.call(sheet.querySelectorAll('[data-fit-shrink]')) as HTMLElement[]
+    if (!blocks.length) return
+    const kids = flowChildren(sheet)
+    const last = kids[kids.length - 1]
+    if (!last) return
+    let over = contentBottom(last, sheet) - (limitOf(sheet) - 4)
+    blocks.forEach(function (el) {
+      if (over <= 0) return
+      const min = parseFloat(el.getAttribute('data-fit-shrink') || '0') || 0
+      const h = el.offsetHeight
+      const next = Math.max(min, Math.floor(h - over))
+      if (next >= h) return
+      el.style.boxSizing = 'border-box'
+      el.style.height = next + 'px'
+      el.classList.add('pd-fit-shrunk')
+      over -= h - next
+    })
+  }
   const originals = Array.prototype.slice.call(doc.querySelectorAll(SHEETS)) as HTMLElement[]
   originals.forEach(function (sheet) {
+    fitShrink(sheet)
     const pageNum = Array.prototype.find.call(sheet.children, function (k: Element) { return k.classList.contains('pd-page-num') }) as HTMLElement | undefined
     const created: HTMLElement[] = []
     let current: HTMLElement | null = sheet
