@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Calendar, FileText, Laptop, Plus, Replace, Sparkles, Trash2 } from 'lucide-react'
+import { Calendar, Plus, Replace, Sparkles, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -8,13 +8,17 @@ import { RemoteLookupCombobox } from '@/features/bis/shared/RemoteLookupCombobox
 import { searchLaboratoryMasterOptions } from '@/features/masters/laboratories/laboratoriesApi'
 import { limsFieldAddBtnClass, limsFieldClass, limsOutlineBtnClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { ProductManualPickerDialog } from './ProductManualPickerDialog'
+import { Cmpf311GenerateDialog } from './Cmpf311GenerateDialog'
 import {
   downloadCmpf311MasterFile,
   generateCmpf311Section,
   loadCmpf311MasterData,
   type Cmpf311MasterFileOption,
   type Cmpf311GenerateTarget,
+  type Cmpf311SitOptions,
+  cmpf311RemarkForEquipment,
+  isCmpf311AutoRemark,
   type Cmpf311ModulePayload,
   type Cmpf311TestRow,
   extractProductManualText,
@@ -129,7 +133,6 @@ export function Cmpf311ModuleFields({
   isNumber: string
   productTitle: string
 }) {
-  const manualInputRef = useRef<HTMLInputElement | null>(null)
   const [masterData, setMasterData] = useState<{
     isCodeId: string
     productManualNumber: string
@@ -142,6 +145,8 @@ export function Cmpf311ModuleFields({
   const [manualPickerOpen, setManualPickerOpen] = useState(false)
   const [downloadingMasterFileId, setDownloadingMasterFileId] = useState<string | null>(null)
   const [generateTarget, setGenerateTarget] = useState<GenerateTarget>('all')
+  const [generateOpen, setGenerateOpen] = useState(false)
+  const [sitOptions, setSitOptions] = useState<Cmpf311SitOptions>({ noOfSample: '1', frequency: '', arrangement: 'iso-17025', laboratoryName: '', customRemark: '' })
   const [generating, setGenerating] = useState(false)
   const [generatingLabel, setGeneratingLabel] = useState('')
   const [newTestRow, setNewTestRow] = useState<Cmpf311TestRow>(() => emptyCmpf311TestRow())
@@ -255,6 +260,7 @@ export function Cmpf311ModuleFields({
       toast.error('No Product Manual PDF is attached to this IS Code. Add it in IS Code master first.')
       return
     }
+    setGenerateOpen(false)
     setGenerating(true)
     try {
       const manualText = (await Promise.all(manualFiles.map(async ({ fileName, file }) =>
@@ -280,6 +286,7 @@ export function Cmpf311ModuleFields({
             isNumber,
             productTitle,
             manualText,
+            sitOptions: { ...sitOptions, laboratoryName: value.subcontractedLaboratoryName },
           })
           const generatedField = target === 'annexure-c'
             ? { annexureSections: generated.annexureSections }
@@ -305,6 +312,11 @@ export function Cmpf311ModuleFields({
     }
   }
 
+  /** R / S typed in a row: its remark follows (in-house or outside laboratory) unless the remark was typed by hand. */
+  const withEquipment = (row: Cmpf311TestRow, equipment: string): Cmpf311TestRow => {
+    const remark = cmpf311RemarkForEquipment(equipment, { ...sitOptions, laboratoryName: value.subcontractedLaboratoryName })
+    return { ...row, testEquipmentRequirement: equipment, ...(remark && isCmpf311AutoRemark(row.remarks) ? { remarks: remark } : {}) }
+  }
   const patchTestRow = (index: number, key: keyof Cmpf311TestRow, next: string) => {
     patch('testRows', value.testRows.map((row, rowIndex) => rowIndex === index ? { ...row, [key]: next } : row))
   }
@@ -360,93 +372,37 @@ export function Cmpf311ModuleFields({
           </LimsFieldWithAdd>
         </label>
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" size="sm" className={cn(limsOutlineBtnClass, 'h-8')} disabled={disabled || generating} onClick={() => setManualPickerOpen(true)}>
-              Use Another PDF
-            </Button>
-            {/* The chosen PDFs are shown in the picker; no need to list them here. */}
             <span className="min-w-0 flex-1" />
-            <select className={cn(limsFieldClass, 'h-8 w-44')} value={generateTarget} disabled={disabled || generating} onChange={(event) => setGenerateTarget(event.target.value as GenerateTarget)}>
-              <option value="all">All Documents</option>
-              <option value="annexure-c">Annexure C</option>
-              <option value="test-table">SIT Test Table</option>
-              <option value="notes">Notes</option>
-            </select>
-            <Button type="button" size="sm" className="h-8 rounded-none bg-amber-700 text-white hover:bg-amber-800" disabled={disabled || generating || !manualFiles.length} onClick={() => void generate()}>
+            <Button type="button" size="sm" className="h-8 rounded-none bg-amber-700 text-white hover:bg-amber-800" disabled={disabled || generating} onClick={() => setGenerateOpen(true)}>
               <Sparkles className="mr-1.5 h-4 w-4" aria-hidden /> {generating ? `Generating ${generatingLabel}…` : 'Generate'}
             </Button>
             </div>
           </section>
 
-          <Dialog open={manualPickerOpen} onOpenChange={setManualPickerOpen}>
-            <DialogContent className="max-w-xl overflow-hidden rounded-none border border-stone-500 p-0" layer="nested">
-              <DialogHeader className="border-b border-amber-700 bg-stone-900 px-4 py-3 text-left text-white">
-                <DialogTitle className="text-base font-semibold">Choose Product Manual PDFs</DialogTitle>
-              </DialogHeader>
-              <div className="max-h-[55dvh] space-y-2 overflow-y-auto p-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-stone-600">Files in IS Code Master</p>
-                {currentMasterData?.availableFiles.length ? currentMasterData.availableFiles.map((file) => {
-                  const isPdf = file.fileName.toLowerCase().endsWith('.pdf')
-                  const isCurrent = manualFiles.some((selectedFile) => selectedFile.fileId === file.id)
-                  return (
-                    <button
-                      key={file.id}
-                      type="button"
-                      disabled={!isPdf || disabled || generating || downloadingMasterFileId !== null}
-                      onClick={() => void selectMasterFile(file)}
-                      className={cn(
-                        'flex w-full items-center gap-3 border px-3 py-2 text-left text-sm',
-                        isCurrent ? 'border-amber-700 bg-amber-50' : 'border-stone-300 bg-white hover:bg-stone-50',
-                        (!isPdf || disabled || generating || downloadingMasterFileId !== null) && 'cursor-not-allowed opacity-55',
-                      )}
-                    >
-                      <FileText className="h-4 w-4 shrink-0 text-amber-800" aria-hidden />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{file.fileName}</span>
-                        <span className="block text-xs text-stone-500">{file.documentKind}{isPdf ? ' · PDF' : ' · Not a PDF'}</span>
-                      </span>
-                      {downloadingMasterFileId === file.id ? <span className="text-xs text-stone-500">Loading…</span> : null}
-                      <span
-                        role="switch"
-                        aria-checked={isCurrent}
-                        aria-label={`${isCurrent ? 'Selected' : 'Not selected'}: ${file.fileName}`}
-                        className={cn('relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors', isCurrent ? 'border-amber-700 bg-amber-700' : 'border-stone-400 bg-stone-200')}
-                      >
-                        <span className={cn('inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform', isCurrent ? 'translate-x-[18px]' : 'translate-x-0.5')} />
-                      </span>
-                    </button>
-                  )
-                }) : <p className="border border-dashed border-stone-300 p-3 text-sm text-stone-500">{!currentMasterData && isCodeId ? 'Loading IS Code Master files…' : 'No files are attached to this IS Code in the master.'}</p>}
-                {manualFiles.length ? <div className="space-y-1 border-t border-stone-200 pt-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-stone-600">Selected PDFs ({manualFiles.length})</p>
-                  {manualFiles.map((file, index) => <div key={`${file.fileName}-${file.fileId ?? index}`} className="flex items-center gap-2 text-sm">
-                    <FileText className="h-4 w-4 shrink-0 text-amber-800" aria-hidden />
-                    <span className="min-w-0 flex-1 truncate" title={file.fileName}>{file.fileName}</span>
-                    <Button type="button" variant="outline" size="sm" className="h-7 rounded-none px-2 text-red-700" disabled={disabled || generating} onClick={() => removeSelectedManual(index)}>Remove</Button>
-                  </div>)}
-                </div> : null}
-                <div className="flex items-center gap-2 border-t border-stone-200 pt-3">
-                  <input
-                    ref={manualInputRef}
-                    type="file"
-                    multiple
-                    accept="application/pdf,.pdf"
-                    className="hidden"
-                    disabled={disabled || generating}
-                    onChange={(event) => {
-                      selectComputerFiles(Array.from(event.target.files ?? []))
-                      event.target.value = ''
-                    }}
-                  />
-                  <Button type="button" variant="outline" className={cn(limsOutlineBtnClass, 'h-9 min-w-0 flex-1 justify-center px-3')} title="Browse Multiple PDF Files from This Computer" disabled={disabled || generating} onClick={() => manualInputRef.current?.click()}>
-                    <Laptop className="mr-2 h-4 w-4" aria-hidden /> Browse
-                  </Button>
-                  <Button type="button" className="h-9 min-w-0 flex-1 rounded-none border border-amber-700 bg-amber-700 px-3 text-white hover:bg-amber-800" disabled={disabled || generating || !manualFiles.length} onClick={() => setManualPickerOpen(false)}>
-                    Use Selected PDFs ({manualFiles.length})
-                  </Button>
-                </div>
-              </div>
-            </DialogContent>
-          </Dialog>
+          <Cmpf311GenerateDialog
+            open={generateOpen}
+            onOpenChange={setGenerateOpen}
+            target={generateTarget}
+            onTargetChange={setGenerateTarget}
+            options={{ ...sitOptions, laboratoryName: value.subcontractedLaboratoryName }}
+            onOptionsChange={setSitOptions}
+            pdfNames={manualFiles.map((file) => file.fileName)}
+            onChoosePdfs={() => setManualPickerOpen(true)}
+            disabled={disabled || generating}
+            onGenerate={() => void generate()}
+          />
+          <ProductManualPickerDialog
+            open={manualPickerOpen}
+            onOpenChange={setManualPickerOpen}
+            isCodeId={isCodeId}
+            masterUploads={(currentMasterData?.availableFiles ?? []).filter((file) => !file.storagePath.startsWith('library:'))}
+            selected={manualFiles}
+            loadingId={downloadingMasterFileId}
+            disabled={disabled || generating}
+            onToggle={(option) => void selectMasterFile(option)}
+            onRemove={removeSelectedManual}
+            onBrowse={selectComputerFiles}
+          />
 
           <div className="flex flex-col gap-2 border-b border-stone-300 sm:flex-row sm:items-start sm:justify-between">
             <nav className="flex flex-wrap gap-2" aria-label="Own SIT Document Sections">
@@ -521,7 +477,7 @@ export function Cmpf311ModuleFields({
                     <td className="border border-stone-300 p-1 align-top"><Cell label="New Clause" editing value={newTestRow.clause} disabled={disabled} onChange={(v) => setNewTestRow({ ...newTestRow, clause: v })} /></td>
                     <td className="border border-stone-300 p-1 align-top"><Cell label="New Requirement" editing left value={newTestRow.requirement} disabled={disabled} onCommit={(v) => setNewTestRow((r) => ({ ...r, requirement: formatCmpf311Requirement(v) }))} onChange={(v) => setNewTestRow({ ...newTestRow, requirement: v })} /></td>
                     <td className="border border-stone-300 p-1 align-top"><Cell label="New Test Method and Clause Number" editing value={[newTestRow.testMethod, newTestRow.testMethodClause].filter(Boolean).join(' — ')} disabled={disabled} onChange={(v) => setNewTestRow({ ...newTestRow, testMethod: v, testMethodClause: '' })} /></td>
-                    <td className="border border-stone-300 p-1 align-top"><Cell label="New Equipment Requirement R or S" editing placeholder="R / S" value={newTestRow.testEquipmentRequirement} disabled={disabled} onChange={(v) => setNewTestRow({ ...newTestRow, testEquipmentRequirement: v })} /></td>
+                    <td className="border border-stone-300 p-1 align-top"><Cell label="New Equipment Requirement R or S" editing placeholder="R / S" value={newTestRow.testEquipmentRequirement} disabled={disabled} onChange={(v) => setNewTestRow(withEquipment(newTestRow, v))} /></td>
                     <td className="border border-stone-300 p-1 align-top"><Cell label="New Number of Samples" editing numeric value={newTestRow.noOfSample} disabled={disabled} onChange={(v) => setNewTestRow({ ...newTestRow, noOfSample: v.replace(/\D/g, '') })} /></td>
                     <td className="border border-stone-300 p-1 align-top"><Cell label="New Frequency" editing value={newTestRow.frequency} disabled={disabled} onChange={(v) => setNewTestRow({ ...newTestRow, frequency: v })} /></td>
                     <td className="border border-stone-300 p-1 align-top"><Cell label="New Remarks" editing value={newTestRow.remarks} disabled={disabled} onChange={(v) => setNewTestRow({ ...newTestRow, remarks: v })} /></td>
@@ -531,7 +487,7 @@ export function Cmpf311ModuleFields({
                     <td className="border border-stone-300 p-1 align-top"><Cell label={`Clause row ${index + 1}`} value={row.clause} disabled={disabled} {...cellEdit(`t-${index}-c`)} onChange={(v) => patchTestRow(index, 'clause', v)} /></td>
                     <td className="border border-stone-300 p-1 align-top"><Cell label={`Requirements row ${index + 1}`} left value={row.requirement} disabled={disabled} {...cellEdit(`t-${index}-r`)} onCommit={(v) => patchTestRow(index, 'requirement', formatCmpf311Requirement(v))} onChange={(v) => patchTestRow(index, 'requirement', v)} /></td>
                     <td className="border border-stone-300 p-1 align-top"><Cell label={`Test method and clause number row ${index + 1}`} value={[row.testMethod, row.testMethodClause].filter(Boolean).join(' — ')} disabled={disabled} {...cellEdit(`t-${index}-m`)} onChange={(v) => patch('testRows', value.testRows.map((item, i) => i === index ? { ...item, testMethod: v, testMethodClause: '' } : item))} /></td>
-                    <td className="border border-stone-300 p-1 align-top"><Cell label={`Test equipments R or S row ${index + 1}`} value={row.testEquipmentRequirement} disabled={disabled} {...cellEdit(`t-${index}-e`)} placeholder="R / S" onChange={(v) => patchTestRow(index, 'testEquipmentRequirement', v)} /></td>
+                    <td className="border border-stone-300 p-1 align-top"><Cell label={`Test equipments R or S row ${index + 1}`} value={row.testEquipmentRequirement} disabled={disabled} {...cellEdit(`t-${index}-e`)} placeholder="R / S" onChange={(v) => patch('testRows', value.testRows.map((item, i) => (i === index ? withEquipment(item, v) : item)))} /></td>
                     <td className="border border-stone-300 p-1 align-top"><Cell label={`Number of samples row ${index + 1}`} numeric value={row.noOfSample} disabled={disabled} {...cellEdit(`t-${index}-n`)} onChange={(v) => patchTestRow(index, 'noOfSample', v.replace(/\D/g, ''))} /></td>
                     <td className="border border-stone-300 p-1 align-top"><Cell label={`Frequency row ${index + 1}`} value={row.frequency} disabled={disabled} {...cellEdit(`t-${index}-f`)} onChange={(v) => patchTestRow(index, 'frequency', v)} /></td>
                     <td className="border border-stone-300 p-1 align-top"><Cell label={`Remarks row ${index + 1}`} value={row.remarks} disabled={disabled} {...cellEdit(`t-${index}-k`)} onChange={(v) => patchTestRow(index, 'remarks', v)} /></td>
