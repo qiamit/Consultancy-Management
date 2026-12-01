@@ -163,13 +163,19 @@ export async function loadAiSourceCatalog(isCodeId: string): Promise<AiSourceCat
   for (let i = 0; i < bases.length; i += 80) {
     const { data } = await supabase
       .from('standard_docs')
-      .select('id, folder, relpath, kind, pages, title, active')
+      // '*': version_status (Withdrawn …) exists only after its release, and a column list naming it would fail before.
+      .select('*')
       .in('folder', bases.slice(i, i + 80))
       .eq('kind', 'Standard')
     libDocs.push(...((data ?? []) as DocRow[]))
   }
+  // A withdrawn standard is never a reference (owner, 1 Dec 2026): the AI does not read it, and a reference the
+  // library holds only withdrawn editions of is left out altogether.
+  const withdrawn = (d: DocRow) => (d as DocRow & { version_status?: string | null }).version_status === 'Withdrawn'
   for (const r of refs.values()) {
-    const inFolder = libDocs.filter((d) => d.folder === r.base && d.active !== false && (d.pages ?? 0) > 0)
+    const all = libDocs.filter((d) => d.folder === r.base && d.active !== false && (d.pages ?? 0) > 0)
+    if (all.length && all.every(withdrawn)) continue
+    const inFolder = all.filter((d) => !withdrawn(d))
     const wanted = r.part ? inFolder.filter((d) => editionOf(d.relpath).part === r.part) : inFolder
     // No Part named: the whole standard (its unparted copy, else every Part).
     const pool = r.part ? wanted : wanted.some((d) => !editionOf(d.relpath).part) ? wanted.filter((d) => !editionOf(d.relpath).part) : wanted

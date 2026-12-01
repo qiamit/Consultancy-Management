@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { limsDarkBarGlowStyle, limsDialogClass, limsOutlineBtnClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import { EMPTY_LIBRARY_FILES, loadIsLibraryFiles, openLibraryFile, type IsLibraryFiles, type LibraryFile } from '@/features/masters/is-codes/isLibraryFiles'
-import { LibraryEmpty, LibraryFileRow, LibraryGroup } from '@/features/masters/is-codes/LibraryFileList'
+import { LibraryEmpty, LibraryFileRow, LibrarySectionRow, LibraryTable, type LibraryAmendments } from '@/features/masters/is-codes/LibraryFileList'
 import { downloadCmpf311MasterFile, type Cmpf311MasterFileOption } from './cmpf311Model'
 
 /** Prefix of an option's id / storage path that is a Standards Library file (same as cmpf311Model). */
@@ -18,15 +18,17 @@ const libraryOption = (file: LibraryFile, documentKind: string): Cmpf311MasterFi
   documentKind,
 })
 
-type Row = { option: Cmpf311MasterFileOption; file: LibraryFile; library: boolean }
+type Row = { option: Cmpf311MasterFileOption; file: LibraryFile; library: boolean; type: string }
 
-const fromLibrary = (files: LibraryFile[], kind: string): Row[] => files.map((f) => ({ option: libraryOption(f, kind), file: f, library: true }))
+const fromLibrary = (files: LibraryFile[], kind: string, type: string): Row[] =>
+  files.map((f) => ({ option: libraryOption(f, kind), file: f, library: true, type }))
 
 /** An IS Code Master upload shown with the same row as a library file (no edition / pages known). */
 const uploadRow = (option: Cmpf311MasterFileOption): Row => ({
   option,
-  file: { relpath: option.storagePath, name: option.fileName, kind: option.documentKind, year: '', pages: null, status: null, supersededBy: null },
+  file: { relpath: option.storagePath, name: option.fileName, base: '', nature: '', amendmentNo: null, includedAmendments: 0, listedAmendments: 0, kind: option.documentKind, year: '', pages: null, status: null, supersededBy: null },
   library: false,
+  type: option.documentKind || 'Uploaded File',
 })
 
 const isPdf = (name: string) => name.toLowerCase().endsWith('.pdf')
@@ -107,26 +109,29 @@ export function ProductManualPickerDialog({
   const error = current?.error ?? null
   const loading = open && !!isCodeId && !current
   const f = current?.data ?? EMPTY_LIBRARY_FILES
-  const groups: Array<{ title: string; empty: string; rows: Row[] }> = [
-    { title: 'Main Standard', empty: 'Not in the Standards Library.', rows: fromLibrary(f.standards, 'Indian Standard') },
-    { title: 'Amendments', empty: 'No Separate Amendment File.', rows: fromLibrary(f.amendments, 'Amendment') },
-    { title: 'Product Manual', empty: 'Not in the Standards Library.', rows: fromLibrary(f.manuals, 'Product Manual') },
+  const groups: Array<{ type: string; empty: string; rows: Row[] }> = [
+    { type: 'Main Standard', empty: 'Not in the Standards Library.', rows: fromLibrary(f.standards, 'Indian Standard', 'Main Standard') },
+    { type: 'Product Manual', empty: 'Not in the Standards Library.', rows: fromLibrary(f.manuals, 'Product Manual', 'Product Manual') },
   ]
-  if (masterUploads.length) {
-    groups.push({
-      title: 'Uploaded to IS Code Master',
-      empty: '',
-      rows: masterUploads.map(uploadRow),
-    })
-  }
+  const uploads = masterUploads.map(uploadRow)
   const selectedIds = new Set(selected.map((s) => s.fileId).filter(Boolean))
+  // Amendments open under the Main Standard's row (Amendments column → View), ticked to use them like any PDF.
+  const amendmentOption = (a: LibraryFile) => libraryOption(a, 'Amendment')
+  const amendments: LibraryAmendments = {
+    files: f.amendments,
+    checked: (a) => selectedIds.has(amendmentOption(a).id),
+    onToggle: (a) => onToggle(amendmentOption(a)),
+    selectDisabled: (a) => !isPdf(a.name) || disabled || loadingId !== null,
+    loading: (a) => loadingId === amendmentOption(a).id,
+  }
   // The same rows as IS Files (IS Code Master): tick a PDF to use it; View / Download open it.
-  const row = ({ option, file, library }: Row) => {
+  const row = ({ option, file, library, type }: Row, index: number) => {
     const pdf = isPdf(option.fileName)
     return (
       <LibraryFileRow
         key={option.id}
         file={file}
+        type={type}
         tag={pdf ? undefined : 'Not a PDF'}
         checked={selectedIds.has(option.id)}
         onToggle={() => onToggle(option)}
@@ -135,6 +140,7 @@ export function ProductManualPickerDialog({
         loading={loadingId === option.id}
         onView={library ? undefined : () => openOption(option, false)}
         onDownload={library ? undefined : () => openOption(option, true)}
+        amendments={type === 'Main Standard' ? (index === 0 ? amendments : { ...amendments, files: [] }) : undefined}
       />
     )
   }
@@ -158,16 +164,27 @@ export function ProductManualPickerDialog({
           {!isCodeId ? <p className="text-sm text-muted-foreground">Select the IS Code of This Application First.</p> : null}
           {loading ? <p className="text-sm text-muted-foreground">Loading the Standards Library…</p> : null}
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
-          {isCodeId && !loading && !error
-            ? groups.map((g) => (
-                <LibraryGroup key={g.title} title={g.title} count={g.rows.length}>
-                  {g.rows.length ? g.rows.map(row) : <LibraryEmpty text={g.empty} />}
-                </LibraryGroup>
-              ))
-            : null}
+          {isCodeId && !loading && !error ? (
+            <LibraryTable>
+              {groups.map((g) =>
+                g.rows.length ? (
+                  g.rows.map(row)
+                ) : (
+                  <LibraryEmpty key={g.type} type={g.type} text={g.empty} />
+                ),
+              )}
+              {!f.standards.length ? fromLibrary(f.amendments, 'Amendment', 'Amendment').map(row) : null}
+              {uploads.length ? (
+                <>
+                  <LibrarySectionRow title="Uploaded to IS Code Master" count={uploads.length} />
+                  {uploads.map(row)}
+                </>
+              ) : null}
+            </LibraryTable>
+          ) : null}
 
           {selected.length ? (
-            <section className="space-y-1 border border-stone-300 bg-white p-3">
+            <section className="space-y-1 rounded-2xl border border-stone-200 bg-white p-3 shadow-sm">
               <p className="text-xs font-semibold uppercase tracking-wide text-stone-600">Selected PDFs ({selected.length})</p>
               {selected.map((file, index) => (
                 <div key={`${file.fileName}-${file.fileId ?? index}`} className="flex items-center gap-2 text-sm">
@@ -175,7 +192,7 @@ export function ProductManualPickerDialog({
                   <span className="min-w-0 flex-1 truncate" title={file.fileName}>
                     {file.fileName}
                   </span>
-                  <Button type="button" variant="outline" size="sm" className="h-7 rounded-none px-2 text-red-700" disabled={disabled} onClick={() => onRemove(index)}>
+                  <Button type="button" variant="outline" size="sm" className="h-7 rounded-lg px-2.5 text-red-700" disabled={disabled} onClick={() => onRemove(index)}>
                     Remove
                   </Button>
                 </div>

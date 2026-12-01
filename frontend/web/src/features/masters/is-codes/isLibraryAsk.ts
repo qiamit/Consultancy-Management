@@ -181,6 +181,30 @@ function block(p: PageHit, label: string) {
   return `[${label} — ${nameOf(p.relpath)} — page ${p.page}]\n${p.text.replace(/[ \t]+/g, ' ').trim().slice(0, PAGE_CHARS)}\n\n`
 }
 
+const REF_BUDGET = 45_000
+
+/**
+ * Pages of the Reference Standards for the question: the best ones over all of them, plus the best one or two of
+ * each reference, so every Reference Standard is read and not only the one with the most matching words.
+ */
+async function referencePages(refPaths: string[], words: string, question: string, limit: number): Promise<PageHit[]> {
+  if (!refPaths.length) return []
+  const [best, each] = await Promise.all([
+    hybridChunks(refPaths, words, question, limit).then((h) => h ?? searchChunks(refPaths, words, limit)).then((h) => h ?? searchPages(refPaths, words, limit)),
+    Promise.all(refPaths.map((p) => searchChunks([p], words, 2).then((h) => h ?? searchPages([p], words, 1)).catch(() => [] as PageHit[]))),
+  ])
+  const seen = new Set<string>()
+  const out: PageHit[] = []
+  // One page of each reference first, then the best overall, then each reference's second page.
+  for (const p of [...each.map((h) => h[0]).filter(Boolean), ...best, ...each.flatMap((h) => h.slice(1))] as PageHit[]) {
+    const k = `${p.relpath}|${p.page}|${p.text.slice(0, 80)}`
+    if (seen.has(k)) continue
+    seen.add(k)
+    out.push(p)
+  }
+  return out
+}
+
 export async function askStandards(input: {
   isLabel: string
   files: IsLibraryFiles
@@ -208,9 +232,7 @@ export async function askStandards(input: {
           (await searchPages(ownPaths, words, 14)))
   // The Standard first, then its Amendments, then the Product Manual (the source chips follow this order).
   if (ownPageCount <= SMALL_STANDARD_PAGES) ownPages.sort((a, b) => ownPaths.indexOf(a.relpath) - ownPaths.indexOf(b.relpath) || a.page - b.page)
-  const refPages = refPaths.length
-    ? ((await searchChunks(refPaths, words, ownPaths.length ? 8 : 18)) ?? (await searchPages(refPaths, words, ownPaths.length ? 6 : 14)))
-    : []
+  const refPages = await referencePages(refPaths, words, input.question, ownPaths.length ? 12 : 18)
   // Tables in column layout: page text mixes a table's rows, so a limit is read from here.
   const tables = await tableChunks(ownPaths.length ? ownPaths : refPaths)
 
@@ -224,17 +246,22 @@ export async function askStandards(input: {
     tableText += b
     sources.push({ relpath: t.relpath, name: nameOf(t.relpath), page: t.page })
   }
+  // The Reference Standards have their own share, so a long Standard never crowds them out (owner, 1 Dec 2026:
+  // Ask AI answers covering every Standard and Reference Standard).
+  let refContext = ''
   for (const [list, ref] of [
     [ownPages, false],
     [refPages, true],
   ] as const) {
     for (const p of list) {
       const b = block(p, ref ? 'Reference Standard' : (kindOf.get(p.relpath) ?? 'Standard'))
-      if (context.length + b.length > OWN_BUDGET) continue
-      context += b
+      if (ref ? refContext.length + b.length > REF_BUDGET : context.length + b.length > OWN_BUDGET) continue
+      if (ref) refContext += b
+      else context += b
       sources.push({ relpath: p.relpath, name: nameOf(p.relpath), page: p.page })
     }
   }
+  context += refContext
   if (!context && !tableText) {
     return {
       answer: 'इन Standards के text में इस सवाल से जुड़ा कुछ नहीं मिला। सवाल दूसरे शब्दों में (Clause, Table या Test का नाम लेकर) पूछें।',
@@ -256,7 +283,11 @@ export async function askStandards(input: {
       attachedBlock(input.attached),
     message:
       `${input.question}\n\n` +
-      'Rules: Answer only from the TABLES and STANDARD PAGES above. Name the clause / table and the file and page for every fact, ' +
+      'Rules: Answer only from the TABLES and STANDARD PAGES above. Cover every standard above that bears on the ' +
+      'question: the Standard, its Amendments and Product Manual, and the Reference Standards (for example the test ' +
+      'method or material standard the Standard refers to), saying which standard each point comes from; leave out ' +
+      'the standards that say nothing on it, and keep each point to a line or two. ' +
+      'Name the clause / table and the file and page for every fact, ' +
       'e.g. "(Clause 7.2, IS 2062 Part 1 2025 - 00.pdf p. 5)". If an Amendment changes a clause, give the amended text ' +
       'and say so. If the pages do not answer the question, say clearly that it is not in these standards — never use ' +
       `outside knowledge or guess. Write the whole answer in ${answerLanguage(input.question)}, even where the pages ` +
