@@ -10,7 +10,7 @@ import { BookChrome, BookListSkeleton } from '../books/BookChrome'
 import { bookDate, bookMoney, bookQuantity } from '../books/bookFormat'
 import { useAppDateFormat } from '@/lib/AppDateFormatProvider'
 import { useAppCurrency } from '@/lib/AppCurrencyProvider'
-import { currentFinancialYear, listFinanceReport, listFinanceTdsReport, listProductStock, type FinanceTdsReportRow, type ReportRow, type StockRow } from '../books/booksApi'
+import { currentFinancialYear, listFinanceReport, listFinanceTdsReport, listGstSalesRegister, listProductStock, type FinanceTdsReportRow, type GstSalesRegisterRow, type ReportRow, type StockRow } from '../books/booksApi'
 
 const REPORTS = [
   { id: 'gst_sales', label: 'GST Sales' },
@@ -36,6 +36,8 @@ export default function ReportsPage() {
   const [stock, setStock] = useState<StockRow[]>([])
   const [ageing, setAgeing] = useState<Array<{ bucket: string; invoice_count: number; outstanding: number }>>([])
   const [tdsRows, setTdsRows] = useState<FinanceTdsReportRow[]>([])
+  /** GST Sales with CGST / SGST / IGST; null while the database has no register (then the plain list shows). */
+  const [gstRegister, setGstRegister] = useState<GstSalesRegisterRow[] | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
   // The request the figures on screen belong to; anything else means a request is still running.
@@ -53,7 +55,16 @@ export default function ReportsPage() {
           ? listInvoiceAgeing().then((next) => () => setAgeing(next))
           : report === 'tds_return'
             ? listFinanceTdsReport(from, to).then((next) => () => setTdsRows(next))
-            : listFinanceReport(report, from, to).then((next) => () => setRows(next))
+            : report === 'gst_sales'
+              ? listGstSalesRegister(from, to).then(async (register) => {
+                  if (register) return () => setGstRegister(register)
+                  const plain = await listFinanceReport(report, from, to)
+                  return () => {
+                    setGstRegister(null)
+                    setRows(plain)
+                  }
+                })
+              : listFinanceReport(report, from, to).then((next) => () => setRows(next))
     void request
       .then((apply) => {
         if (cancelled) return
@@ -155,7 +166,12 @@ export default function ReportsPage() {
             </ul>
           )
         ) : null}
-        {report !== 'tds_return' && report !== 'ageing' && report !== 'stock' ? (
+        {report === 'gst_sales' && (loading || gstRegister) ? (
+          loading ? <BookListSkeleton /> : !gstRegister?.length ? <p className="text-sm text-stone-600">No Rows for This Report.</p> : (
+            <GstSalesRegisterTable rows={gstRegister} />
+          )
+        ) : null}
+        {report !== 'tds_return' && report !== 'ageing' && report !== 'stock' && !(report === 'gst_sales' && (loading || gstRegister)) ? (
           loading ? <BookListSkeleton /> : rows.length === 0 ? <p className="text-sm text-stone-600">No Rows for This Report.</p> : (
             <div className="overflow-x-auto">
               <table className="auto-cards list-cards w-full min-w-[640px] text-sm">
@@ -183,5 +199,76 @@ export default function ReportsPage() {
         ) : null}
       </div>
     </BookChrome>
+  )
+}
+
+const GST_DOCUMENT_TYPE_LABEL: Record<string, string> = {
+  tax_invoice: 'Tax Invoice',
+  credit_note: 'Credit Note',
+  sales_debit_note: 'Debit Note',
+}
+
+function documentTypeLabel(value: string): string {
+  const key = value.trim().toLowerCase().replace(/[\s-]+/g, '_')
+  return GST_DOCUMENT_TYPE_LABEL[key] ?? value
+}
+
+/** GST sales register: one row per document, credit notes negative, with a totals row. */
+function GstSalesRegisterTable({ rows }: { rows: GstSalesRegisterRow[] }) {
+  const sum = (pick: (row: GstSalesRegisterRow) => number) =>
+    Math.round(rows.reduce((total, row) => total + pick(row), 0) * 100) / 100
+  const money = 'whitespace-nowrap py-2 pr-3 text-right tabular-nums'
+  return (
+    <div className="overflow-x-auto">
+      <table className="auto-cards list-cards w-full min-w-[1080px] text-sm">
+        <thead>
+          <tr className="border-b border-stone-300 text-left">
+            <th className="py-2 pr-3">Date</th>
+            <th className="py-2 pr-3">Document</th>
+            <th className="py-2 pr-3">Party</th>
+            <th className="py-2 pr-3">GSTIN</th>
+            <th className="py-2 pr-3 text-right">Taxable Value</th>
+            <th className="py-2 pr-3 text-right">CGST</th>
+            <th className="py-2 pr-3 text-right">SGST</th>
+            <th className="py-2 pr-3 text-right">IGST</th>
+            <th className="py-2 pr-3 text-right">Total GST</th>
+            <th className="py-2 pr-3 text-right">Document Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={`${row.document_type}-${row.document_number}-${index}`} className="border-b border-stone-200">
+              <td className="py-2 pr-3">{bookDate(row.document_date)}</td>
+              <td className="py-2 pr-3">
+                <span className="block">{row.document_number || '—'}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {documentTypeLabel(row.document_type)}
+                  {row.against_invoice ? ` · Against ${row.against_invoice}` : ''}
+                </span>
+              </td>
+              <td className="py-2 pr-3">{row.party_name || '—'}</td>
+              <td className="py-2 pr-3">{row.party_gstin || '—'}</td>
+              <td className={money}>{bookMoney(row.taxable_value)}</td>
+              <td className={money}>{bookMoney(row.cgst)}</td>
+              <td className={money}>{bookMoney(row.sgst)}</td>
+              <td className={money}>{bookMoney(row.igst)}</td>
+              <td className={money}>{bookMoney(row.tax_total)}</td>
+              <td className={money}>{bookMoney(row.document_total)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="border-t-2 border-stone-400 font-semibold">
+            <td className="py-2 pr-3" colSpan={4}>Total</td>
+            <td className={money}>{bookMoney(sum((row) => row.taxable_value))}</td>
+            <td className={money}>{bookMoney(sum((row) => row.cgst))}</td>
+            <td className={money}>{bookMoney(sum((row) => row.sgst))}</td>
+            <td className={money}>{bookMoney(sum((row) => row.igst))}</td>
+            <td className={money}>{bookMoney(sum((row) => row.tax_total))}</td>
+            <td className={money}>{bookMoney(sum((row) => row.document_total))}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
   )
 }
