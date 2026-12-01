@@ -40,6 +40,7 @@ import { formatDateByPreference } from '@/lib/appDateFormat'
 import { AuditHistoryDialog } from '@/components/lims/AuditHistoryDialog'
 import { BIS_LICENCE_AUDIT_LABELS, BIS_LICENCE_AUDIT_RELATED } from '@/lib/auditScopes'
 import { useIsLaboratoryDirector } from '@/components/lims/LaboratoryDirectorOnly'
+import { RenewalServerSwitchNotice } from '../renewals/RenewalServerSwitchNotice'
 import { printBisProjectsList } from './printBisProjectsList'
 import { emailBisDocumentToClient } from '../print/emailBisDocument'
 import {
@@ -811,6 +812,10 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
           onSort={handleSort}
         />
       </div>
+
+      {listMode === 'due_soon' ? (
+        <RenewalServerSwitchNotice onOpenDetails={() => setRemindersOpen(true)} refreshKey={remindersOpen} />
+      ) : null}
 
       <div className="shrink-0">
         <BisProjectsFooterBar

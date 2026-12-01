@@ -27,7 +27,13 @@ export type RenewalReminderPlanItem = {
   sentStages: number[]
 }
 
-export type RenewalReminderPlan = { settings: RenewalReminderSettings; today: string; items: RenewalReminderPlanItem[] }
+export type RenewalReminderPlan = {
+  settings: RenewalReminderSettings
+  today: string
+  items: RenewalReminderPlanItem[]
+  /** True when the server's RENEWAL_REMINDERS_DISABLED switch stops the automatic run, whatever the app setting says. */
+  schedulerDisabledByServer?: boolean
+}
 
 export type RenewalReminderRow = {
   id: number
