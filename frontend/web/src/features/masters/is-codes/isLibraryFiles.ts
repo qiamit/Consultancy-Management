@@ -11,8 +11,10 @@ export type LibraryFile = {
   name: string
   /** The IS number the file belongs to ("IS 14650", "IS ISO 7240"): its library folder; '' when not known. */
   base: string
-  /** Specification, Test Method, Code of Practice, Guideline … (Standards List type, else read from its title). */
+  /** Specification, Test Method, Code of Practice, Guideline … (its library category, else the Standards List). */
   nature: string
+  /** An Amendment's number as the indexer read it; null when not known. */
+  amendmentNo: number | null
   kind: string
   year: string
   pages: number | null
@@ -43,6 +45,8 @@ type DocRow = {
   relpath: string
   kind: string
   pages: number | null
+  category?: string | null
+  amendment_no?: number | null
   version_status?: string | null
   superseded_by?: string | null
 }
@@ -54,7 +58,8 @@ const toFile = (d: DocRow): LibraryFile => ({
   relpath: d.relpath,
   name: d.relpath.split('/').pop() ?? d.relpath,
   base: d.folder,
-  nature: '',
+  nature: d.kind === 'Product Manual' ? 'Guideline' : natureOfCategory(d.category),
+  amendmentNo: d.amendment_no ?? null,
   kind: d.kind,
   year: editionOf(d.relpath).year,
   pages: d.pages,
@@ -80,6 +85,18 @@ export function standardNumberOf(file: Pick<LibraryFile, 'base' | 'name'>): { pr
   return { prefix, number: number ? `${number}${suffix ? ` (${suffix})` : ''}` : '' }
 }
 
+/** The library's category folder → the nature of the standard; '' for a category that does not say (ASTM …). */
+function natureOfCategory(category: string | null | undefined): string {
+  const c = (category ?? '').trim()
+  if (/^product specification/i.test(c)) return 'Specification'
+  if (/guideline/i.test(c)) return 'Guideline'
+  if (/^dimension/i.test(c)) return 'Dimensions & Tolerances'
+  if (/^(test method|code of practice|terminology)$/i.test(c)) return c
+  if (/^safety standards?$/i.test(c)) return 'Safety Standard'
+  if (/^system standards?$/i.test(c)) return 'System Standard'
+  return ''
+}
+
 /** The nature of a standard from the Standards List type or its title. */
 export function natureOf(type: string | null | undefined, title: string | null | undefined): string {
   const t = (type ?? '').trim()
@@ -98,7 +115,7 @@ export function natureOf(type: string | null | undefined, title: string | null |
 
 /** Fills each file's nature from the Standards List (Part-matched when the list has that Part). Best effort. */
 async function fillNatures(files: LibraryFile[]): Promise<void> {
-  const bases = [...new Set(files.map((f) => f.base).filter(Boolean))]
+  const bases = [...new Set(files.filter((f) => !f.nature).map((f) => f.base).filter(Boolean))]
   if (!bases.length) return
   const rows: Array<{ base: string; part: string | null; title: string | null; standard_type: string | null }> = []
   for (let i = 0; i < bases.length; i += 80) {
@@ -106,12 +123,11 @@ async function fillNatures(files: LibraryFile[]): Promise<void> {
     if (error) return
     rows.push(...((data ?? []) as typeof rows))
   }
-  for (const f of files) {
+  for (const f of files.filter((x) => !x.nature)) {
     const part = editionOf(f.name).part
     const mine = rows.filter((r) => r.base === f.base)
     const row = mine.find((r) => (r.part ?? '') === part) ?? mine[0]
-    if (f.kind === 'Product Manual') f.nature = 'Guideline'
-    else if (row) f.nature = natureOf(row.standard_type, row.title)
+    if (row) f.nature = natureOf(row.standard_type, row.title)
   }
 }
 

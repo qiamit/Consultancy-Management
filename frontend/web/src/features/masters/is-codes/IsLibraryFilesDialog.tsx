@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { limsDarkBarGlowStyle, limsDialogClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import { askStandards } from './isLibraryAsk'
-import { LIBRARY_COLUMNS, LibraryEmpty, LibraryFileRow, LibrarySectionRow, LibraryTable } from './LibraryFileList'
+import { LIBRARY_COLUMNS, LibraryEmpty, LibraryFileRow, LibrarySectionRow, LibraryTable, type LibraryAmendments } from './LibraryFileList'
 import { StandardsAskPanel } from './StandardsAskPanel'
 import {
   addReferenceLink,
@@ -22,8 +22,11 @@ import {
 type Selection = { has: (relpath: string) => boolean; toggle: (relpath: string) => void }
 
 /** A library file row of this dialog, ticked for Download Selected / Ask AI. */
-function FileRow({ file, type, tag, sel }: { file: LibraryFile; type: string; tag?: string; sel: Selection }) {
-  return <LibraryFileRow file={file} type={type} tag={tag} checked={sel.has(file.relpath)} onToggle={() => sel.toggle(file.relpath)} />
+function FileRow({ file, type, tag, sel, amendments }: { file: LibraryFile; type: string; tag?: string; sel: Selection; amendments?: LibraryFile[] }) {
+  const amd: LibraryAmendments | undefined = amendments
+    ? { files: amendments, checked: (a) => sel.has(a.relpath), onToggle: (a) => sel.toggle(a.relpath) }
+    : undefined
+  return <LibraryFileRow file={file} type={type} tag={tag} checked={sel.has(file.relpath)} onToggle={() => sel.toggle(file.relpath)} amendments={amd} />
 }
 
 /** Add Reference: type an IS number, pick the standard from the library, and it stays linked to this IS Code. */
@@ -279,15 +282,24 @@ export function IsLibraryFilesDialog({
               </div>
               ) : null}
               <LibraryTable>
+                {/* Amendments open under their Standard's row (Amendments column → View), owner 1 Dec 2026. */}
                 {f.standards.length ? (
-                  f.standards.map((s) => <FileRow key={s.relpath} file={s} type="Main Standard" sel={sel} />)
+                  f.standards.map((s, i) => (
+                    <FileRow
+                      key={s.relpath}
+                      file={s}
+                      type="Main Standard"
+                      sel={sel}
+                      amendments={i === 0 ? f.amendments : []}
+                    />
+                  ))
                 ) : (
-                  <LibraryEmpty type="Main Standard" text="Not in the Library." />
-                )}
-                {f.amendments.length ? (
-                  f.amendments.map((s) => <FileRow key={s.relpath} file={s} type="Amendment" sel={sel} />)
-                ) : (
-                  <LibraryEmpty type="Amendment" text="No Separate Amendment File." />
+                  <>
+                    <LibraryEmpty type="Main Standard" text="Not in the Library." />
+                    {f.amendments.map((s) => (
+                      <FileRow key={s.relpath} file={s} type="Amendment" sel={sel} />
+                    ))}
+                  </>
                 )}
                 {f.manuals.length ? (
                   f.manuals.map((s) => <FileRow key={s.relpath} file={s} type="Product Manual" sel={sel} />)
