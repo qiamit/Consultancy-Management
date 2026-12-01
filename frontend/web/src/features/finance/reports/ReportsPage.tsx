@@ -6,7 +6,10 @@ import { Download } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { limsPanelClass } from '@/lib/limsThemeUi'
 import { listInvoiceAgeing } from '@/features/finance/sale/shared/invoiceBalanceApi'
-import { BookChrome } from '../books/BookChrome'
+import { BookChrome, BookListSkeleton } from '../books/BookChrome'
+import { bookDate, bookMoney, bookQuantity } from '../books/bookFormat'
+import { useAppDateFormat } from '@/lib/AppDateFormatProvider'
+import { useAppCurrency } from '@/lib/AppCurrencyProvider'
 import { currentFinancialYear, listFinanceReport, listFinanceTdsReport, listProductStock, type FinanceTdsReportRow, type ReportRow, type StockRow } from '../books/booksApi'
 
 const REPORTS = [
@@ -22,6 +25,9 @@ const REPORTS = [
 ]
 
 export default function ReportsPage() {
+  // Re-render when the date format or currency is changed in Company Settings.
+  useAppDateFormat()
+  useAppCurrency()
   const year = currentFinancialYear()
   const [report, setReport] = useState('gst_sales')
   const [from, setFrom] = useState(year.from)
@@ -32,40 +38,39 @@ export default function ReportsPage() {
   const [tdsRows, setTdsRows] = useState<FinanceTdsReportRow[]>([])
   const [message, setMessage] = useState<string | null>(null)
 
+  // The request the figures on screen belong to; anything else means a request is still running.
+  const requestKey = `${report}|${from}|${to}`
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  const loading = loadedKey !== requestKey
+
   useEffect(() => {
-    if (report === 'stock') {
-      void listProductStock()
-        .then((next) => {
-          setStock(next)
-          setMessage(null)
-        })
-        .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Report could not be loaded'))
-      return
-    }
-    if (report === 'ageing') {
-      void listInvoiceAgeing()
-        .then((next) => {
-          setAgeing(next)
-          setMessage(null)
-        })
-        .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Report could not be loaded'))
-      return
-    }
-    if (report === 'tds_return') {
-      void listFinanceTdsReport(from, to)
-        .then((next) => {
-          setTdsRows(next)
-          setMessage(null)
-        })
-        .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'TDS report could not be loaded'))
-      return
-    }
-    void listFinanceReport(report, from, to)
-      .then((next) => {
-        setRows(next)
+    let cancelled = false
+    const key = `${report}|${from}|${to}`
+    const request: Promise<() => void> =
+      report === 'stock'
+        ? listProductStock().then((next) => () => setStock(next))
+        : report === 'ageing'
+          ? listInvoiceAgeing().then((next) => () => setAgeing(next))
+          : report === 'tds_return'
+            ? listFinanceTdsReport(from, to).then((next) => () => setTdsRows(next))
+            : listFinanceReport(report, from, to).then((next) => () => setRows(next))
+    void request
+      .then((apply) => {
+        if (cancelled) return
+        apply()
         setMessage(null)
       })
-      .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Report could not be loaded'))
+      .catch((err: unknown) => {
+        if (cancelled) return
+        const fallback = report === 'tds_return' ? 'TDS report could not be loaded' : 'Report could not be loaded'
+        setMessage(err instanceof Error ? err.message : fallback)
+      })
+      .finally(() => {
+        if (!cancelled) setLoadedKey(key)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [report, from, to])
 
   const exportTds = (format: 'csv' | 'xlsx') => {
@@ -118,40 +123,40 @@ export default function ReportsPage() {
         {report === 'tds_return' ? (
           <>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" className="min-h-10" disabled={!tdsRows.length} onClick={() => exportTds('xlsx')}><Download size={15} /> Excel</Button>
-              <Button type="button" variant="outline" className="min-h-10" disabled={!tdsRows.length} onClick={() => exportTds('csv')}><Download size={15} /> CSV</Button>
+              <Button type="button" variant="outline" className="min-h-10" disabled={loading || !tdsRows.length} onClick={() => exportTds('xlsx')}><Download size={15} /> Excel</Button>
+              <Button type="button" variant="outline" className="min-h-10" disabled={loading || !tdsRows.length} onClick={() => exportTds('csv')}><Download size={15} /> CSV</Button>
             </div>
             <p className="text-xs text-stone-600">Draft report only. Confirm PAN, section and tax treatment with your tax professional before filing.</p>
-            {tdsRows.length ? (
+            {loading ? <BookListSkeleton /> : tdsRows.length ? (
               <div className="overflow-x-auto">
                 <table className="auto-cards list-cards w-full min-w-[760px] text-sm">
                   <thead><tr className="border-b border-stone-300 text-left"><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">PAN</th><th className="py-2 pr-3">Party Name</th><th className="py-2 pr-3">TDS Section</th><th className="py-2 pr-3 text-right">Taxable Amount</th><th className="py-2 pr-3 text-right">TDS Amount</th></tr></thead>
-                  <tbody>{tdsRows.map((row, index) => <tr key={`${row.txn_date}-${row.party_name}-${index}`} className="border-b border-stone-200"><td className="py-2 pr-3">{row.txn_date}</td><td className="py-2 pr-3">{row.pan || '—'}</td><td className="py-2 pr-3">{row.party_name}</td><td className="py-2 pr-3">{row.tds_section}</td><td className="py-2 pr-3 text-right tabular-nums">{row.taxable_amount.toFixed(2)}</td><td className="py-2 pr-3 text-right tabular-nums">{row.tds_amount.toFixed(2)}</td></tr>)}</tbody>
+                  <tbody>{tdsRows.map((row, index) => <tr key={`${row.txn_date}-${row.party_name}-${index}`} className="border-b border-stone-200"><td className="py-2 pr-3">{bookDate(row.txn_date)}</td><td className="py-2 pr-3">{row.pan || '—'}</td><td className="py-2 pr-3">{row.party_name}</td><td className="py-2 pr-3">{row.tds_section}</td><td className="py-2 pr-3 text-right tabular-nums">{bookMoney(row.taxable_amount)}</td><td className="py-2 pr-3 text-right tabular-nums">{bookMoney(row.tds_amount)}</td></tr>)}</tbody>
                 </table>
               </div>
             ) : <p className="text-sm text-stone-600">No TDS Rows for This Period.</p>}
           </>
         ) : null}
         {report === 'ageing' ? (
-          ageing.length === 0 ? <p className="text-sm text-stone-600">No Open Invoices.</p> : (
-            <ul className="space-y-1 text-sm">
+          loading ? <BookListSkeleton rows={3} /> : ageing.length === 0 ? <p className="text-sm text-stone-600">No Open Invoices.</p> : (
+            <ul className="space-y-1 text-sm tabular-nums">
               {ageing.map((row) => (
-                <li key={row.bucket}>{row.bucket}: {row.invoice_count} invoices, {row.outstanding.toFixed(2)}</li>
+                <li key={row.bucket}>{row.bucket}: {row.invoice_count} invoices, {bookMoney(row.outstanding)}</li>
               ))}
             </ul>
           )
         ) : null}
         {report === 'stock' ? (
-          stock.length === 0 ? <p className="text-sm text-stone-600">No Stock Rows.</p> : (
-            <ul className="space-y-1 text-sm">
+          loading ? <BookListSkeleton /> : stock.length === 0 ? <p className="text-sm text-stone-600">No Stock Rows.</p> : (
+            <ul className="space-y-1 text-sm tabular-nums">
               {stock.map((row) => (
-                <li key={row.product_id}>{row.item_name}: {row.stock_on_hand.toFixed(2)}{row.low_stock ? ' · Low stock' : ''}</li>
+                <li key={row.product_id}>{row.item_name}: {bookQuantity(row.stock_on_hand)}{row.low_stock ? ' · Low stock' : ''}</li>
               ))}
             </ul>
           )
         ) : null}
         {report !== 'tds_return' && report !== 'ageing' && report !== 'stock' ? (
-          rows.length === 0 ? <p className="text-sm text-stone-600">No Rows for This Report.</p> : (
+          loading ? <BookListSkeleton /> : rows.length === 0 ? <p className="text-sm text-stone-600">No Rows for This Report.</p> : (
             <div className="overflow-x-auto">
               <table className="auto-cards list-cards w-full min-w-[640px] text-sm">
                 <thead>
@@ -167,8 +172,8 @@ export default function ReportsPage() {
                     <tr key={`${row.document_number}-${row.party_name}-${index}`} className="border-b border-stone-200">
                       <td className="py-2 pr-3">{row.party_name || row.label}</td>
                       <td className="py-2 pr-3">{row.document_number || '—'}</td>
-                      <td className="py-2 pr-3 text-right tabular-nums">{row.amount.toFixed(2)}</td>
-                      <td className="py-2 pr-3 text-right tabular-nums">{row.tax_amount.toFixed(2)}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums">{bookMoney(row.amount)}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums">{bookMoney(row.tax_amount)}</td>
                     </tr>
                   ))}
                 </tbody>

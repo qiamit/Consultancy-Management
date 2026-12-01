@@ -10,8 +10,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { limsPanelClass } from '@/lib/limsThemeUi'
-import { BookChrome } from '../books/BookChrome'
+import { BookChrome, BookListSkeleton } from '../books/BookChrome'
+import { bookDate, latestEntriesNote } from '../books/bookFormat'
 import {
+  JOURNAL_LIST_LIMIT,
   listAccounts,
   listJournals,
   nextJournalNumber,
@@ -20,9 +22,13 @@ import {
   type JournalRow,
 } from '../books/booksApi'
 import { todayLocalIso } from '@/lib/localDate'
+import { useAppDateFormat } from '@/lib/AppDateFormatProvider'
 
 export default function JournalPage() {
+  // Re-render when the date format is changed in Company Settings.
+  useAppDateFormat()
   const [accounts, setAccounts] = useState<AccountRow[]>([])
+  const [loading, setLoading] = useState(true)
   const [rows, setRows] = useState<JournalRow[]>([])
   const [open, setOpen] = useState(false)
   const [number, setNumber] = useState('')
@@ -41,6 +47,7 @@ export default function JournalPage() {
         setRows(journals)
       })
       .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Journal could not be loaded'))
+      .finally(() => setLoading(false))
   }
 
   useEffect(() => {
@@ -91,13 +98,16 @@ export default function JournalPage() {
           <Button type="button" className="min-h-10" onClick={start}>Add New Journal</Button>
           {message ? <p className="text-sm text-stone-700">{message}</p> : null}
         </div>
-        {rows.length === 0 ? <p className="text-sm text-stone-600">No Journals Added Yet.</p> : (
+        {loading ? <BookListSkeleton /> : rows.length === 0 ? <p className="text-sm text-stone-600">No Journals Added Yet.</p> : (
           <ul className="space-y-1 text-sm">
             {rows.map((row) => (
-              <li key={row.id}>{row.journal_number} · {row.journal_date} · {row.journal_name || 'Adjustment'}</li>
+              <li key={row.id}>{row.journal_number} · {bookDate(row.journal_date)} · {row.journal_name || 'Adjustment'}</li>
             ))}
           </ul>
         )}
+        {!loading && latestEntriesNote(rows.length, JOURNAL_LIST_LIMIT) ? (
+          <p className="text-xs text-stone-600">{latestEntriesNote(rows.length, JOURNAL_LIST_LIMIT)}</p>
+        ) : null}
         {open ? (
           <div className="grid grid-cols-1 gap-3 border border-stone-300 p-3 sm:grid-cols-2">
             <div className="space-y-2">

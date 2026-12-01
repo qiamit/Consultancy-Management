@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { limsPanelClass } from '@/lib/limsThemeUi'
-import { BookChrome } from '../books/BookChrome'
+import { BookChrome, BookListSkeleton } from '../books/BookChrome'
+import { bookQuantity } from '../books/bookFormat'
 import { listProductStock, type StockRow } from '../books/booksApi'
 import { InventorySettingsPanel } from './InventorySettingsPanel'
 
@@ -9,11 +10,13 @@ export default function InventoryPage() {
   const [tab, setTab] = useState<'items' | 'category' | 'settings'>('items')
   const [rows, setRows] = useState<StockRow[]>([])
   const [message, setMessage] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     void listProductStock()
       .then(setRows)
       .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Stock could not be loaded'))
+      .finally(() => setLoading(false))
   }, [])
 
   const categories = useMemo(() => {
@@ -38,8 +41,9 @@ export default function InventoryPage() {
         </div>
         {message ? <p className="text-sm text-red-700">{message}</p> : null}
         {tab === 'settings' ? <InventorySettingsPanel /> : null}
-        {tab === 'items' && rows.length === 0 ? <p className="text-sm text-stone-600">No Products in Stock View Yet.</p> : null}
-        {tab === 'items' && rows.length > 0 ? (
+        {tab !== 'settings' && loading ? <BookListSkeleton /> : null}
+        {!loading && tab === 'items' && rows.length === 0 ? <p className="text-sm text-stone-600">No Products in Stock View Yet.</p> : null}
+        {!loading && tab === 'items' && rows.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="auto-cards list-cards w-full min-w-[720px] text-sm">
               <thead>
@@ -57,7 +61,7 @@ export default function InventoryPage() {
                     <td className="py-2 pr-3">{row.item_name}</td>
                     <td className="py-2 pr-3">{row.item_category || '—'}</td>
                     <td className="py-2 pr-3">{row.hsn_code || '—'}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{row.stock_on_hand.toFixed(2)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{bookQuantity(row.stock_on_hand)}</td>
                     <td className="py-2 pr-3">{row.low_stock ? 'Low stock' : '—'}</td>
                   </tr>
                 ))}
@@ -65,8 +69,8 @@ export default function InventoryPage() {
             </table>
           </div>
         ) : null}
-        {tab === 'category' && categories.length === 0 ? <p className="text-sm text-stone-600">No Categories Yet.</p> : null}
-        {tab === 'category' && categories.length > 0 ? (
+        {!loading && tab === 'category' && categories.length === 0 ? <p className="text-sm text-stone-600">No Categories Yet.</p> : null}
+        {!loading && tab === 'category' && categories.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="auto-cards list-cards w-full min-w-[480px] text-sm">
               <thead>
@@ -81,7 +85,7 @@ export default function InventoryPage() {
                   <tr key={name} className="border-b border-stone-200">
                     <td className="py-2 pr-3">{name}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">{value.count}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{value.stock.toFixed(2)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{bookQuantity(value.stock)}</td>
                   </tr>
                 ))}
               </tbody>

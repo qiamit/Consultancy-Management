@@ -39,13 +39,16 @@ export type ExpenseRow = {
   notes: string
 }
 
+/** listExpenses returns at most this many rows (latest first). */
+export const EXPENSE_LIST_LIMIT = 200
+
 export async function listExpenses(): Promise<ExpenseRow[]> {
   const { data, error } = await supabase
     .from('finance_expenses')
     .select('id, expense_number, expense_date, amount, notes, expense_categories(name)')
     .neq('expense_status', 'cancelled')
     .order('expense_date', { ascending: false })
-    .limit(200)
+    .limit(EXPENSE_LIST_LIMIT)
   if (error) {
     if (missingRelation(error)) return []
     throw error
@@ -316,12 +319,15 @@ export async function nextJournalNumber(): Promise<string> {
 
 export type JournalRow = { id: string; journal_number: string; journal_date: string; journal_name: string }
 
+/** listJournals returns at most this many rows (latest first). */
+export const JOURNAL_LIST_LIMIT = 100
+
 export async function listJournals(): Promise<JournalRow[]> {
   const { data, error } = await supabase
     .from('finance_journals')
     .select('id, journal_number, journal_date, journal_name')
     .order('journal_date', { ascending: false })
-    .limit(100)
+    .limit(JOURNAL_LIST_LIMIT)
   if (error) {
     if (missingRelation(error)) return []
     throw error
