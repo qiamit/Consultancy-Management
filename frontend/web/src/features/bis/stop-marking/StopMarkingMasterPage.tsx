@@ -12,6 +12,8 @@ import { BisProjectsFooterBar } from '../projects/BisProjectsFooterBar'
 import { fetchBisProjectById } from '../projects/bisProjectsApi'
 import { formatCmL, isCodeDisplayLabel } from '../projects/types'
 import { downloadCsv } from '../shared/downloadCsv'
+import { collectExportRows, exportDoneNote, exportProgressNote } from '@/lib/exportAllPages'
+import { formatDateByPreference } from '@/lib/appDateFormat'
 import { StopMarkingAddDialog } from './StopMarkingAddDialog'
 import { StopMarkingEditDialog } from './StopMarkingEditDialog'
 import { StopMarkingModuleDialog } from './StopMarkingModuleDialog'
@@ -58,6 +60,7 @@ export default function StopMarkingMasterPage() {
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const requestRef = useRef(0)
+  const [exporting, setExporting] = useState(false)
 
   const adding = editId === 'new'
   // A case named in the address that is not on this list page (closed, other page, direct link) is fetched by id.
@@ -244,25 +247,47 @@ export default function StopMarkingMasterPage() {
     }
   }
 
-  const handleExport = () => {
-    const source = selectedIds.size > 0 ? rows.filter((r) => selectedIds.has(r.id)) : rows
-    if (source.length === 0) {
-      setMessage('Nothing to Export on This Page.')
-      return
+  const handleExport = async () => {
+    if (exporting) return
+    const tickedOnly = selectedIds.size > 0
+    setExporting(true)
+    setMessage('Preparing Export…')
+    try {
+      // Same search and filters as the list on screen, every page.
+      const source = await collectExportRows({
+        selectedIds,
+        pageRows: rows,
+        getId: (r) => r.id,
+        fetchPage: (exportPage, exportPageSize) =>
+          fetchStopMarkingPage({ search, page: exportPage, pageSize: exportPageSize, statusFilter, noticeFilter }),
+        onProgress: (loaded, all) => setMessage(exportProgressNote(loaded, all)),
+      })
+      if (source.length === 0) {
+        setMessage('Nothing to Export.')
+        return
+      }
+      const date = (value: string | null | undefined) =>
+        value ? (formatDateByPreference(value) ?? value) : ''
+      downloadCsv(
+        'bis_stop_marking.csv',
+        ['Client', 'CM/L Number', 'IS Code', 'Stopped On', 'Reply Due', 'Status'],
+        source.map((r) => ({
+          Client: stopMarkingClientName(r),
+          'CM/L Number': formatCmL(r.cm_l_digits),
+          'IS Code': stopMarkingIsCodeLabel(r),
+          'Stopped On': date(r.stop_date),
+          'Reply Due': date(r.bis_deadline),
+          Status: stopMarkingStatusLabel(r.status),
+        })),
+      )
+      const note = exportDoneNote(source.length, tickedOnly)
+      toast.success(note)
+      setMessage(note)
+    } catch (err) {
+      setMessage(`Export Failed: ${formatBisApiError(err)}`)
+    } finally {
+      setExporting(false)
     }
-    downloadCsv(
-      'bis_stop_marking.csv',
-      ['firm', 'cm_l', 'is_code', 'stopped_on', 'reply_due', 'status'],
-      source.map((r) => ({
-        firm: stopMarkingClientName(r),
-        cm_l: formatCmL(r.cm_l_digits),
-        is_code: stopMarkingIsCodeLabel(r),
-        stopped_on: r.stop_date?.slice(0, 10) ?? '',
-        reply_due: r.bis_deadline?.slice(0, 10) ?? '',
-        status: stopMarkingStatusLabel(r.status),
-      })),
-    )
-    setMessage(`Exported ${source.length} row(s).`)
   }
 
   return (
@@ -345,7 +370,8 @@ export default function StopMarkingMasterPage() {
         page={Math.min(page, pageCount)}
         pageCount={pageCount}
         onDeleteSelected={() => void handleDeleteSelected()}
-        onExport={handleExport}
+        onExport={() => void handleExport()}
+        exportBusy={exporting}
         onPrevPage={() => setPage((p) => Math.max(1, p - 1))}
         onNextPage={() => setPage((p) => Math.min(pageCount, p + 1))}
         jumpTo={jumpTo}

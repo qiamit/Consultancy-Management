@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useConfirmDialog } from '@/components/ui/useConfirmDialog'
 import { useNavigate } from 'react-router-dom'
 import { Select, SelectContent, selectFitTriggerClass, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -34,6 +34,12 @@ import {
   type BisSchemeFilter,
 } from './bisProjectsApi'
 import { downloadCsv } from '../shared/downloadCsv'
+import { toast } from 'sonner'
+import { collectExportRows, exportDoneNote, exportProgressNote } from '@/lib/exportAllPages'
+import { formatDateByPreference } from '@/lib/appDateFormat'
+import { AuditHistoryDialog } from '@/components/lims/AuditHistoryDialog'
+import { BIS_LICENCE_AUDIT_LABELS, BIS_LICENCE_AUDIT_RELATED } from '@/lib/auditScopes'
+import { useIsLaboratoryDirector } from '@/components/lims/LaboratoryDirectorOnly'
 import { printBisProjectsList } from './printBisProjectsList'
 import { emailBisDocumentToClient } from '../print/emailBisDocument'
 import {
@@ -51,6 +57,7 @@ import {
   formatCmL,
   isCodeDisplayLabel,
   isInclusionKind,
+  projectStatusLabel,
   rowToBisProjectForm,
   sanitizeBisLicenseScopeNotes,
   type BisProjectForm,
@@ -102,6 +109,10 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
   const [listError, setListError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [reminderRow, setReminderRow] = useState<BisProjectRow | null>(null)
+  const [exporting, setExporting] = useState(false)
+  /** Change history is readable by admins only (audit_log RLS). */
+  const isAdmin = useIsLaboratoryDirector()
+  const [historyRow, setHistoryRow] = useState<BisProjectRow | null>(null)
   const [remindersOpen, setRemindersOpen] = useState(false)
 
   const [searchInput, setSearchInput] = useState('')
@@ -184,26 +195,42 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
     return () => window.clearTimeout(id)
   }, [searchInput])
 
+  /** Search, filters and sort of the list on screen (the export fetches every page with the same). */
+  const listQuery = useMemo(
+    () => ({
+      listMode,
+      search,
+      qeManagedFilter: listMode === 'due_soon' ? ('managed' as const) : showListFilters ? qeManagedFilter : ('all' as const),
+      schemeFilter,
+      projectKindFilter: showListFilters ? projectKindFilter : ('all' as const),
+      licenseStatusFilter: showListFilters ? licenseStatusFilter : ('all' as const),
+      openNoticeFilter: showListFilters ? openNoticeFilter : ('all' as const),
+      stageFilter: listMode === 'applications' ? stageFilter : [],
+      sortKey,
+      sortDir,
+    }),
+    [
+      listMode,
+      search,
+      qeManagedFilter,
+      schemeFilter,
+      projectKindFilter,
+      licenseStatusFilter,
+      openNoticeFilter,
+      stageFilter,
+      showListFilters,
+      sortKey,
+      sortDir,
+    ],
+  )
+
   useEffect(() => {
     const requestId = ++requestRef.current
     setListLoading(true)
     setListError(null)
     void (async () => {
       try {
-        const result = await fetchBisProjectsPage({
-          listMode,
-          search,
-          page,
-          pageSize,
-          qeManagedFilter: listMode === 'due_soon' ? 'managed' : showListFilters ? qeManagedFilter : 'all',
-          schemeFilter,
-          projectKindFilter: showListFilters ? projectKindFilter : 'all',
-          licenseStatusFilter: showListFilters ? licenseStatusFilter : 'all',
-          openNoticeFilter: showListFilters ? openNoticeFilter : 'all',
-          stageFilter: listMode === 'applications' ? stageFilter : [],
-          sortKey,
-          sortDir,
-        })
+        const result = await fetchBisProjectsPage({ ...listQuery, page, pageSize })
         if (requestId !== requestRef.current) return
         const lastPage = Math.max(1, Math.ceil(result.total / pageSize))
         if (result.rows.length === 0 && result.total > 0 && page > lastPage) {
@@ -221,22 +248,7 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
         if (requestId === requestRef.current) setListLoading(false)
       }
     })()
-  }, [
-    listMode,
-    search,
-    page,
-    pageSize,
-    reloadKey,
-    qeManagedFilter,
-    schemeFilter,
-    projectKindFilter,
-    licenseStatusFilter,
-    openNoticeFilter,
-    stageFilter,
-    showListFilters,
-    sortKey,
-    sortDir,
-  ])
+  }, [listQuery, page, pageSize, reloadKey])
 
   // Open BIS notices per licence on this page (badge on the row).
   useEffect(() => {
@@ -513,37 +525,83 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
     if (printError) setMessage(printError)
   }
 
-  const handleExport = () => {
-    const source = selectedIds.size > 0 ? rows.filter((r) => selectedIds.has(r.id)) : rows
-    if (source.length === 0) {
-      setMessage('Nothing to export on this page.')
-      return
+  const handleExport = async () => {
+    if (exporting) return
+    const tickedOnly = selectedIds.size > 0
+    setExporting(true)
+    setMessage('Preparing Export…')
+    try {
+      // Same search, filters and sort as the list on screen, every page.
+      const source = await collectExportRows({
+        selectedIds,
+        pageRows: rows,
+        getId: (r) => r.id,
+        fetchPage: (exportPage, exportPageSize) =>
+          fetchBisProjectsPage({ ...listQuery, page: exportPage, pageSize: exportPageSize }),
+        onProgress: (loaded, all) => setMessage(exportProgressNote(loaded, all)),
+      })
+      if (source.length === 0) {
+        setMessage('Nothing to Export.')
+        return
+      }
+      const date = (value: string | null | undefined) =>
+        value ? (formatDateByPreference(value) ?? value) : ''
+      const text = (value: string | number | null | undefined) => (value == null ? '' : String(value).trim())
+      const cmL = (digits: string | null | undefined) => (text(digits) ? formatCmL(digits) : '')
+      const headers = [
+        'Client',
+        'IS Code',
+        'Product',
+        'Title',
+        'Scheme',
+        'Type of Project',
+        'Application Stage',
+        'Status',
+        'CM/L Number',
+        'Licence Number',
+        'Application Number',
+        'Application Date',
+        'Granted Date',
+        'Validity',
+        'Billing Amount',
+        'Billing Frequency',
+        'Case Handled By',
+        'Case Referred By',
+        'QE Managed',
+      ]
+      downloadCsv(
+        `bis_${listMode}.csv`,
+        headers,
+        source.map((r) => ({
+          Client: clientDisplayName(r),
+          'IS Code': isCodeDisplayLabel(r),
+          Product: text(r.is_code?.title),
+          Title: text(r.title),
+          Scheme: text(r.scheme?.name) || text(r.scheme?.code),
+          'Type of Project': text(r.project_kind),
+          'Application Stage': /^application$/i.test(text(r.project_kind)) ? text(r.application_stage) : '',
+          Status: text(r.status) ? projectStatusLabel(r.status) : '',
+          'CM/L Number': cmL(r.cm_l_digits),
+          'Licence Number': text(r.license_number),
+          'Application Number': text(r.application_number),
+          'Application Date': date(r.application_date),
+          'Granted Date': date(r.granted_date),
+          Validity: date(r.license_validity_date),
+          'Billing Amount': text(r.billing_amount),
+          'Billing Frequency': text(r.billing_frequency),
+          'Case Handled By': text(r.case_handled_by),
+          'Case Referred By': text(r.case_referred_by),
+          'QE Managed': r.is_qe_managed == null ? '' : r.is_qe_managed ? 'Yes' : 'No',
+        })),
+      )
+      const note = exportDoneNote(source.length, tickedOnly)
+      toast.success(note)
+      setMessage(note)
+    } catch (err) {
+      setMessage(`Export Failed: ${formatBisApiError(err)}`)
+    } finally {
+      setExporting(false)
     }
-    const headers = [
-      'firm',
-      'cm_l',
-      'is_code',
-      'project_kind',
-      'status',
-      'license_number',
-      'validity',
-      'application_number',
-    ]
-    downloadCsv(
-      `bis_${listMode}.csv`,
-      headers,
-      source.map((r) => ({
-        firm: clientDisplayName(r),
-        cm_l: formatCmL(r.cm_l_digits),
-        is_code: isCodeDisplayLabel(r),
-        project_kind: r.project_kind ?? '',
-        status: r.status ?? '',
-        license_number: r.license_number ?? '',
-        validity: r.license_validity_date ?? '',
-        application_number: r.application_number ?? '',
-      })),
-    )
-    setMessage(`Exported ${source.length} row(s).`)
   }
 
   const handlePrintDocument = async (row: BisProjectRow | undefined, kind: BisPrintDocumentKind) => {
@@ -738,6 +796,7 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
           noticeCounts={noticeCounts}
           onStartRenewal={startRenewalForRow}
           onRenewalReminder={prepareRenewalReminder}
+          onHistory={isAdmin ? setHistoryRow : undefined}
           onEmailDocument={
             canPrintBisForms
               ? (row, kind) => void handleEmailDocument(row, kind)
@@ -764,7 +823,8 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
           onDeleteSelected={() => void (isInclusionMode ? handleCancelInclusions() : handleDeleteSelected())}
           deleteLabel={isInclusionMode ? 'Cancel Inclusion' : undefined}
           deleteTitle={isInclusionMode ? 'Cancel the Inclusion on the Selected License(s)' : undefined}
-          onExport={handleExport}
+          onExport={() => void handleExport()}
+          exportBusy={exporting}
           onPrintList={handlePrintList}
           onStartRenewal={
             listMode === 'due_soon' || listMode === 'expired' ? handleStartRenewal : undefined
@@ -822,6 +882,18 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
         onModuleKindChange={(kind) => setModule(kind)}
         onProjectSaved={() => void refreshDocumentsRow()}
         inclusionMode={listMode === 'inclusion'}
+      />
+
+      <AuditHistoryDialog
+        open={historyRow != null}
+        onOpenChange={(next) => {
+          if (!next) setHistoryRow(null)
+        }}
+        table="bis_projects"
+        rowId={historyRow?.id ?? null}
+        recordLabel={historyRow ? [clientDisplayName(historyRow), isCodeDisplayLabel(historyRow)].filter(Boolean).join(' — ') || 'Licence' : 'Licence'}
+        related={BIS_LICENCE_AUDIT_RELATED}
+        fieldLabels={BIS_LICENCE_AUDIT_LABELS}
       />
 
       <RenewalReminderSendDialog row={reminderRow} onOpenChange={(next) => { if (!next) setReminderRow(null) }} />

@@ -14,6 +14,9 @@ import {
   saveSurveillance,
 } from './surveillanceApi'
 import { downloadCsv } from '../shared/downloadCsv'
+import { toast } from 'sonner'
+import { collectExportRows, exportDoneNote, exportProgressNote } from '@/lib/exportAllPages'
+import { formatDateByPreference } from '@/lib/appDateFormat'
 import { formatCmL } from '../projects/types'
 import { emailSurveillanceFormToClient, printSurveillanceForm } from './printSurveillanceForm'
 import {
@@ -59,6 +62,7 @@ export default function BisSurveillanceMasterPage() {
   })
 
   const requestRef = useRef(0)
+  const [exporting, setExporting] = useState(false)
   const hydratedEditRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -240,24 +244,46 @@ export default function BisSurveillanceMasterPage() {
     })()
   }
 
-  const handleExport = () => {
-    const source = selectedIds.size > 0 ? rows.filter((r) => selectedIds.has(r.id)) : rows
-    if (source.length === 0) {
-      setMessage('Nothing to export on this page.')
-      return
+  const handleExport = async () => {
+    if (exporting) return
+    const tickedOnly = selectedIds.size > 0
+    setExporting(true)
+    setMessage('Preparing Export…')
+    try {
+      // Same search and filters as the list on screen, every page.
+      const source = await collectExportRows({
+        selectedIds,
+        pageRows: rows,
+        getId: (r) => r.id,
+        fetchPage: (exportPage, exportPageSize) =>
+          fetchSurveillancePage({ search, page: exportPage, pageSize: exportPageSize }),
+        onProgress: (loaded, all) => setMessage(exportProgressNote(loaded, all)),
+      })
+      if (source.length === 0) {
+        setMessage('Nothing to Export.')
+        return
+      }
+      const date = (value: string | null | undefined) =>
+        value ? (formatDateByPreference(value) ?? value) : ''
+      downloadCsv(
+        'bis_surveillance.csv',
+        ['Client', 'CM/L Number', 'IS Code', 'Surveillance Date', 'Allotted Employee'],
+        source.map((r) => ({
+          Client: surveillanceClientName(r),
+          'CM/L Number': formatCmL(r.cm_l_digits),
+          'IS Code': surveillanceIsCodeLabel(r),
+          'Surveillance Date': date(r.surveillance_date),
+          'Allotted Employee': r.allotted_employee_name ?? '',
+        })),
+      )
+      const note = exportDoneNote(source.length, tickedOnly)
+      toast.success(note)
+      setMessage(note)
+    } catch (err) {
+      setMessage(`Export Failed: ${formatBisApiError(err)}`)
+    } finally {
+      setExporting(false)
     }
-    downloadCsv(
-      'bis_surveillance.csv',
-      ['firm', 'cm_l', 'is_code', 'surveillance_date', 'allotted_employee'],
-      source.map((r) => ({
-        firm: surveillanceClientName(r),
-        cm_l: formatCmL(r.cm_l_digits),
-        is_code: surveillanceIsCodeLabel(r),
-        surveillance_date: r.surveillance_date ?? '',
-        allotted_employee: r.allotted_employee_name ?? '',
-      })),
-    )
-    setMessage(`Exported ${source.length} row(s).`)
   }
 
   return (
@@ -296,7 +322,8 @@ export default function BisSurveillanceMasterPage() {
         page={Math.min(page, pageCount)}
         pageCount={pageCount}
         onDeleteSelected={() => void handleDeleteSelected()}
-        onExport={handleExport}
+        onExport={() => void handleExport()}
+        exportBusy={exporting}
         onPrintList={handlePrintSurveillance}
         printListLabel="Print Surveillance"
         onEmailClient={handleEmailSurveillance}

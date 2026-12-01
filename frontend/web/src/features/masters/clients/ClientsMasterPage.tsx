@@ -77,6 +77,9 @@ import {
   type PaymentTerm,
 } from './types'
 import { todayLocalIso } from '@/lib/localDate'
+import { chunkIds, collectExportRows, exportDoneNote, exportProgressNote } from '@/lib/exportAllPages'
+import { AuditHistoryDialog } from '@/components/lims/AuditHistoryDialog'
+import { CLIENT_AUDIT_LABELS, CLIENT_AUDIT_RELATED } from '@/lib/auditScopes'
 
 const normalizeText = (value: string) => value.trim()
 
@@ -390,6 +393,9 @@ export default function ClientsMasterPage() {
   const [listError, setListError] = useState<string | null>(null)
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const exportingRef = useRef(false)
+  const [exporting, setExporting] = useState(false)
+  const [historyClient, setHistoryClient] = useState<{ id: string; name: string } | null>(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [jumpTo, setJumpTo] = useState('')
@@ -1412,17 +1418,38 @@ export default function ClientsMasterPage() {
   }
 
   const handleExport = () => {
-    const exportRows = pagedRows
-    if (exportRows.length === 0) {
-      setSaveMessage('No clients to export.')
-      return
-    }
+    if (exportingRef.current) return
+    exportingRef.current = true
+    setExporting(true)
+    const tickedOnly = selectedIds.size > 0
+    setSaveMessage('Preparing Export…')
     void (async () => {
-      const ids = exportRows.map((row) => row.id)
-      const [fullById, factoryById] = await Promise.all([
-        loadClientsForExport(ids),
-        loadFactoryAddresses(ids),
-      ])
+      // Ticked clients, or every client matching the search (all pages, the list's own search).
+      const exportRows = await collectExportRows({
+        selectedIds,
+        pageRows: pagedRows,
+        getId: (row) => row.id,
+        fetchPage: async (exportPage, exportPageSize) => {
+          const found = await searchClients({
+            search: debouncedSearch,
+            limit: exportPageSize,
+            offset: (exportPage - 1) * exportPageSize,
+          })
+          return { rows: found.rows.map(mapSearchRow), total: found.total }
+        },
+        onProgress: (loaded, all) => setSaveMessage(exportProgressNote(loaded, all)),
+      })
+      if (exportRows.length === 0) {
+        setSaveMessage('No clients to export.')
+        return
+      }
+      const fullById = new Map<string, Record<string, unknown>>()
+      const factoryById = new Map<string, string>()
+      for (const ids of chunkIds(exportRows.map((row) => row.id))) {
+        const [full, factory] = await Promise.all([loadClientsForExport(ids), loadFactoryAddresses(ids)])
+        for (const [id, row] of full) fullById.set(id, row)
+        for (const [id, address] of factory) factoryById.set(id, address)
+      }
       const cell = (row: Record<string, unknown>, key: string) => {
         const value = row[key]
         return value == null ? '' : String(value)
@@ -1465,11 +1492,14 @@ export default function ClientsMasterPage() {
       a.download = `clients-export-${todayLocalIso()}.csv`
       a.click()
       URL.revokeObjectURL(url)
-      const exportNote = `Exported this page (${exportRows.length} of ${total}).`
-      toast(exportNote)
+      const exportNote = exportDoneNote(exportRows.length, tickedOnly)
+      toast.success(exportNote)
       setSaveMessage(exportNote)
     })().catch((err) => {
-      setSaveMessage(formatSupabaseError(err))
+      setSaveMessage(`Export Failed: ${formatSupabaseError(err)}`)
+    }).finally(() => {
+      exportingRef.current = false
+      setExporting(false)
     })
   }
 
@@ -1916,6 +1946,7 @@ export default function ClientsMasterPage() {
           onEdit={handleEdit}
           onCopy={handleCopy}
           onPortal={isAdmin ? (row) => setPortalClient({ id: row.id, company_name: row.company_name }) : undefined}
+          onHistory={isAdmin ? (row) => setHistoryClient({ id: row.id, name: row.company_name }) : undefined}
           sortKey={sortKey}
           sortDir={sortDir}
           onSort={handleSort}
@@ -1923,11 +1954,22 @@ export default function ClientsMasterPage() {
       </div>
 
       <div className="shrink-0">
+        <AuditHistoryDialog
+          open={historyClient != null}
+          onOpenChange={(open) => {
+            if (!open) setHistoryClient(null)
+          }}
+          table="clients"
+          rowId={historyClient?.id ?? null}
+          recordLabel={historyClient?.name || 'Client'}
+          related={CLIENT_AUDIT_RELATED}
+          fieldLabels={CLIENT_AUDIT_LABELS}
+        />
         <CustomerPortalDialog key={portalClient?.id ?? 'none'} client={portalClient} onOpenChange={(open) => !open && setPortalClient(null)} />
         <ClientsTableFooterBar
           message={saveMessage}
           responsiveWrap
-          loading={saveLoading}
+          loading={saveLoading || exporting}
           selectedCount={selectedIds.size}
           totalCount={total}
           rangeFrom={rangeFrom}

@@ -39,6 +39,7 @@ export function BisProjectsFooterBar({
   deleteLabel = 'Delete',
   deleteTitle = 'Delete Selected',
   onExport,
+  exportBusy = false,
   onPrintList,
   printListLabel = 'Print list',
   onEmailClient,
@@ -66,8 +67,10 @@ export function BisProjectsFooterBar({
   /** Inclusion list: the same button cancels the inclusion instead of deleting the licence. */
   deleteLabel?: string
   deleteTitle?: string
-  /** Export current page / selection as CSV. */
+  /** Export the ticked rows, or every row matching the search and filters (all pages), as CSV. */
   onExport?: () => void
+  /** True while the export is fetching its pages. */
+  exportBusy?: boolean
   onPrintList?: () => void
   /** Button label when `onPrintList` is provided (default: Print list). */
   printListLabel?: string
@@ -140,11 +143,14 @@ export function BisProjectsFooterBar({
               size="sm"
               className={actionBtnClass}
               onClick={onExport}
-              disabled={loading || totalCount === 0}
-              title="Export CSV (Selected Rows, or Current Page)"
+              disabled={loading || exportBusy || totalCount === 0}
+              aria-busy={exportBusy}
+              title={exportBusy ? 'Preparing Export…' : 'Export CSV (Ticked Rows, or All Rows Matching the Search and Filters)'}
             >
-              <Download className="size-3.5 shrink-0 sm:size-4" />
-              <span className="hidden lg:inline">Export</span>
+              {exportBusy
+                ? <RefreshCw className="size-3.5 shrink-0 animate-spin sm:size-4" />
+                : <Download className="size-3.5 shrink-0 sm:size-4" />}
+              <span className="hidden lg:inline">{exportBusy ? 'Exporting…' : 'Export'}</span>
             </Button>
           ) : null}
           {onPrintList ? (
