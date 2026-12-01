@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, Download, ExternalLink, FolderOpen, Plus, Sparkles } from 'lucide-react'
+import { Download, FolderOpen, Plus, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { limsDarkBarGlowStyle, limsDialogClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import { askStandards } from './isLibraryAsk'
+import { LibraryEmpty, LibraryFileRow, LibraryGroup } from './LibraryFileList'
 import { StandardsAskPanel } from './StandardsAskPanel'
 import {
   addReferenceLink,
@@ -18,127 +19,15 @@ import {
   type LibraryStandardHit,
 } from './isLibraryFiles'
 
-const STATUS_TONE: Record<string, string> = {
-  Withdrawn: 'bg-red-100 text-red-800',
-  Superseded: 'bg-stone-200 text-stone-700',
-  Included: 'bg-sky-100 text-sky-800',
-}
-
 type Selection = { has: (relpath: string) => boolean; toggle: (relpath: string) => void }
 
-const act = (p: Promise<void>) => void p.catch((e: unknown) => toast.error(e instanceof Error ? e.message : String(e)))
-
+/** A library file row of this dialog, ticked for Download Selected / Ask AI. */
 function FileRow({ file, label, tag, sel }: { file: LibraryFile; label?: string; tag?: string; sel: Selection }) {
-  // Phones: Edition and Pages move under the file name and View / Download keep only their icons, so the name gets
-  // the width instead of wrapping one letter per line.
-  const btn = 'h-7 gap-1 rounded-none px-2 text-[11px] max-sm:w-8 max-sm:justify-center max-sm:px-0'
-  const meta = [file.year, file.pages != null ? `${file.pages} Pages` : ''].filter(Boolean).join(' · ')
-  return (
-    <tr className="border-b border-stone-200 last:border-b-0 hover:bg-amber-50/40">
-      <td className="w-9 px-3 py-1.5 align-middle max-sm:w-8 max-sm:pl-2.5 max-sm:pr-1">
-        <input
-          type="checkbox"
-          className="h-4 w-4 accent-amber-700"
-          checked={sel.has(file.relpath)}
-          onChange={() => sel.toggle(file.relpath)}
-          aria-label={`Select ${file.name}`}
-        />
-      </td>
-      <td className="min-w-0 px-2 py-1.5 align-middle text-sm text-stone-900">
-        {label ? <span className="font-medium">{label}</span> : null}
-        <span className={cn('[overflow-wrap:anywhere]', label && 'block text-xs text-stone-500')}>{file.name}</span>
-        {tag ? <span className="ml-1 inline-flex bg-amber-100 px-1.5 text-[10px] font-medium uppercase text-amber-800">{tag}</span> : null}
-        {file.status && file.status !== 'Current' ? (
-          <span
-            className={cn('ml-1 inline-flex px-1.5 text-[10px] font-medium uppercase', STATUS_TONE[file.status] ?? 'bg-stone-100 text-stone-600')}
-            title={file.supersededBy ? `Superseded by ${file.supersededBy}` : undefined}
-          >
-            {file.status}
-            {file.supersededBy ? ` → ${file.supersededBy}` : ''}
-          </span>
-        ) : null}
-        {meta ? <span className="mt-0.5 block text-[11px] tabular-nums text-stone-500 sm:hidden">{meta}</span> : null}
-      </td>
-      <td className="hidden w-16 px-2 py-1.5 text-center align-middle text-xs tabular-nums text-stone-600 sm:table-cell">{file.year || '—'}</td>
-      <td className="hidden w-16 px-2 py-1.5 text-right align-middle text-xs tabular-nums text-stone-600 sm:table-cell">{file.pages ?? '—'}</td>
-      <td className="w-px px-2 py-1.5 align-middle sm:w-[11.5rem] sm:px-3">
-        <div className="flex justify-end gap-1.5">
-          <Button type="button" variant="outline" size="sm" className={btn} onClick={() => act(openLibraryFile(file.relpath))} aria-label={`View ${file.name}`} title="View">
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-            <span className="max-sm:hidden">View</span>
-          </Button>
-          <Button type="button" variant="outline" size="sm" className={btn} onClick={() => act(openLibraryFile(file.relpath, true))} aria-label={`Download ${file.name}`} title="Download">
-            <Download className="h-3.5 w-3.5" aria-hidden />
-            <span className="max-sm:hidden">Download</span>
-          </Button>
-        </div>
-      </td>
-    </tr>
-  )
+  return <LibraryFileRow file={file} label={label} tag={tag} checked={sel.has(file.relpath)} onToggle={() => sel.toggle(file.relpath)} />
 }
 
-function Group({
-  title,
-  count,
-  collapsible = false,
-  action,
-  children,
-}: {
-  title: string
-  count: number
-  collapsible?: boolean
-  action?: React.ReactNode
-  children: React.ReactNode
-}) {
-  const [open, setOpen] = useState(!collapsible)
-  const label = (
-    <>
-      {collapsible ? open ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden /> : null}
-      {title} <span className="font-normal text-stone-500">({count})</span>
-    </>
-  )
-  return (
-    <section className="border border-stone-300 bg-white">
-      <div className={cn('flex items-center gap-2 bg-stone-100 px-3 py-1.5', open && 'border-b border-stone-300')}>
-        {collapsible ? (
-          <button
-            type="button"
-            className="flex flex-1 items-center gap-1.5 text-left text-xs font-semibold uppercase tracking-wide text-stone-700"
-            onClick={() => setOpen((o) => !o)}
-            aria-expanded={open}
-          >
-            {label}
-          </button>
-        ) : (
-          <h3 className="flex flex-1 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-stone-700">{label}</h3>
-        )}
-        {action}
-      </div>
-      {open ? (
-        <table className="w-full border-collapse">
-          <thead>
-            <tr className="border-b border-stone-200 text-[10px] uppercase tracking-wide text-stone-500">
-              <th className="w-9 px-3 py-1 max-sm:w-8" />
-              <th className="px-2 py-1 text-left font-medium">File</th>
-              <th className="hidden w-16 px-2 py-1 text-center font-medium sm:table-cell">Edition</th>
-              <th className="hidden w-16 px-2 py-1 text-right font-medium sm:table-cell">Pages</th>
-              <th className="w-px px-2 py-1 sm:w-[11.5rem] sm:px-3" />
-            </tr>
-          </thead>
-          <tbody>{children}</tbody>
-        </table>
-      ) : null}
-    </section>
-  )
-}
-
-const Empty = ({ text }: { text: string }) => (
-  <tr>
-    <td colSpan={5} className="px-3 py-2 text-xs text-muted-foreground">
-      {text}
-    </td>
-  </tr>
-)
+const Group = LibraryGroup
+const Empty = LibraryEmpty
 
 /** Add Reference: type an IS number, pick the standard from the library, and it stays linked to this IS Code. */
 function AddReferenceDialog({
@@ -373,10 +262,10 @@ export function IsLibraryFilesDialog({
           ) : null}
           {mode === 'files' && !loading && !error && !nothing ? (
             <>
+              {/* Shown only once files are ticked (the standing hint line was removed, owner 1 Dec 2026). */}
+              {selected.size ? (
               <div className="flex flex-wrap items-center gap-2 text-xs text-stone-600">
-                <span className="mr-auto min-w-0">
-                  {selected.size ? `${selected.size} Selected — Ask AI Reads Only These` : 'Tick Files to Download Them Together or to Ask AI About Them Only'}
-                </span>
+                <span className="mr-auto min-w-0">{`${selected.size} Selected — Ask AI Reads Only These`}</span>
                 {selected.size ? (
                   <>
                     <Button type="button" variant="outline" size="sm" className="h-7 rounded-none px-2 text-[11px]" onClick={() => setSelected(new Set())}>
@@ -389,6 +278,7 @@ export function IsLibraryFilesDialog({
                   </>
                 ) : null}
               </div>
+              ) : null}
               <Group title="Main Standard" count={f.standards.length}>
                 {f.standards.length ? f.standards.map((s) => <FileRow key={s.relpath} file={s} sel={sel} />) : <Empty text="Not in the Library." />}
               </Group>
