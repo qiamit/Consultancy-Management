@@ -4,6 +4,7 @@ import { limsDarkBarGlowStyle, limsPageShellClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import { activePickerClients, getPickerClients, type PickerClientRow } from '@/lib/clientsCache'
 import { supabase } from '@/lib/supabaseClient'
+import { UNSAVED_CLOSE_MESSAGE, useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard'
 import { useFormDialogOpenChange } from '@/lib/formDialogOpenChange'
 import { useMasterUiSearchState } from '@/lib/useMasterUiSearchState'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -20,13 +21,14 @@ import {
 import {
   computeQuotationTotals,
   emptyQuotationForm,
+  emptyQuotationLine,
   parseMoney,
   rowToForm,
   type QuotationForm as QuotationFormType,
   type QuotationRow,
   type QuotationStatus,
 } from '../quotation/types'
-import { DEFAULT_CONSULTANCY_GST, DEFAULT_CONSULTANCY_SAC } from './financeRules'
+import { DEFAULT_CONSULTANCY_GST, DEFAULT_CONSULTANCY_SAC, defaultLineGstForKind, formForDocumentKind } from './financeRules'
 import { InvoiceAgeingStrip } from './InvoiceAgeingStrip'
 import {
   emptyInvoiceAgeing,
@@ -41,6 +43,7 @@ import {
 import {
   deleteSaleDocuments,
   fetchNextSaleDocumentNumber,
+  fetchSaleDocumentById,
   fetchSaleDocumentsPage,
   formatSaleApiError,
   refreshSaleLedgerCache,
@@ -179,6 +182,26 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
     }
   })
   const [form, setForm] = useState<QuotationFormType>(() => emptyQuotationForm())
+  // Closing with X or Escape asks first when something was changed and not saved.
+  const unsaved = useUnsavedChangesGuard(form, showForm)
+  const resetUnsaved = unsaved.reset
+  useEffect(() => {
+    resetUnsaved()
+  }, [editId, resetUnsaved])
+  const requestFormOpenChange = (open: boolean) => {
+    if (open || !unsaved.isDirty()) {
+      handleFormOpenChange(open)
+      return
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    void confirm(UNSAVED_CLOSE_MESSAGE, {
+      title: 'Unsaved Changes',
+      confirmLabel: 'Close Without Saving',
+      destructive: true,
+    }).then((ok) => {
+      if (ok) handleFormOpenChange(false)
+    })
+  }
   const [saveLoading, setSaveLoading] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null)
@@ -497,6 +520,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
       })),
     ])
     const draft = emptyQuotationForm(next)
+    draft.lines = [emptyQuotationLine(defaultLineGstForKind(config.documentKind))]
     if (config.documentKind === 'invoice') {
       draft.gstPercent = DEFAULT_CONSULTANCY_GST
       draft.lines = draft.lines.map((line) => ({
@@ -555,8 +579,29 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
       return
     }
 
-    if (!listLoading) setEdit(null)
-  }, [editId, rows, listLoading, bootstrapNewForm, setEdit])
+    if (listLoading) return
+    // Not on the page that is loaded (for example opened from global search): load that one document.
+    const wanted = editId
+    hydratedEditRef.current = wanted
+    void fetchSaleDocumentById(config.documentKind, wanted)
+      .then((row) => {
+        if (hydratedEditRef.current !== wanted) return
+        if (row) {
+          setForm(rowToForm(row, false))
+          setSaveMessage(null)
+        } else {
+          hydratedEditRef.current = null
+          setMessage(`This ${config.title} could not be found. It may have been deleted.`)
+          setEdit(null)
+        }
+      })
+      .catch((err: unknown) => {
+        if (hydratedEditRef.current !== wanted) return
+        hydratedEditRef.current = null
+        setMessage(formatSaleApiError(err))
+        setEdit(null)
+      })
+  }, [editId, rows, listLoading, bootstrapNewForm, setEdit, config.documentKind, config.title])
 
   const openNew = () => {
     setSaveMessage(null)
@@ -609,7 +654,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         persistStatus === form.status ? form : { ...form, status: persistStatus },
         editingId,
       )
-      const totals = computeQuotationTotals(form)
+      const totals = computeQuotationTotals(formForDocumentKind(config.documentKind, form))
       const convertSource: QuotationRow = {
         id: editingId ?? 'new',
         quotation_number: form.quotationNumber,
@@ -970,8 +1015,10 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         documentKind={config.documentKind}
       />
 
-      <Dialog open={showForm} onOpenChange={handleFormOpenChange}>
+      <Dialog open={showForm} onOpenChange={requestFormOpenChange}>
         <DialogContent
+          onPointerDownCapture={unsaved.markTouched}
+          onKeyDownCapture={unsaved.markTouched}
           persistOnFocusLoss
           aria-describedby={undefined}
           className={cn(

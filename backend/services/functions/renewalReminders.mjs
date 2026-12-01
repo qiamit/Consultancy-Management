@@ -23,6 +23,19 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** An on/off environment value: 1 / true / yes / on (any case) is on; 0 / false / empty / anything else is off. */
+export function envFlagOn(value) {
+  return ['1', 'true', 'yes', 'on'].includes(String(value ?? '').trim().toLowerCase())
+}
+
+/**
+ * RENEWAL_REMINDERS_DISABLED=1 switches the automatic daily run off on this server (so a second server never mails
+ * the same reminders). A manual "send now" from the app still works.
+ */
+export function schedulerDisabledByServer() {
+  return envFlagOn(process.env.RENEWAL_REMINDERS_DISABLED)
+}
+
 /** Today's date and hour in India (UTC+5:30). */
 export function istNow(now = new Date()) {
   const ist = new Date(now.getTime() + 330 * 60 * 1000)
@@ -507,7 +520,10 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
   }
 
   function startScheduler() {
-    if (process.env.RENEWAL_REMINDERS_DISABLED === 'true') return
+    if (schedulerDisabledByServer()) {
+      console.log('[renewal-reminders] automatic reminders are off on this server (RENEWAL_REMINDERS_DISABLED)')
+      return
+    }
     setTimeout(tick, 60_000).unref?.()
     setInterval(tick, CHECK_EVERY_MS).unref?.()
   }
@@ -605,5 +621,5 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
     return { skipped: backlog.length + reopen.length }
   }
 
-  return { plan, sendNow, enable, startScheduler, tick, istNow }
+  return { plan, sendNow, enable, startScheduler, schedulerDisabledByServer, tick, istNow }
 }

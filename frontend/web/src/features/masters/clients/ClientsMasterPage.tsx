@@ -77,6 +77,9 @@ import {
   type PaymentTerm,
 } from './types'
 import { todayLocalIso } from '@/lib/localDate'
+import { chunkIds, collectExportRows, exportDoneNote, exportProgressNote } from '@/lib/exportAllPages'
+import { AuditHistoryDialog } from '@/components/lims/AuditHistoryDialog'
+import { CLIENT_AUDIT_LABELS, CLIENT_AUDIT_RELATED } from '@/lib/auditScopes'
 
 const normalizeText = (value: string) => value.trim()
 
@@ -390,6 +393,9 @@ export default function ClientsMasterPage() {
   const [listError, setListError] = useState<string | null>(null)
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const exportingRef = useRef(false)
+  const [exporting, setExporting] = useState(false)
+  const [historyClient, setHistoryClient] = useState<{ id: string; name: string } | null>(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [jumpTo, setJumpTo] = useState('')
@@ -454,7 +460,13 @@ export default function ClientsMasterPage() {
   const allowDuplicateRef = useRef(false)
   const [copySourceId, setCopySourceId] = useState<string | null>(null)
   const [copyName, setCopyName] = useState('')
-  const [csvPreview, setCsvPreview] = useState<{ valid: Array<Record<string, unknown>>; invalid: string[][] } | null>(null)
+  const [csvPreview, setCsvPreview] = useState<{
+    valid: Array<Record<string, unknown>>
+    invalid: string[][]
+    /** Clients already in the master (matched by id or company name): only their filled-in cells are written. */
+    existing: Array<{ id: string; changes: Record<string, unknown> }>
+    fresh: Array<Record<string, unknown>>
+  } | null>(null)
 
   const gstError = useMemo(() => (isValidGst(form.gstNumber) ? null : 'Invalid GST Number'), [form.gstNumber])
   const mobileError = useMemo(
@@ -1406,17 +1418,38 @@ export default function ClientsMasterPage() {
   }
 
   const handleExport = () => {
-    const exportRows = pagedRows
-    if (exportRows.length === 0) {
-      setSaveMessage('No clients to export.')
-      return
-    }
+    if (exportingRef.current) return
+    exportingRef.current = true
+    setExporting(true)
+    const tickedOnly = selectedIds.size > 0
+    setSaveMessage('Preparing Export…')
     void (async () => {
-      const ids = exportRows.map((row) => row.id)
-      const [fullById, factoryById] = await Promise.all([
-        loadClientsForExport(ids),
-        loadFactoryAddresses(ids),
-      ])
+      // Ticked clients, or every client matching the search (all pages, the list's own search).
+      const exportRows = await collectExportRows({
+        selectedIds,
+        pageRows: pagedRows,
+        getId: (row) => row.id,
+        fetchPage: async (exportPage, exportPageSize) => {
+          const found = await searchClients({
+            search: debouncedSearch,
+            limit: exportPageSize,
+            offset: (exportPage - 1) * exportPageSize,
+          })
+          return { rows: found.rows.map(mapSearchRow), total: found.total }
+        },
+        onProgress: (loaded, all) => setSaveMessage(exportProgressNote(loaded, all)),
+      })
+      if (exportRows.length === 0) {
+        setSaveMessage('No clients to export.')
+        return
+      }
+      const fullById = new Map<string, Record<string, unknown>>()
+      const factoryById = new Map<string, string>()
+      for (const ids of chunkIds(exportRows.map((row) => row.id))) {
+        const [full, factory] = await Promise.all([loadClientsForExport(ids), loadFactoryAddresses(ids)])
+        for (const [id, row] of full) fullById.set(id, row)
+        for (const [id, address] of factory) factoryById.set(id, address)
+      }
       const cell = (row: Record<string, unknown>, key: string) => {
         const value = row[key]
         return value == null ? '' : String(value)
@@ -1459,11 +1492,14 @@ export default function ClientsMasterPage() {
       a.download = `clients-export-${todayLocalIso()}.csv`
       a.click()
       URL.revokeObjectURL(url)
-      const exportNote = `Exported this page (${exportRows.length} of ${total}).`
-      toast(exportNote)
+      const exportNote = exportDoneNote(exportRows.length, tickedOnly)
+      toast.success(exportNote)
       setSaveMessage(exportNote)
     })().catch((err) => {
-      setSaveMessage(formatSupabaseError(err))
+      setSaveMessage(`Export Failed: ${formatSupabaseError(err)}`)
+    }).finally(() => {
+      exportingRef.current = false
+      setExporting(false)
     })
   }
 
@@ -1507,6 +1543,8 @@ export default function ClientsMasterPage() {
         const has = (key: string) => col[key] != null
 
         const valid: Array<Record<string, unknown>> = []
+        /** Per valid row: the columns whose CSV cell was actually filled in. */
+        const filledKeys: Array<Set<string>> = []
         const invalid: string[][] = []
 
         for (const cells of rowsData) {
@@ -1569,14 +1607,20 @@ export default function ClientsMasterPage() {
           const id = normalizeText(get(cells, 'id'))
           if (id) valid.push({ ...payload, id })
           else valid.push(payload)
+          filledKeys.push(
+            new Set(Object.keys(payload).filter((key) => get(cells, CLIENT_IMPORT_CSV_FIELD[key] ?? key).trim() !== '')),
+          )
         }
 
         if (valid.length === 0 && invalid.length === 0) {
           setSaveMessage('No valid rows found (company_name missing).')
           return
         }
-        setCsvPreview({ valid, invalid })
-        setSaveMessage(`${valid.length} row(s) ready. ${invalid.length} invalid row(s) held back.`)
+        const { existing, fresh } = await splitClientImportRows(valid, filledKeys)
+        setCsvPreview({ valid, invalid, existing, fresh })
+        setSaveMessage(
+          `${fresh.length} new client(s) and ${existing.length} existing client(s) ready. ${invalid.length} invalid row(s) held back.`,
+        )
       } catch (err) {
         setSaveMessage(formatSupabaseError(err))
       } finally {
@@ -1591,12 +1635,17 @@ export default function ClientsMasterPage() {
     void (async () => {
       setSaveLoading(true)
       try {
-        const withId = preview.valid.filter((row) => row.id)
-        const byName = preview.valid.filter((row) => !row.id)
+        // New clients are inserted in full. A client already in the master only gets the cells that
+        // were filled in the CSV, so a short CSV (say name + email) cannot blank its other details.
+        const withId = preview.fresh.filter((row) => row.id)
+        const byName = preview.fresh.filter((row) => !row.id)
         if (withId.length > 0) await writeClientImportRows(withId, 'id')
         if (byName.length > 0) await writeClientImportRows(byName, 'company_name')
+        for (const row of preview.existing) await updateImportedClient(row.id, row.changes)
         await saveImportedFactoryAddresses(preview.valid)
-        setSaveMessage(`Imported ${preview.valid.length} valid client(s). ${preview.invalid.length} invalid row(s) were not imported.`)
+        setSaveMessage(
+          `Imported ${preview.fresh.length} new client(s) and updated ${preview.existing.length} existing client(s). ${preview.invalid.length} invalid row(s) were not imported.`,
+        )
         setCsvPreview(null)
         invalidateClientsCache()
         await loadClients()
@@ -1897,6 +1946,7 @@ export default function ClientsMasterPage() {
           onEdit={handleEdit}
           onCopy={handleCopy}
           onPortal={isAdmin ? (row) => setPortalClient({ id: row.id, company_name: row.company_name }) : undefined}
+          onHistory={isAdmin ? (row) => setHistoryClient({ id: row.id, name: row.company_name }) : undefined}
           sortKey={sortKey}
           sortDir={sortDir}
           onSort={handleSort}
@@ -1904,11 +1954,22 @@ export default function ClientsMasterPage() {
       </div>
 
       <div className="shrink-0">
+        <AuditHistoryDialog
+          open={historyClient != null}
+          onOpenChange={(open) => {
+            if (!open) setHistoryClient(null)
+          }}
+          table="clients"
+          rowId={historyClient?.id ?? null}
+          recordLabel={historyClient?.name || 'Client'}
+          related={CLIENT_AUDIT_RELATED}
+          fieldLabels={CLIENT_AUDIT_LABELS}
+        />
         <CustomerPortalDialog key={portalClient?.id ?? 'none'} client={portalClient} onOpenChange={(open) => !open && setPortalClient(null)} />
         <ClientsTableFooterBar
           message={saveMessage}
           responsiveWrap
-          loading={saveLoading}
+          loading={saveLoading || exporting}
           selectedCount={selectedIds.size}
           totalCount={total}
           rangeFrom={rangeFrom}
@@ -1950,7 +2011,11 @@ export default function ClientsMasterPage() {
             <DialogTitle>Import Preview</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 p-4 text-sm">
-            <p>{csvPreview?.valid.length ?? 0} valid row(s) will be imported.</p>
+            <p>{csvPreview?.fresh.length ?? 0} new client(s) will be added.</p>
+            <p>
+              {csvPreview?.existing.length ?? 0} existing client(s) will be updated. Only the cells filled in the
+              CSV change; blank cells and missing columns leave the saved details as they are.
+            </p>
             <p>{csvPreview?.invalid.length ?? 0} invalid row(s) will be skipped.</p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" className="h-10 min-h-10" onClick={commitCsvImport} disabled={!csvPreview?.valid.length}>Import Valid Rows</Button>
@@ -2055,6 +2120,78 @@ function clientRowWithoutFactory(row: Record<string, unknown>) {
   const next = { ...row }
   delete next.factory_address
   return next
+}
+
+/** Payload column -> the CSV field it is read from (where the names differ). */
+const CLIENT_IMPORT_CSV_FIELD: Record<string, string> = {
+  name: 'company_name',
+  is_women_entrepreneur: 'women_entrepreneur',
+  is_startup: 'startup_status',
+}
+
+/**
+ * Splits import rows into clients already in the master (matched by id, else by exact company name)
+ * and new ones. For an existing client only the columns filled in the CSV are kept as `changes`.
+ */
+async function splitClientImportRows(
+  valid: Array<Record<string, unknown>>,
+  filledKeys: Array<Set<string>>,
+): Promise<{
+  existing: Array<{ id: string; changes: Record<string, unknown> }>
+  fresh: Array<Record<string, unknown>>
+}> {
+  const ids = [...new Set(valid.map((row) => String(row.id ?? '')).filter(Boolean))]
+  const names = [...new Set(valid.filter((row) => !row.id).map((row) => String(row.company_name ?? '')).filter(Boolean))]
+  const knownIds = new Set<string>()
+  const idByName = new Map<string, string>()
+  const CHUNK = 50
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const { data, error } = await supabase.from('clients').select('id').in('id', ids.slice(i, i + CHUNK))
+    if (error) throw error
+    for (const raw of data ?? []) knownIds.add(String((raw as { id: string }).id))
+  }
+  for (let i = 0; i < names.length; i += CHUNK) {
+    const { data, error } = await supabase
+      .from('clients')
+      .select('id, company_name')
+      .in('company_name', names.slice(i, i + CHUNK))
+    if (error) throw error
+    for (const raw of data ?? []) {
+      const row = raw as { id: string; company_name: string | null }
+      if (row.company_name) idByName.set(row.company_name, row.id)
+    }
+  }
+  const existing: Array<{ id: string; changes: Record<string, unknown> }> = []
+  const fresh: Array<Record<string, unknown>> = []
+  valid.forEach((row, index) => {
+    const rowId = String(row.id ?? '')
+    const id = rowId ? (knownIds.has(rowId) ? rowId : '') : (idByName.get(String(row.company_name ?? '')) ?? '')
+    if (!id) {
+      fresh.push(row)
+      return
+    }
+    const filled = filledKeys[index] ?? new Set<string>()
+    const changes: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(row)) {
+      if (key === 'id' || key === 'factory_address') continue
+      if (filled.has(key)) changes[key] = value
+    }
+    existing.push({ id, changes })
+  })
+  return { existing, fresh }
+}
+
+async function updateImportedClient(id: string, changes: Record<string, unknown>) {
+  const pending = { ...changes }
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (Object.keys(pending).length === 0) return
+    const { error } = await supabase.from('clients').update(pending).eq('id', id)
+    if (!error) return
+    const column = missingColumnName(error)
+    if (!missingColumnError(error) || !column || !(column in pending)) throw error
+    delete pending[column]
+  }
+  throw new Error('Unable to import clients')
 }
 
 async function writeClientImportRows(rows: Array<Record<string, unknown>>, onConflict: 'id' | 'company_name') {

@@ -521,6 +521,15 @@ export function LegalDocumentsModuleDialog({
   }
   // The module as last loaded or saved (its key; '' = not known), to warn before closing with unsaved changes.
   const savedModuleKeyRef = useRef('')
+  /**
+   * Undertakings / Self Evaluation autosave guard. `loadedFor` is the licence whose saved data was
+   * read successfully; `saved` holds the last-known saved JSON per module. Autosave runs only for
+   * that licence and only when the form differs, so a failed load can never write blanks over saved data.
+   */
+  const undertakingAutosaveRef = useRef<{ loadedFor: string | null; saved: Record<string, string> }>({
+    loadedFor: null,
+    saved: {},
+  })
   const [factoryTestReports, setFactoryTestReports] = useState<FactoryTestReportModulePayload>(
     () => emptyFactoryTestReportPayload(),
   )
@@ -750,17 +759,18 @@ export function LegalDocumentsModuleDialog({
       setFileNames({})
       setLoading(true)
       setStatus(null)
+      undertakingAutosaveRef.current = { loadedFor: null, saved: {} }
       void (async () => {
         try {
           const [general, duration, fee, evaluation, company, previewSettings] = await Promise.all([
-            showAllUndertakingsFields ? fetchBisModulePayload(row.id, 'undertaking-general').catch(() => null) : Promise.resolve(null),
-            showAllUndertakingsFields ? fetchBisModulePayload(row.id, 'undertaking-long-duration').catch(() => null) : Promise.resolve(null),
-            showAllUndertakingsFields ? fetchBisModulePayload(row.id, 'undertaking-mmf').catch(() => null) : Promise.resolve(null),
-            fetchBisModulePayload(row.id, 'self-evaluation-form').catch(() => null),
+            showAllUndertakingsFields ? fetchBisModulePayload(row.id, 'undertaking-general') : Promise.resolve(null),
+            showAllUndertakingsFields ? fetchBisModulePayload(row.id, 'undertaking-long-duration') : Promise.resolve(null),
+            showAllUndertakingsFields ? fetchBisModulePayload(row.id, 'undertaking-mmf') : Promise.resolve(null),
+            fetchBisModulePayload(row.id, 'self-evaluation-form'),
             row.client_id
               ? supabase.from('clients').select('company_scale').eq('id', row.client_id).maybeSingle()
               : Promise.resolve({ data: null, error: null }),
-            showAllUndertakingsFields ? fetchBisModulePayload(row.id, 'all-required-undertakings').catch(() => null) : Promise.resolve(null),
+            showAllUndertakingsFields ? fetchBisModulePayload(row.id, 'all-required-undertakings') : Promise.resolve(null),
           ])
           if (company.error) throw company.error
           const firmStatus = undertakingFirmStatusFromCompanyScale(
@@ -774,6 +784,16 @@ export function LegalDocumentsModuleDialog({
           setCompanyFirmStatus(firmStatus)
           setUndertakingMinimumFee({ ...parseUndertakingMinimumFeePayload(fee), firmStatus })
           setSelfEvaluation(parseSelfEvaluationPayload(evaluation))
+          undertakingAutosaveRef.current = {
+            loadedFor: row.id,
+            saved: {
+              'undertaking-general': JSON.stringify(parseUndertakingGeneralPayload(general)),
+              'undertaking-long-duration': JSON.stringify(parseUndertakingLongDurationPayload(duration)),
+              // Without the firm status taken from the client: a changed status is still saved.
+              'undertaking-mmf': JSON.stringify(parseUndertakingMinimumFeePayload(fee)),
+              'self-evaluation-form': JSON.stringify(parseSelfEvaluationPayload(evaluation)),
+            },
+          }
           const savedPreviewOptions = previewSettings?.previewOptions
           setUndertakingPreviewOptions({
             ...DEFAULT_UNDERTAKING_PREVIEW_OPTIONS,
@@ -1040,17 +1060,27 @@ export function LegalDocumentsModuleDialog({
   useEffect(() => {
     if (!open || !row?.id || loading || (!showAllUndertakingsFields && !showSelfEvaluationFields)) return
     const timer = window.setTimeout(() => {
-      const saves: Promise<unknown>[] = []
-      if (showAllUndertakingsFields && selectedUndertaking === 'undertaking-general') {
-        saves.push(saveBisModulePayload(row.id, 'undertaking-general', undertakingGeneral))
-      } else if (showAllUndertakingsFields && selectedUndertaking === 'undertaking-long-duration') {
-        saves.push(saveBisModulePayload(row.id, 'undertaking-long-duration', undertakingLongDuration))
-      } else if (showAllUndertakingsFields && selectedUndertaking === 'undertaking-mmf') {
-        saves.push(saveBisModulePayload(row.id, 'undertaking-mmf', undertakingMinimumFee))
-      } else if (selectedUndertaking === 'self-evaluation-form' || showSelfEvaluationFields) {
-        saves.push(saveBisModulePayload(row.id, 'self-evaluation-form', selfEvaluation))
+      const guard = undertakingAutosaveRef.current
+      // Saved data was not read (load failed or still for another licence): never write over it.
+      if (guard.loadedFor !== row.id) return
+      const save = (kind: BisPrintDocumentKind, payload: Record<string, unknown>) => {
+        const json = JSON.stringify(payload)
+        if (guard.saved[kind] === json) return
+        void saveBisModulePayload(row.id, kind, payload)
+          .then(() => {
+            if (undertakingAutosaveRef.current === guard) guard.saved[kind] = json
+          })
+          .catch((err) => toast.error(formatBisApiError(err)))
       }
-      void Promise.all(saves).catch((err) => toast.error(formatBisApiError(err)))
+      if (showAllUndertakingsFields && selectedUndertaking === 'undertaking-general') {
+        save('undertaking-general', undertakingGeneral)
+      } else if (showAllUndertakingsFields && selectedUndertaking === 'undertaking-long-duration') {
+        save('undertaking-long-duration', undertakingLongDuration)
+      } else if (showAllUndertakingsFields && selectedUndertaking === 'undertaking-mmf') {
+        save('undertaking-mmf', undertakingMinimumFee)
+      } else if (selectedUndertaking === 'self-evaluation-form' || showSelfEvaluationFields) {
+        save('self-evaluation-form', selfEvaluation)
+      }
     }, 700)
     return () => window.clearTimeout(timer)
   }, [

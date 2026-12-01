@@ -78,7 +78,7 @@ import {
   type PaymentMethod,
 } from './types'
 import { amountInIndianRupeesWords } from './amountInIndianRupeesWords'
-import { gstSupplyMode, tdsAmount } from '@/features/finance/sale/shared/financeRules'
+import { defaultLineGstForKind, formForDocumentKind, gstSupplyMode, tdsAmount } from '@/features/finance/sale/shared/financeRules'
 import {
   listClientInvoiceBalances,
   listClientReceipts,
@@ -571,9 +571,12 @@ export function QuotationFormView({
   const showCgst = placeOfSupply ? supplyMode === 'intra' : showCgstRow
   const showSgst = placeOfSupply ? supplyMode === 'intra' : showSgstRow
   const showIgst = placeOfSupply ? supplyMode === 'inter' : showIgstRow
-  const totals = computeQuotationTotals(form, supplyMode)
+  // Totals on screen use the form exactly as it will be saved (missing line GST defaults to 18% on
+  // sale documents), so the figure shown here is the figure on the saved document and its PDF.
+  const formAsSaved = formForDocumentKind(documentKind, form)
+  const totals = computeQuotationTotals(formAsSaved, supplyMode)
   // Per-line GST after each line's share of the header discount (adds up to the totals).
-  const lineTaxBreakdowns = computeLineTaxBreakdowns(form, supplyMode)
+  const lineTaxBreakdowns = computeLineTaxBreakdowns(formAsSaved, supplyMode)
   const showGstBreakdown = showCgst || showSgst || showIgst
   const visibleInvoiceBalances = form.clientId ? invoiceBalances : []
   const matchedInvoiceBalance = visibleInvoiceBalances.find(
@@ -787,7 +790,9 @@ export function QuotationFormView({
       itemCode: itemCode.trim(),
       unit: unit.trim() || form.lines.find((l) => l.key === lineKey)?.unit || 'Nos',
       rate: String(Number.isFinite(salePrice) ? salePrice : 0),
-      gstPercent: String(Number.isFinite(gstPercent) ? gstPercent : 0),
+      // A product with no GST rate in the master keeps the line's own rate (18% by default on sale
+      // documents). 0% is charged only when it is typed in the GST % column.
+      ...(Number.isFinite(gstPercent) && gstPercent > 0 ? { gstPercent: String(gstPercent) } : {}),
     })
     const combined = joinLineItemText(description, details)
     setDescQueryByKey((prev) => ({ ...prev, [lineKey]: combined }))
@@ -795,7 +800,7 @@ export function QuotationFormView({
   }
 
   const addLine = () => {
-    onChange({ ...form, lines: [...form.lines, emptyQuotationLine()] })
+    onChange({ ...form, lines: [...form.lines, emptyQuotationLine(defaultLineGstForKind(documentKind))] })
   }
 
   const removeLine = (key: string) => {

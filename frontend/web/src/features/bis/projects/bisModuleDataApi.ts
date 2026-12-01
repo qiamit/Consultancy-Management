@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabaseClient'
+import { ModuleEditConflictError, mergeModulePayload } from './moduleSaveMerge'
 import type { BisPrintDocumentKind } from '../print/printBisDocument'
 import type { TechnicalStaffRow } from '../print/technicalStaffHtml'
 import type { TopManagementRow } from '../print/topManagementHtml'
@@ -42,37 +43,162 @@ function formatApiError(err: unknown): string {
   return 'Something went wrong'
 }
 
-export async function fetchBisModulePayload(
-  projectId: string,
-  moduleKind: BisPrintDocumentKind,
-): Promise<Record<string, unknown> | null> {
+/**
+ * What this browser tab last knew about each module row, so a save can tell whether someone else
+ * saved in between (see moduleSaveMerge.ts).
+ *   version  = the row's updated_at when read or last saved here (null: the row did not exist);
+ *   base     = the payload this tab's screens were built from;
+ *   diverged = the database holds merged-in changes from someone else that the open screen does not show.
+ */
+type KnownModule = { version: string | null; base: Record<string, unknown> | null; diverged: boolean }
+const knownModules = new Map<string, KnownModule>()
+/** Saves of one module run one after another, so two quick autosaves cannot trip over each other. */
+const saveQueues = new Map<string, Promise<void>>()
+
+/** A private copy: callers keep editing the object they passed in. */
+function snapshot(payload: Record<string, unknown> | null): Record<string, unknown> | null {
+  return payload ? (JSON.parse(JSON.stringify(payload)) as Record<string, unknown>) : null
+}
+
+const moduleKey = (projectId: string, moduleKind: string) => `${projectId}|${moduleKind}`
+
+function asPayload(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  return value as Record<string, unknown>
+}
+
+type ModuleRow = { payload?: unknown; updated_at?: string | null }
+
+async function readModuleRow(projectId: string, moduleKind: string): Promise<ModuleRow | null> {
   const { data, error } = await supabase
     .from('bis_project_module_data')
-    .select('payload')
+    .select('payload, updated_at')
     .eq('bis_project_id', projectId)
     .eq('module_kind', moduleKind)
     .maybeSingle()
   if (error) throw new Error(formatApiError(error))
-  const payload = (data as { payload?: unknown } | null)?.payload
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
-  return payload as Record<string, unknown>
+  return (data as ModuleRow | null) ?? null
 }
 
+export async function fetchBisModulePayload(
+  projectId: string,
+  moduleKind: BisPrintDocumentKind,
+): Promise<Record<string, unknown> | null> {
+  const row = await readModuleRow(projectId, moduleKind)
+  const payload = asPayload(row?.payload)
+  knownModules.set(moduleKey(projectId, moduleKind), {
+    version: row?.updated_at ?? null,
+    base: snapshot(payload),
+    diverged: false,
+  })
+  return payload
+}
+
+/** Writes the whole row (insert or replace). Used when this tab never read the module. */
+async function upsertModuleRow(
+  projectId: string,
+  moduleKind: string,
+  payload: Record<string, unknown>,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('bis_project_module_data')
+    .upsert(
+      { bis_project_id: projectId, module_kind: moduleKind, payload, updated_at: new Date().toISOString() },
+      { onConflict: 'bis_project_id,module_kind' },
+    )
+    .select('updated_at')
+  if (error) throw new Error(formatApiError(error))
+  return ((data as ModuleRow[] | null)?.[0]?.updated_at as string | undefined) ?? null
+}
+
+/** Replaces the payload only if the row is still at `version`. Returns the new version, or null if it moved on. */
+async function updateModuleRowAt(
+  projectId: string,
+  moduleKind: string,
+  payload: Record<string, unknown>,
+  version: string,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('bis_project_module_data')
+    .update({ payload, updated_at: new Date().toISOString() })
+    .eq('bis_project_id', projectId)
+    .eq('module_kind', moduleKind)
+    .eq('updated_at', version)
+    .select('updated_at')
+  if (error) throw new Error(formatApiError(error))
+  return ((data as ModuleRow[] | null)?.[0]?.updated_at as string | undefined) ?? null
+}
+
+async function saveModuleNow(
+  projectId: string,
+  moduleKind: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const key = moduleKey(projectId, moduleKind)
+  const known = knownModules.get(key)
+
+  // This tab never read the module: nothing to compare with, so write as before.
+  if (!known) {
+    const version = await upsertModuleRow(projectId, moduleKind, payload)
+    if (version) knownModules.set(key, { version, base: snapshot(payload), diverged: false })
+    return
+  }
+
+  // Nobody else's changes are pending and the row is still as this tab read it: plain save.
+  if (known.version && !known.diverged) {
+    const version = await updateModuleRowAt(projectId, moduleKind, payload, known.version)
+    if (version) {
+      knownModules.set(key, { version, base: snapshot(payload), diverged: false })
+      return
+    }
+  }
+
+  // The row changed (or appeared) since this tab read it: merge field by field instead of overwriting.
+  let lastTried: string | null = known.diverged ? null : known.version
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const current = await readModuleRow(projectId, moduleKind)
+    if (!current || !current.updated_at) {
+      // No row (never saved, or removed meanwhile): this save creates it.
+      const version = await upsertModuleRow(projectId, moduleKind, payload)
+      knownModules.set(key, { version, base: snapshot(payload), diverged: false })
+      return
+    }
+    if (current.updated_at === lastTried) {
+      // The row did not move, yet the save matched nothing: the database refused the write.
+      throw new Error('You do not have permission to change this section.')
+    }
+    const merged = mergeModulePayload(known.base, payload, asPayload(current.payload))
+    if (merged.conflicts.length > 0) throw new ModuleEditConflictError(merged.conflicts)
+    const version = await updateModuleRowAt(projectId, moduleKind, merged.payload, current.updated_at)
+    if (version) {
+      // `base` stays what the open screen shows, so its next save only carries what the user edits next.
+      knownModules.set(key, { version, base: snapshot(payload), diverged: merged.tookTheirs })
+      return
+    }
+    lastTried = current.updated_at
+  }
+  throw new ModuleEditConflictError([])
+}
+
+/**
+ * Saves a module. If someone else saved the same module after this tab read it, their fields are kept
+ * and only the fields changed here are written; a clash on the same field throws ModuleEditConflictError
+ * and saves nothing.
+ */
 export async function saveBisModulePayload(
   projectId: string,
   moduleKind: BisPrintDocumentKind,
   payload: Record<string, unknown>,
 ): Promise<void> {
-  const { error } = await supabase.from('bis_project_module_data').upsert(
-    {
-      bis_project_id: projectId,
-      module_kind: moduleKind,
-      payload,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'bis_project_id,module_kind' },
-  )
-  if (error) throw new Error(formatApiError(error))
+  const key = moduleKey(projectId, moduleKind)
+  const previous = saveQueues.get(key) ?? Promise.resolve()
+  const run = previous.catch(() => undefined).then(() => saveModuleNow(projectId, moduleKind, payload))
+  saveQueues.set(key, run)
+  try {
+    await run
+  } finally {
+    if (saveQueues.get(key) === run) saveQueues.delete(key)
+  }
 }
 
 export async function copyBisModulePayload(

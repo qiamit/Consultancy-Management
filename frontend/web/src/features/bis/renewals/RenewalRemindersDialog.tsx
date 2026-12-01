@@ -27,7 +27,8 @@ const ACTION_STYLE: Record<RenewalReminderPlanItem['action'], string> = {
   skip: 'bg-red-50 text-red-800 border-red-200',
 }
 
-function actionText(item: RenewalReminderPlanItem, enabled: boolean): string {
+function actionText(item: RenewalReminderPlanItem, enabled: boolean, serverOff = false): string {
+  if (item.action === 'send' && enabled && serverOff) return `${item.stage}-day due — not sent, server switch is off`
   if (item.action === 'send') return enabled ? `${item.stage}-day reminder goes today` : `${item.stage}-day due — skipped when turned on`
   return item.reason
 }
@@ -64,6 +65,8 @@ export function RenewalRemindersDialog({ open, onOpenChange }: { open: boolean; 
   }, [open])
 
   const settings = plan?.settings
+  // The server can stop the automatic run on its own (RENEWAL_REMINDERS_DISABLED); the app setting alone is not the whole story.
+  const serverOff = plan?.schedulerDisabledByServer === true
   const sendCount = plan?.items.filter((i) => i.action === 'send').length ?? 0
 
   const toggleEnabled = async () => {
@@ -118,7 +121,9 @@ export function RenewalRemindersDialog({ open, onOpenChange }: { open: boolean; 
             <div className="space-y-1">
               <p className="font-semibold">
                 Status:{' '}
-                <span className={settings?.enabled ? 'text-emerald-700' : 'text-red-700'}>{settings ? (settings.enabled ? 'ON' : 'OFF') : '—'}</span>
+                <span className={settings?.enabled && !serverOff ? 'text-emerald-700' : 'text-red-700'}>
+                  {settings ? (settings.enabled ? (serverOff ? 'ON in the App, but OFF on the Server' : 'ON') : 'OFF') : '—'}
+                </span>
               </p>
               <p className="text-xs text-stone-600">
                 Email to the client at {settings ? settings.stages.join(' / ') : '85 / 50 / 10'} days before validity, every day after{' '}
@@ -145,6 +150,16 @@ export function RenewalRemindersDialog({ open, onOpenChange }: { open: boolean; 
             </div>
           </div>
 
+          {serverOff ? (
+            <div role="status" className="border border-amber-500 bg-amber-50 p-3 text-amber-900">
+              <p className="font-semibold">Automatic reminder emails are switched off on the server.</p>
+              <p className="mt-1 text-xs">
+                No automatic reminder goes out, even while the status above says ON in the app. To start them, the
+                server setting RENEWAL_REMINDERS_DISABLED must be 0 (ask whoever manages the server). Send Now on a
+                licence still works.
+              </p>
+            </div>
+          ) : null}
           {error ? <p role="alert" className="text-red-700">{error}</p> : null}
           {plan && !plan.items.length ? <p className="text-stone-600">No licence is within {settings?.stages[0] ?? 85} days of validity.</p> : null}
 
@@ -173,7 +188,7 @@ export function RenewalRemindersDialog({ open, onOpenChange }: { open: boolean; 
                       <td className={cn(td, 'whitespace-nowrap')}>{formatDisplayDate(item.validity)}</td>
                       <td className={cn(td, 'tabular-nums', item.daysLeft <= 10 && 'font-bold text-red-700')}>{item.daysLeft}</td>
                       <td className={td}>
-                        <span className={cn('inline-block border px-2 py-0.5 text-xs', ACTION_STYLE[item.action])}>{actionText(item, Boolean(settings?.enabled))}</span>
+                        <span className={cn('inline-block border px-2 py-0.5 text-xs', ACTION_STYLE[item.action])}>{actionText(item, Boolean(settings?.enabled), serverOff)}</span>
                       </td>
                       <td className={cn(td, 'whitespace-nowrap text-xs')}>{item.sentStages.length ? item.sentStages.map((s) => `${s}-day`).join(', ') : '—'}</td>
                       <td className={cn(td, 'lc-wide max-w-[14rem] truncate text-xs')} title={item.email}>{item.email || '—'}</td>

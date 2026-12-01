@@ -239,7 +239,8 @@ export function newLineKey(): string {
   return `line-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
-export function emptyQuotationLine(): QuotationLineForm {
+/** `gstPercent`: the rate a new line starts with (18 on sale documents that charge GST, see `defaultLineGstForKind`). */
+export function emptyQuotationLine(gstPercent = '0'): QuotationLineForm {
   return {
     key: newLineKey(),
     description: '',
@@ -251,7 +252,7 @@ export function emptyQuotationLine(): QuotationLineForm {
     unit: 'Nos',
     rate: '0',
     discountPercent: '0',
-    gstPercent: '0',
+    gstPercent,
     lineRemarks: '',
     deliveryPeriod: '',
   }
@@ -571,7 +572,8 @@ export function rowToForm(row: QuotationRow, asCopy = false, nextNumber = ''): Q
             unit: l.unit || 'Nos',
             rate: String(l.rate ?? 0),
             discountPercent: String(l.discount_percent ?? 0),
-            gstPercent: String(l.gst_percent ?? 0),
+            // No stored rate: left blank so the document kind's default (18% on sale documents) applies.
+            gstPercent: l.gst_percent == null ? '' : String(l.gst_percent),
             lineRemarks: l.line_remarks ?? '',
             deliveryPeriod: l.delivery_period ?? '',
           }))

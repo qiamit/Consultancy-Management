@@ -13,9 +13,9 @@ import {
   type QuotationRow,
   type QuotationStatus,
 } from '../quotation/types'
-import { setSaleDocumentCache } from './clientSaleBalance'
+import { refreshClientBalances, setSaleDocumentCache } from './clientSaleBalance'
 import { allocateDocumentNumber } from './documentSeriesApi'
-import { gstSupplyMode, linesForDocumentKind, type GstSupplyMode } from './financeRules'
+import { formForDocumentKind, gstSupplyMode, type GstSupplyMode } from './financeRules'
 import { todayLocalIso } from '@/lib/localDate'
 
 /** Sale modules persisted in Postgres through the finance_* tables / transactions. */
@@ -372,6 +372,7 @@ export async function fetchSaleDocumentsPage({
       .select(`*, ${CLIENT_JOIN}`, { count: 'exact' })
       .eq('payment_flow', money.flow)
     if (money.book) query = query.eq('extra->>book', money.book)
+    if (ids && ids.length > 0) query = query.in('id', ids)
     if (term) {
       const parts = [`receipt_number.ilike.*${term}*`, `description.ilike.*${term}*`]
       if (clientIds.length > 0) parts.push(`client_id.in.(${clientIds.join(',')})`)
@@ -407,6 +408,12 @@ export async function fetchSaleDocumentsPage({
     rows: ((data ?? []) as unknown as RawRow[]).map((r) => headerFromRaw(kind, r)),
     total: count ?? 0,
   }
+}
+
+/** One saved document by id (any page), for links such as global search; null when not found or not visible. */
+export async function fetchSaleDocumentById(kind: SaleDocumentKind, id: string): Promise<QuotationRow | null> {
+  const { rows } = await fetchSaleDocumentsPage({ kind, search: '', page: 1, pageSize: 1, ids: [id] })
+  return rows[0] ?? null
 }
 
 export async function fetchNextSaleDocumentNumber(
@@ -509,14 +516,7 @@ async function saveHeaderDocument(
   editingId: string | null,
 ): Promise<void> {
   const cfg = HEADER_TABLES[kind]
-  const prepared: QuotationForm = {
-    ...form,
-    lines: linesForDocumentKind(kind, form.lines),
-    gstPercent:
-      kind === 'invoice' || kind === 'creditNote' || kind === 'purchase' || kind === 'debitNote' || kind === 'salesDebitNote'
-        ? form.gstPercent
-        : '0',
-  }
+  const prepared: QuotationForm = formForDocumentKind(kind, form)
   const purchaseSide = kind === 'purchase' || kind === 'debitNote'
   const saleSide = kind === 'invoice' || kind === 'creditNote' || kind === 'salesDebitNote'
   const companyGstin = purchaseSide || saleSide ? await labGstin() : ''
@@ -776,4 +776,6 @@ export async function refreshSaleLedgerCache(): Promise<void> {
     }),
   )
   for (const { kind, rows } of results) setSaleDocumentCache(kind, rows)
+  // The one client balance comes from the database (it knows a draft invoice from an issued one).
+  await refreshClientBalances()
 }

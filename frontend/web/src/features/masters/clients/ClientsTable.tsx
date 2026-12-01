@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, Building2, Copy, Mail, MapPin, Pencil, Phone, UserRoundCheck, Wallet } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Building2, Copy, History, Mail, MapPin, Pencil, Phone, UserRoundCheck, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui/table'
 import type { ClientRow } from './types'
@@ -103,12 +103,15 @@ function ClientRowActions({
   onEdit,
   onCopy,
   onPortal,
+  onHistory,
 }: {
   row: ClientRow
   onEdit: (row: ClientRow) => void
   onCopy: (row: ClientRow) => void
   /** Customer Portal logins of this client (admins only). */
   onPortal?: (row: ClientRow) => void
+  /** Change History of this client (admins only). */
+  onHistory?: (row: ClientRow) => void
 }) {
   return (
     <div className="flex shrink-0 items-center gap-0.5">
@@ -145,6 +148,19 @@ function ClientRowActions({
           <UserRoundCheck size={16} />
         </Button>
       ) : null}
+      {onHistory ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-8 w-8 rounded-none p-0 text-[#92400e] hover:bg-[#f3e9d8] hover:text-[#78350f]"
+          aria-label={`Change History of ${row.company_name}`}
+          title="Change History"
+          onClick={() => onHistory(row)}
+        >
+          <History size={16} />
+        </Button>
+      ) : null}
     </div>
   )
 }
@@ -160,6 +176,7 @@ export function ClientsTable({
   onEdit,
   onCopy,
   onPortal,
+  onHistory,
   sortKey,
   sortDir,
   onSort,
@@ -174,6 +191,8 @@ export function ClientsTable({
   onEdit: (row: ClientRow) => void
   onCopy: (row: ClientRow) => void
   onPortal?: (row: ClientRow) => void
+  /** Change History of one client (admins only; leave off to hide the button). */
+  onHistory?: (row: ClientRow) => void
   sortKey: ClientSortKey
   sortDir: ClientSortDir
   onSort: (key: ClientSortKey) => void
@@ -291,7 +310,7 @@ export function ClientsTable({
                             </span>
                           </div>
                         </div>
-                        <ClientRowActions row={r} onEdit={onEdit} onCopy={onCopy} onPortal={onPortal} />
+                        <ClientRowActions row={r} onEdit={onEdit} onCopy={onCopy} onPortal={onPortal} onHistory={onHistory} />
                       </div>
 
                       <div
@@ -479,7 +498,7 @@ export function ClientsTable({
                       </TableCell>
                       <TableCell className="w-[5.5rem] align-middle text-center">
                         <div className="flex w-full items-center justify-center gap-0.5 p-[1mm]">
-                          <ClientRowActions row={r} onEdit={onEdit} onCopy={onCopy} onPortal={onPortal} />
+                          <ClientRowActions row={r} onEdit={onEdit} onCopy={onCopy} onPortal={onPortal} onHistory={onHistory} />
                         </div>
                       </TableCell>
                     </TableRow>

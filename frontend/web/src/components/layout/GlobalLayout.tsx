@@ -24,6 +24,7 @@ import { formatNavLabel, navItemAccessible, navItemMatchesPath, useNavCanAccess 
 import { getBrandShortName, LAB_NAME_CHANGED_EVENT, LAB_NAME_STORAGE_KEY } from '@/features/settings/lab-settings/brandMark'
 import { SIDEBAR_NAV_SECTIONS, flattenNavModules, type NavItem, type NavSection } from '@/lib/appNav'
 import { QiAssistant } from '@/components/qi-assistant/QiAssistant'
+import { GlobalSearch } from '@/components/global-search/GlobalSearch'
 import { ChangePasswordDialog } from '@/components/auth/ChangePasswordDialog'
 import { TwoStepLoginDialog } from '@/components/auth/TwoStepLoginDialog'
 import { OfflineBanner } from '@/components/OfflineBanner'
@@ -341,7 +342,7 @@ export default function GlobalLayout() {
     location.pathname.startsWith('/masters/is-codes/') ||
     location.pathname === '/masters/test-parameter' ||
     location.pathname.startsWith('/masters/test-parameter/')
-  const { profileName, profileReady, user, mustChangePassword, clearMustChangePassword } = useAuth()
+  const { profileName, profileReady, user, role, mustChangePassword, clearMustChangePassword } = useAuth()
   const [changePasswordOpen, setChangePasswordOpen] = useState(false)
   const [twoStepOpen, setTwoStepOpen] = useState(false)
   // Desktop (1280px+), as in the Qirlpl LIMS (owner, 24 Nov 2026): the sidebar is hidden and the menu opens on
@@ -609,6 +610,8 @@ export default function GlobalLayout() {
           </div>
 
           <div className="relative flex shrink-0 items-center gap-2 sm:gap-3">
+            {/* Staff search (Ctrl/⌘ K). Customer-portal logins never get it. */}
+            {profileReady && role && role !== 'customer' ? <GlobalSearch compact={narrowScreen} /> : null}
             {hideGlobalAssistant ? null : (
               // One instance on every screen size, so its chat and notifications are never doubled.
               <QiAssistant

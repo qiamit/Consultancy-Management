@@ -134,6 +134,11 @@ function resolveApiBase(provider, apiBaseUrl) {
 
 /** Pictures sent for vision models: count, size of each, and total (the server body limit is 25 MB). */
 const MAX_IMAGES = 8
+// Page data sent with a question (body.context). The largest real ones are Standards Library extracts and PDF text,
+// far below this; a Customer Portal login only chats, so its limit is small.
+const MAX_CONTEXT_CHARS = 2_000_000
+const MAX_CUSTOMER_CONTEXT_CHARS = 20_000
+const CUSTOMER_CLOSED_ERROR = 'QE Assistant is not open for the Customer Portal. Please contact Q Engineering.'
 const MAX_IMAGE_CHARS = 6 * 1024 * 1024
 const MAX_IMAGES_TOTAL_CHARS = 20 * 1024 * 1024
 const IMAGE_DATA_URL = /^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/
@@ -603,6 +608,16 @@ export function usesDocumentModel(page) {
   return isDocumentTaskPage(page) || page === 'standards/library-ask' || page === 'masters/is-files-ask'
 }
 
+/** Customer Portal logins have the Access role 'customer'. */
+export function isCustomerRole(role) {
+  return String(role ?? '').trim().toLowerCase() === 'customer'
+}
+
+/** The ai_settings switch "Open QE Assistant for Customer Portal"; off when the row or column is missing. */
+export function customerAssistantOpen(settings) {
+  return settings?.assistant_open_to_customers === true
+}
+
 export function createQiAssistantHandler(deps) {
   const { requireUser, requireAdmin, userRestFor, storageFor, rest, readBody, corsJson } = deps
 
@@ -663,6 +678,34 @@ export function createQiAssistantHandler(deps) {
       body = await readBody(req)
     } catch {
       corsJson(res, 400, { error: 'Invalid JSON' })
+      return
+    }
+
+    // Customer Portal logins: refused unless Settings → AI Settings → "Open QE Assistant for Customer Portal" is on.
+    // When open they get plain chat only: no agent, and nothing below that is read with the service role for staff
+    // (skills, IS code rows, the system prompt prefix) goes into their prompt.
+    let isCustomer = false
+    try {
+      const rows = await rest(`/user_profiles?id=eq.${encodeURIComponent(userId)}&select=role`)
+      isCustomer = isCustomerRole(Array.isArray(rows) ? rows[0]?.role : null)
+      if (isCustomer) {
+        const flags = await rest(`/ai_settings?id=eq.${AI_SETTINGS_ID}&select=assistant_open_to_customers`)
+        if (!customerAssistantOpen(Array.isArray(flags) ? flags[0] : null)) {
+          corsJson(res, 403, { error: CUSTOMER_CLOSED_ERROR })
+          return
+        }
+      }
+    } catch (err) {
+      console.error('[qi-assistant] access check failed', userId, err)
+      corsJson(res, 503, { error: 'Account check is unavailable. Try again shortly.' })
+      return
+    }
+    if (isCustomer && body.mode === 'agent') {
+      corsJson(res, 403, { error: 'QE Assistant Agent Is for Admins Only.' })
+      return
+    }
+    if (String(body.context || '').length > (isCustomer ? MAX_CUSTOMER_CONTEXT_CHARS : MAX_CONTEXT_CHARS)) {
+      corsJson(res, 413, { error: 'The page data sent with this question is too large. Ask about a smaller part.' })
       return
     }
 
@@ -794,7 +837,8 @@ export function createQiAssistantHandler(deps) {
     const provider = String(model.provider ?? 'openai')
 
     let skillsBlock = ''
-    try {
+    // Skills are staff instructions: never part of a customer's prompt.
+    if (!isCustomer) try {
       if (String(body.activeSkillId || '').trim()) {
         const rows = await rest(
           `/ai_skills?id=eq.${encodeURIComponent(String(body.activeSkillId).trim())}&is_enabled=eq.true&select=name,instructions`,
@@ -824,7 +868,8 @@ export function createQiAssistantHandler(deps) {
     }
 
     let pageData = String(body.context || '').trim()
-    const isCodeId = String(body.isCodeId || '').trim()
+    // IS code rows carry staff remarks: not looked up for a customer.
+    const isCodeId = isCustomer ? '' : String(body.isCodeId || '').trim()
     if (isCodeId) {
       try {
         const rows = await rest(`/is_codes?id=eq.${encodeURIComponent(isCodeId)}&select=*`)
@@ -865,7 +910,7 @@ export function createQiAssistantHandler(deps) {
     }
 
     const systemParts = [
-      settings?.system_prompt_prefix ? String(settings.system_prompt_prefix) : '',
+      settings?.system_prompt_prefix && !isCustomer ? String(settings.system_prompt_prefix) : '',
       'You are QE Assistant, a helpful assistant inside Consultancy Pro / Q Engineering (BIS licensing & LIMS). Answer clearly and concisely in English unless the user writes in Hindi.',
       // Today's date (India time): without it the model guessed "today" from old chat turns (21 Nov 2026: "licences
       // due in 30 days" counted from 18 Nov).
@@ -874,6 +919,9 @@ export function createQiAssistantHandler(deps) {
       agentMode
         ? AGENT_SYSTEM_PROMPT
         : 'You cannot modify database records in this build; only explain how the user can do it in the UI.',
+      isCustomer
+        ? 'The user is a customer of Q Engineering using the Customer Portal. You cannot see any records of the consultancy or of other clients; use only what the user and the page data tell you. For anything about their own application, fees or documents that you cannot see, ask them to contact Q Engineering.'
+        : '',
       agentMemory,
       agentMode && Array.isArray(body.routes) && body.routes.length
         ? `App Pages (path — name):\n${body.routes

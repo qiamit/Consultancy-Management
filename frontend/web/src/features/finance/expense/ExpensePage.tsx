@@ -10,8 +10,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { limsPanelClass } from '@/lib/limsThemeUi'
-import { BookChrome } from '../books/BookChrome'
+import { BookChrome, BookListSkeleton } from '../books/BookChrome'
+import { bookDate, bookMoney, latestEntriesNote } from '../books/bookFormat'
 import {
+  EXPENSE_LIST_LIMIT,
   addExpenseCategory,
   listExpenseCategories,
   listExpenses,
@@ -21,9 +23,15 @@ import {
   type ExpenseRow,
 } from '../books/booksApi'
 import { todayLocalIso } from '@/lib/localDate'
+import { useAppDateFormat } from '@/lib/AppDateFormatProvider'
+import { useAppCurrency } from '@/lib/AppCurrencyProvider'
 
 export default function ExpensePage() {
+  // Re-render when the date format or currency is changed in Company Settings.
+  useAppDateFormat()
+  useAppCurrency()
   const [rows, setRows] = useState<ExpenseRow[]>([])
+  const [loading, setLoading] = useState(true)
   const [categories, setCategories] = useState<ExpenseCategory[]>([])
   const [message, setMessage] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
@@ -42,6 +50,7 @@ export default function ExpensePage() {
         setCategories(cats)
       })
       .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Expenses could not be loaded'))
+      .finally(() => setLoading(false))
   }
 
   useEffect(() => {
@@ -97,7 +106,9 @@ export default function ExpensePage() {
           <Button type="button" className="min-h-10" onClick={startNew}>Add New Expense</Button>
           {message ? <p className="text-sm text-stone-700">{message}</p> : null}
         </div>
-        {rows.length === 0 ? (
+        {loading ? (
+          <BookListSkeleton />
+        ) : rows.length === 0 ? (
           <p className="text-sm text-stone-600">No Expenses Added Yet.</p>
         ) : (
           <div className="overflow-x-auto">
@@ -114,15 +125,18 @@ export default function ExpensePage() {
                 {rows.map((row) => (
                   <tr key={row.id} className="border-b border-stone-200">
                     <td className="py-2 pr-3">{row.expense_number}</td>
-                    <td className="py-2 pr-3">{row.expense_date}</td>
+                    <td className="py-2 pr-3">{bookDate(row.expense_date)}</td>
                     <td className="py-2 pr-3">{row.category_name || '—'}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{row.amount.toFixed(2)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{bookMoney(row.amount)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
+        {!loading && latestEntriesNote(rows.length, EXPENSE_LIST_LIMIT) ? (
+          <p className="text-xs text-stone-600">{latestEntriesNote(rows.length, EXPENSE_LIST_LIMIT)}</p>
+        ) : null}
         {open ? (
           <div className="grid grid-cols-1 gap-3 border border-stone-300 p-3 sm:grid-cols-2">
             <div className="space-y-2">

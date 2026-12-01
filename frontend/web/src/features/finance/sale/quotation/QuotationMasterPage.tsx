@@ -4,6 +4,7 @@ import { limsDarkBarGlowStyle, limsPageShellClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import { activePickerClients, getPickerClients, type PickerClientRow } from '@/lib/clientsCache'
 import { supabase } from '@/lib/supabaseClient'
+import { UNSAVED_CLOSE_MESSAGE, useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard'
 import { useFormDialogOpenChange } from '@/lib/formDialogOpenChange'
 import { useMasterUiSearchState } from '@/lib/useMasterUiSearchState'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -20,6 +21,7 @@ import {
 import {
   computeQuotationTotals,
   emptyQuotationForm,
+  emptyQuotationLine,
   lineAmount,
   nextQuotationNumber,
   parseMoney,
@@ -32,7 +34,8 @@ import {
 } from './types'
 import { fetchQuotationPrefix } from './quotationNumberPrefix'
 import { allocateDocumentNumber } from '../shared/documentSeriesApi'
-import { linesForDocumentKind } from '../shared/financeRules'
+import { fetchAllRows } from '@/lib/fetchAllRows'
+import { defaultLineGstForKind, formForDocumentKind } from '../shared/financeRules'
 import { fetchDefaultQuotationTerm } from './quotationTermsApi'
 import { fetchDefaultQuotationNote } from './quotationNotesApi'
 import {
@@ -139,6 +142,26 @@ export default function QuotationMasterPage() {
     }
   })
   const [form, setForm] = useState<QuotationFormType>(() => emptyQuotationForm())
+  // Closing with X or Escape asks first when something was changed and not saved.
+  const unsaved = useUnsavedChangesGuard(form, showForm)
+  const resetUnsaved = unsaved.reset
+  useEffect(() => {
+    resetUnsaved()
+  }, [editId, resetUnsaved])
+  const requestFormOpenChange = (open: boolean) => {
+    if (open || !unsaved.isDirty()) {
+      handleFormOpenChange(open)
+      return
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    void confirm(UNSAVED_CLOSE_MESSAGE, {
+      title: 'Unsaved Changes',
+      confirmLabel: 'Close Without Saving',
+      destructive: true,
+    }).then((ok) => {
+      if (ok) handleFormOpenChange(false)
+    })
+  }
   const [saveLoading, setSaveLoading] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null)
@@ -296,17 +319,25 @@ export default function QuotationMasterPage() {
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           // Sequential queries avoid auth-lock races from parallel session access.
-          const { data: headers, error: hErr } = await supabase
-            .from('quotations')
-            .select('*')
-            .order('quotation_date', { ascending: false })
-          if (hErr) throw hErr
-
-          const { data: lines, error: lErr } = await supabase
-            .from('quotation_line_items')
-            .select('*')
-            .order('line_no', { ascending: true })
-          if (lErr) throw lErr
+          // Paged loads: one request stops at the server's 1,000-row cap, and a quotation whose
+          // lines were cut off would show a lower total and lose those lines on its next save.
+          const headers = await fetchAllRows<QuotationRow>((from, to) =>
+            supabase
+              .from('quotations')
+              .select('*')
+              .order('quotation_date', { ascending: false })
+              .order('id', { ascending: true })
+              .range(from, to),
+          )
+          const lines = await fetchAllRows<QuotationLineRow>((from, to) =>
+            supabase
+              .from('quotation_line_items')
+              .select('*')
+              .order('quotation_id', { ascending: true })
+              .order('line_no', { ascending: true })
+              .order('id', { ascending: true })
+              .range(from, to),
+          )
 
           const lineRows = (Array.isArray(lines) ? lines : []) as QuotationLineRow[]
           const byQuotation = new Map<string, QuotationLineRow[]>()
@@ -425,6 +456,7 @@ export default function QuotationMasterPage() {
     ])
     setForm({
       ...emptyQuotationForm(next),
+      lines: [emptyQuotationLine(defaultLineGstForKind('quotation'))],
       paymentTerms: defaultTerm,
       notes: defaultNote,
       signatureText: defaultSign.signatureText,
@@ -482,8 +514,8 @@ export default function QuotationMasterPage() {
     setSaveLoading(true)
     setSaveMessage(null)
     try {
-      const linesToSave = linesForDocumentKind('quotation', form.lines)
-      const totals = computeQuotationTotals({ ...form, lines: linesToSave, gstPercent: '0' })
+      const linesToSave = formForDocumentKind('quotation', form).lines
+      const totals = computeQuotationTotals(formForDocumentKind('quotation', form))
       const payload = {
         quotation_number: form.quotationNumber.trim(),
         quotation_date: form.quotationDate || null,
@@ -828,8 +860,10 @@ export default function QuotationMasterPage() {
         documentKind="quotation"
       />
 
-      <Dialog open={showForm} onOpenChange={handleFormOpenChange}>
+      <Dialog open={showForm} onOpenChange={requestFormOpenChange}>
         <DialogContent
+          onPointerDownCapture={unsaved.markTouched}
+          onKeyDownCapture={unsaved.markTouched}
           persistOnFocusLoss
           aria-describedby={undefined}
           className={cn(

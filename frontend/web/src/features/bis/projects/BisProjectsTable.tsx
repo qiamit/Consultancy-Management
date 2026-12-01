@@ -6,6 +6,7 @@ import {
   Calendar,
   ExternalLink,
   FileText,
+  History,
   LogIn,
   Mail,
   Pencil,
@@ -160,10 +161,13 @@ function RowActions({
   renewalMode = false,
   onStartRenewal,
   onRenewalReminder,
+  onHistory,
   inclusionMode = false,
 }: {
   row: BisProjectRow
   client: string
+  /** Change History of this licence (admins only; not passed for other users). */
+  onHistory?: (row: BisProjectRow) => void
   emailBusy?: boolean
   onEdit: (row: BisProjectRow) => void
   onViewDocuments: (row: BisProjectRow) => void
@@ -371,6 +375,19 @@ function RowActions({
       ) : null}
         </>
       )}
+      {onHistory ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className={actionGhostBtnClass}
+          aria-label={`Change History of ${client}`}
+          title="Change History"
+          onClick={() => onHistory(row)}
+        >
+          <History size={16} />
+        </Button>
+      ) : null}
     </div>
   )
 }
@@ -507,6 +524,7 @@ export function BisProjectsTable({
   noticeCounts = {},
   onStartRenewal,
   onRenewalReminder,
+  onHistory,
   emailBusy = false,
   onOpenIsCode,
   onOpenClient,
@@ -534,6 +552,8 @@ export function BisProjectsTable({
   noticeCounts?: Record<string, number>
   onStartRenewal?: (row: BisProjectRow) => void
   onRenewalReminder?: (row: BisProjectRow) => void
+  /** Change History of one licence (admins only; leave off to hide the button). */
+  onHistory?: (row: BisProjectRow) => void
   emailBusy?: boolean
   onOpenIsCode?: (isCodeId: string) => void
   onOpenClient?: (clientId: string) => void
@@ -664,6 +684,7 @@ export function BisProjectsTable({
                             renewalMode={renewalMode}
                             onStartRenewal={onStartRenewal}
                             onRenewalReminder={onRenewalReminder}
+                            onHistory={onHistory}
                             inclusionMode={inclusionMode}
                           />
                         </div>
@@ -914,6 +935,7 @@ export function BisProjectsTable({
                           renewalMode={renewalMode}
                           onStartRenewal={onStartRenewal}
                           onRenewalReminder={onRenewalReminder}
+                          onHistory={onHistory}
                             inclusionMode={inclusionMode}
                         />
                       </TableCell>

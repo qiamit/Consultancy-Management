@@ -2,6 +2,7 @@
 // Every minute it claims due tasks (a conditional PATCH on next_run_at, so only one replica runs each), runs the agent
 // read-only (SCHEDULED_RUN_TOOLS: read + propose), stores the run in assistant_task_runs and emails the result.
 // Proposed changes are never applied here: they wait in the run for the admin's Confirm in the app.
+// A task runs only while its owner is still an active admin; otherwise it is switched off (see ownerIsActiveAdmin).
 // Set ASSISTANT_TASKS_DISABLED=1 to switch the runner off.
 
 import { AGENT_SYSTEM_PROMPT, SCHEDULED_RUN_PROMPT, SCHEDULED_RUN_TOOLS, runAgent } from './qiAgent.mjs'
@@ -55,6 +56,16 @@ function reportHtml(title, schedule, reply, proposalCount) {
 <div>${parts.join('\n')}</div>${pending}</div>`
 }
 
+/** Same rule as the app's admin check: Access role 'admin' and an active (or empty) status. */
+export function isActiveAdminProfile(profile) {
+  if (!profile) return false
+  const status = String(profile.status ?? '').trim().toLowerCase()
+  return String(profile.role ?? '').trim().toLowerCase() === 'admin' && (status === '' || status === 'active')
+}
+
+export const OWNER_NOT_ADMIN_REASON =
+  'Switched off: the user who made this task is no longer an active admin. An admin can make the task again.'
+
 /**
  * @param {{ rest: Function, serviceRest: Function, sendEmail: Function }} deps
  *   rest: service-role PostgREST returning data; serviceRest: service-role PostgREST returning { data, total }
@@ -63,7 +74,32 @@ function reportHtml(title, schedule, reply, proposalCount) {
 export function createAssistantTaskRunner({ rest, serviceRest, sendEmail }) {
   let running = false
 
+  /**
+   * Scheduled runs use the service role, so the task owner's rights are checked here on every run. An owner who was
+   * removed, deactivated or is no longer an admin: the task is switched off and the reason is stored as a failed run.
+   * A failed profile read throws (the task stays due and is tried again on the next tick).
+   */
+  async function ownerIsActiveAdmin(task) {
+    const rows = await rest(`/user_profiles?id=eq.${encodeURIComponent(task.user_id)}&select=role,status`)
+    if (!Array.isArray(rows)) throw new Error('The task owner could not be checked')
+    if (isActiveAdminProfile(rows[0])) return true
+    const now = new Date().toISOString()
+    const stopped = await rest(`/assistant_tasks?id=eq.${task.id}&enabled=eq.true`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled: false, last_run_at: now, last_status: 'error' }),
+    })
+    if (Array.isArray(stopped) && stopped.length) {
+      console.warn('[assistant-tasks] switched off, owner is not an active admin', task.id)
+      await rest('/assistant_task_runs', {
+        method: 'POST',
+        body: JSON.stringify({ task_id: task.id, user_id: task.user_id, status: 'error', output: OWNER_NOT_ADMIN_REASON, finished_at: now }),
+      }).catch((err) => console.error('[assistant-tasks] saving the switch-off reason failed', task.id, err))
+    }
+    return false
+  }
+
   async function runTask(task) {
+    if (!(await ownerIsActiveAdmin(task))) return
     const now = new Date()
     const next = task.schedule_kind === 'once' ? null : nextRunAt(task, now)
     // Claim: only the replica whose PATCH still sees the old next_run_at runs it.

@@ -29,8 +29,8 @@ services:
       SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
-      # renewalReminders.mjs stops its scheduler only on the exact value "true".
-      RENEWAL_REMINDERS_DISABLED: "true"
+      # 1 = no automatic renewal reminders from the preview stack (same meaning as in the main compose file).
+      RENEWAL_REMINDERS_DISABLED: "1"
       ASSISTANT_TASKS_DISABLED: "1"
       ALLOW_LOCALHOST_ORIGINS: "0"
       APP_URL: https://${PREVIEW_DOMAIN}

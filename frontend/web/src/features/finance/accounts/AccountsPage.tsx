@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { limsPanelClass } from '@/lib/limsThemeUi'
-import { BookChrome } from '../books/BookChrome'
+import { BookChrome, BookListSkeleton } from '../books/BookChrome'
 import {
   addAccount,
   addBankAccount,
@@ -32,14 +32,18 @@ export default function AccountsPage() {
   const [bankLast4, setBankLast4] = useState('')
   const [bankIfsc, setBankIfsc] = useState('')
   const [message, setMessage] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [bankLoading, setBankLoading] = useState(true)
 
   const load = () => {
     void listAccounts()
       .then(setRows)
       .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Accounts could not be loaded'))
+      .finally(() => setLoading(false))
     void listBankAccounts()
       .then(setBankAccounts)
       .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Bank accounts could not be loaded'))
+      .finally(() => setBankLoading(false))
   }
 
   useEffect(() => {
@@ -80,7 +84,7 @@ export default function AccountsPage() {
     <BookChrome title="Chart of Accounts" hint="Sale and purchase documents stay in their own books. These accounts are for the manual journal.">
       <div className={`${limsPanelClass} space-y-3 p-3 sm:p-4`}>
         {message ? <p className="text-sm text-stone-700">{message}</p> : null}
-        {rows.length === 0 ? <p className="text-sm text-stone-600">No Accounts Yet.</p> : (
+        {loading ? <BookListSkeleton /> : rows.length === 0 ? <p className="text-sm text-stone-600">No Accounts Yet.</p> : (
           <div className="overflow-x-auto">
             <table className="auto-cards list-cards w-full min-w-[480px] text-sm">
               <thead>
@@ -125,7 +129,7 @@ export default function AccountsPage() {
             <h2 className="font-semibold">Bank Accounts</h2>
             <p className="text-xs text-stone-600">Receipts can be assigned to a specific account. Only the last four account digits are stored here.</p>
           </div>
-          {bankAccounts.length ? (
+          {bankLoading ? <BookListSkeleton rows={2} /> : bankAccounts.length ? (
             <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {bankAccounts.map((account) => (
                 <li key={account.id} className="border border-stone-300 p-2 text-sm">

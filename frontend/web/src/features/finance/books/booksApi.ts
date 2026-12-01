@@ -39,13 +39,16 @@ export type ExpenseRow = {
   notes: string
 }
 
+/** listExpenses returns at most this many rows (latest first). */
+export const EXPENSE_LIST_LIMIT = 200
+
 export async function listExpenses(): Promise<ExpenseRow[]> {
   const { data, error } = await supabase
     .from('finance_expenses')
     .select('id, expense_number, expense_date, amount, notes, expense_categories(name)')
     .neq('expense_status', 'cancelled')
     .order('expense_date', { ascending: false })
-    .limit(200)
+    .limit(EXPENSE_LIST_LIMIT)
   if (error) {
     if (missingRelation(error)) return []
     throw error
@@ -316,12 +319,15 @@ export async function nextJournalNumber(): Promise<string> {
 
 export type JournalRow = { id: string; journal_number: string; journal_date: string; journal_name: string }
 
+/** listJournals returns at most this many rows (latest first). */
+export const JOURNAL_LIST_LIMIT = 100
+
 export async function listJournals(): Promise<JournalRow[]> {
   const { data, error } = await supabase
     .from('finance_journals')
     .select('id, journal_number, journal_date, journal_name')
     .order('journal_date', { ascending: false })
-    .limit(100)
+    .limit(JOURNAL_LIST_LIMIT)
   if (error) {
     if (missingRelation(error)) return []
     throw error
@@ -368,6 +374,53 @@ export async function listFinanceReport(report: string, from: string, to: string
       document_number: String(row.document_number ?? ''),
       amount: Number(row.amount) || 0,
       tax_amount: Number(row.tax_amount) || 0,
+    }
+  })
+}
+
+export type GstSalesRegisterRow = {
+  document_type: string
+  document_date: string
+  document_number: string
+  against_invoice: string
+  party_name: string
+  party_gstin: string
+  supply_mode: string
+  taxable_value: number
+  cgst: number
+  sgst: number
+  igst: number
+  tax_total: number
+  document_total: number
+}
+
+/**
+ * GST sales register with CGST / SGST / IGST columns. Null when the database does not have the
+ * register yet (it arrives with the 1 Dec 2026 finance migrations), so the page can fall back.
+ */
+export async function listGstSalesRegister(from: string, to: string): Promise<GstSalesRegisterRow[] | null> {
+  const { data, error } = await supabase.rpc('finance_gst_sales_register', { p_from: from, p_to: to })
+  if (error) {
+    if (missingRelation(error) || error.code === '42883' || error.code === 'PGRST202') return null
+    throw error
+  }
+  const text = (v: unknown) => (v == null ? '' : String(v))
+  return (Array.isArray(data) ? data : []).map((raw) => {
+    const row = raw as Record<string, unknown>
+    return {
+      document_type: text(row.document_type),
+      document_date: text(row.document_date),
+      document_number: text(row.document_number),
+      against_invoice: text(row.against_invoice),
+      party_name: text(row.party_name),
+      party_gstin: text(row.party_gstin),
+      supply_mode: text(row.supply_mode),
+      taxable_value: Number(row.taxable_value) || 0,
+      cgst: Number(row.cgst) || 0,
+      sgst: Number(row.sgst) || 0,
+      igst: Number(row.igst) || 0,
+      tax_total: Number(row.tax_total) || 0,
+      document_total: Number(row.document_total) || 0,
     }
   })
 }

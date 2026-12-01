@@ -78,11 +78,8 @@ async function listSourceModuleFiles(
   return (Array.isArray(data) ? data : []) as SourceFileRow[]
 }
 
-async function deleteTargetModuleFiles(
-  projectId: string,
-  docKind: BisProjectDocKind,
-): Promise<void> {
-  const existing = await listSourceModuleFiles(projectId, docKind)
+/** Removes the given file rows (and their stored objects) of the target application. */
+async function deleteTargetModuleFiles(existing: SourceFileRow[]): Promise<void> {
   if (existing.length === 0) return
 
   const { error: dbErr } = await supabase
@@ -194,10 +191,15 @@ export async function importBisModuleFromProject(opts: {
       if (fieldsCopied) filesCopied += (await relinkModuleFiles(targetProjectId, kind)).copied
     }
   } else {
-    await deleteTargetModuleFiles(targetProjectId, docKind)
     const sourceFiles = await listSourceModuleFiles(sourceProjectId, docKind)
-    for (const file of sourceFiles) {
-      await copyOneFile(file, targetProjectId, docKind)
+    // Nothing to copy: leave this application's own files alone.
+    if (sourceFiles.length > 0) {
+      const previous = await listSourceModuleFiles(targetProjectId, docKind)
+      // Copy first, remove the old files last: a copy that fails midway loses nothing.
+      for (const file of sourceFiles) {
+        await copyOneFile(file, targetProjectId, docKind)
+      }
+      await deleteTargetModuleFiles(previous)
     }
     filesCopied = sourceFiles.length
   }

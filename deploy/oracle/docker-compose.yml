@@ -178,8 +178,10 @@ services:
     environment:
       PORT: 8090
       MCP_ENABLED: ${MCP_ENABLED:-true}
-      # Edit tools on (owner's decision, 19 Nov 2026): every change is a preview first and is written only after the
-      # user confirms it (apply_change), with the user's own access. Set here so an older .env value does not switch it off.
+      # Edit tools on (owner's decisions, 19 Nov, 22 Nov and 1 Dec 2026): create_record and update_record save at once,
+      # without a confirmation; deletes and the preview_* tools are written only after the user confirms (apply_change).
+      # Every write uses the user's own access (their login, Module Access and row-level security).
+      # Set here so an older .env value does not switch it off.
       MCP_WRITE_ENABLED: "true"
       MCP_TOKEN_KEY: ${MCP_TOKEN_KEY:-}
       MCP_PUBLIC_URL: https://${MCP_DOMAIN}

@@ -4,7 +4,11 @@
 #   - files (storage) snapshot every Sunday, kept 4 weeks;
 #   - off the server when BACKUP_RCLONE_REMOTE is set (an rclone crypt remote over the Oracle Object Storage bucket,
 #     see README): every night's dump (kept 30 days there) and a daily sync of the files — changed or deleted files
-#     move to files-old/<date> (kept 60 days), so a deletion on the server never wipes the off-site copy.
+#     move to files-old/<date> (kept 60 days), so a deletion on the server never wipes the off-site copy;
+#   - a second weekly copy when BACKUP_WEEKLY_REMOTE is set (the owner's Google Drive / OneDrive through an rclone
+#     crypt remote, see README): every Sunday the newest dump, its xattrs list, the vault root key and that week's
+#     files snapshot go to <remote>/<date>/, the newest 8 weeks are kept. A failure there is logged
+#     ("WEEKLY COPY FAILED") and never stops the rest of the backup.
 set -euo pipefail
 
 ORACLE=/opt/qe/app/deploy/oracle
@@ -38,10 +42,37 @@ if [ "$(date +%u)" = "7" ]; then
   find "$FILES_DIR" -name 'files-*.tar.gz' -mtime +28 -delete
 fi
 
+# Weekly copy to the owner's own drive. Runs before the nightly copy so a failure of one never skips the other.
+weekly_copy() {
+  local dest="$1" dump xattrs
+  dump=$(ls -1t "$DB_DIR"/qe-*.dump | head -1)
+  xattrs=$(ls -1t "$DB_DIR"/xattrs-*.txt.gz | head -1)
+  rclone copy "$dump" "$dest" &&
+    rclone copy "$xattrs" "$dest" &&
+    rclone copy "$FILES_DIR/files-$STAMP.tar.gz" "$dest" &&
+    # The key is readable by root only; it is piped so rclone itself runs as this user (its own config file).
+    sudo cat "${SECRETS_DIR:-/opt/qe/secrets}/pgsodium_root.key" | rclone rcat "$dest/pgsodium_root.key"
+}
+if [ -n "${BACKUP_WEEKLY_REMOTE:-}" ] && [ "$(date +%u)" = "7" ]; then
+  WEEKLY="${BACKUP_WEEKLY_REMOTE%/}"
+  echo "[$(date)] weekly copy → $WEEKLY/${STAMP%%_*}"
+  if weekly_copy "$WEEKLY/${STAMP%%_*}"; then
+    # Keep the newest 8 weekly folders (named by date, so the name order is the age order).
+    { rclone lsf --dirs-only "$WEEKLY" 2>/dev/null || true; } | { grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}/$' || true; } | sort -r | tail -n +9 |
+      while read -r d; do
+        rclone purge "$WEEKLY/${d%/}" || echo "[$(date)] WEEKLY COPY: could not remove old folder $d"
+      done
+    echo "[$(date)] weekly copy done"
+  else
+    echo "[$(date)] WEEKLY COPY FAILED: nothing was removed there; the backups on this server are complete. Check rclone and $WEEKLY."
+  fi
+fi
+
 if [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
   REMOTE="${BACKUP_RCLONE_REMOTE%/}"
   echo "[$(date)] copy off the server → $REMOTE"
-  rclone copy "$DB_DIR" "$REMOTE/db" --include 'qe-*.dump' --include 'xattrs-*.txt.gz' --max-age 3d
+  # release-*.dump: the dump deploy.sh takes before every release (it copies its own; this catches a missed one).
+  rclone copy "$DB_DIR" "$REMOTE/db" --include 'qe-*.dump' --include 'release-*.dump' --include 'xattrs-*.txt.gz' --max-age 3d
   rclone delete "$REMOTE/db" --min-age 30d
   # Vault root key: without it the vault.secrets rows in the dumps cannot be decrypted.
   sudo rclone --config "$HOME/.config/rclone/rclone.conf" copy "${SECRETS_DIR:-/opt/qe/secrets}/pgsodium_root.key" "$REMOTE/keys"

@@ -20,7 +20,7 @@ export const config = {
   anonKey: String(process.env.ANON_KEY || process.env.SUPABASE_ANON_KEY || ''),
   /** 32+ random bytes (hex or base64). Encrypts stored GoTrue sessions and signs login forms. */
   tokenKey: String(process.env.MCP_TOKEN_KEY || ''),
-  /** Kill switches. Writes stay off until edit tools ship. */
+  /** Kill switches. Edit tools are on only when MCP_WRITE_ENABLED is true (set in deploy/oracle/docker-compose.yml). */
   enabled: String(process.env.MCP_ENABLED ?? 'true').toLowerCase() !== 'false',
   writeEnabled: String(process.env.MCP_WRITE_ENABLED ?? 'false').toLowerCase() === 'true',
   accessTtlSec: 60 * 60,

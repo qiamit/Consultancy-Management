@@ -30,11 +30,20 @@ function mapBalance(raw: Record<string, unknown>): InvoiceBalance | null {
   }
 }
 
+/**
+ * A tax invoice is in the books when it is neither cancelled nor a draft.
+ * Same rule as the database function `finance_tax_invoice_booked`.
+ */
+function isBookedInvoice(status: string | null | undefined, statusLabel: string | null | undefined): boolean {
+  if (status === 'cancelled') return false
+  return !(status !== 'accepted' && String(statusLabel ?? '').trim().toLowerCase() === 'draft')
+}
+
 async function listClientInvoiceBalancesLocal(clientId: string): Promise<InvoiceBalance[]> {
   const [invoices, credits, receipts] = await Promise.all([
     supabase
       .from('finance_tax_invoices')
-      .select('id, tax_invoice_number, grand_total, tax_status')
+      .select('id, tax_invoice_number, grand_total, tax_status, status_label:extra->>status_label')
       .eq('client_id', clientId),
     supabase
       .from('finance_credit_notes')
@@ -68,8 +77,14 @@ async function listClientInvoiceBalancesLocal(clientId: string): Promise<Invoice
 
   return (invoices.data ?? [])
     .map((raw) => {
-      const row = raw as { id?: string; tax_invoice_number?: string | null; grand_total?: unknown; tax_status?: string | null }
-      if (row.tax_status === 'cancelled') return null
+      const row = raw as {
+        id?: string
+        tax_invoice_number?: string | null
+        grand_total?: unknown
+        tax_status?: string | null
+        status_label?: string | null
+      }
+      if (!isBookedInvoice(row.tax_status, row.status_label)) return null
       const invoiceNumber = String(row.tax_invoice_number ?? '').trim()
       if (!invoiceNumber) return null
       const grand = money(row.grand_total)
@@ -203,7 +218,9 @@ async function loadOpenInvoiceAges(asOf: Date): Promise<OpenInvoiceAge[]> {
   const [invoices, credits, receipts] = await Promise.all([
     supabase
       .from('finance_tax_invoices')
-      .select('id, tax_invoice_number, grand_total, client_id, tax_status, tax_date, client:clients(company_name)')
+      .select(
+        'id, tax_invoice_number, grand_total, client_id, tax_status, tax_date, status_label:extra->>status_label, client:clients(company_name)',
+      )
       .limit(2000),
     supabase.from('finance_credit_notes').select('client_id, grand_total, credit_note_status, extra').limit(2000),
     supabase.from('transactions').select('client_id, amount, extra').eq('payment_flow', 'in').limit(2000),
@@ -244,9 +261,10 @@ async function loadOpenInvoiceAges(asOf: Date): Promise<OpenInvoiceAge[]> {
       client_id?: string | null
       tax_status?: string | null
       tax_date?: string | null
+      status_label?: string | null
       client?: unknown
     }
-    if (!row.id || row.tax_status === 'cancelled') continue
+    if (!row.id || !isBookedInvoice(row.tax_status, row.status_label)) continue
     const invoiceNumber = String(row.tax_invoice_number ?? '').trim()
     if (!invoiceNumber) continue
     const key = `${row.client_id ?? ''}|${invoiceNumber}`
@@ -442,6 +460,43 @@ export async function listInvoiceOutstanding(ids: string[]): Promise<InvoiceBala
       .filter((row): row is InvoiceBalance => row !== null)
   }
   return listInvoiceOutstandingLocal(unique)
+}
+
+export type ReceivablesReconciliation = {
+  client_id: string
+  party_name: string
+  /** Opening balance, above zero = Dr. */
+  opening: number
+  /** Sum of the per-invoice outstanding (what the invoice list and ageing show). */
+  open_invoices: number
+  /** Advances and other credit not applied to an open invoice. */
+  on_account: number
+  /** Party balance, above zero = Dr. Always opening + open_invoices − on_account. */
+  balance: number
+  balance_side: 'Dr' | 'Cr'
+}
+
+/**
+ * Ties the ageing total to the party balances (Ledger > Debtors): for every party,
+ * balance = opening + open invoices − on-account credit. Pass a client id for one party.
+ * A missing function returns no rows.
+ */
+export async function listReceivablesReconciliation(clientId?: string): Promise<ReceivablesReconciliation[]> {
+  const id = (clientId ?? '').trim()
+  const { data, error } = await supabase.rpc('finance_receivables_reconciliation', id ? { p_client_id: id } : {})
+  if (error || !Array.isArray(data)) return []
+  return data.map((raw) => {
+    const row = raw as Record<string, unknown>
+    return {
+      client_id: String(row.client_id ?? ''),
+      party_name: String(row.party_name ?? ''),
+      opening: money(row.opening),
+      open_invoices: money(row.open_invoices),
+      on_account: money(row.on_account),
+      balance: money(row.balance),
+      balance_side: row.balance_side === 'Cr' ? 'Cr' : 'Dr',
+    }
+  })
 }
 
 export type PurchaseOutstanding = {

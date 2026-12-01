@@ -28,6 +28,9 @@ import {
   type BisRenewalRow,
 } from './types'
 import { downloadCsv } from '../shared/downloadCsv'
+import { toast } from 'sonner'
+import { collectExportRows, exportDoneNote, exportProgressNote } from '@/lib/exportAllPages'
+import { formatDateByPreference } from '@/lib/appDateFormat'
 import { formatCmL } from '../projects/types'
 import { emailRenewalFormToClient, printRenewalForm } from './printRenewalForm'
 import { formatIsCodeLabel } from '@/features/masters/is-codes/formatIsCodeLabel'
@@ -116,6 +119,7 @@ export default function BisRenewalsMasterPage({ dialogOnly = false }: { dialogOn
   const [emailBusy, setEmailBusy] = useState(false)
 
   const requestRef = useRef(0)
+  const [exporting, setExporting] = useState(false)
   const prefillHandledRef = useRef<string | null>(null)
   const hydratedEditRef = useRef<string | null>(null)
 
@@ -426,25 +430,47 @@ export default function BisRenewalsMasterPage({ dialogOnly = false }: { dialogOn
     })()
   }
 
-  const handleExport = () => {
-    const source = selectedIds.size > 0 ? rows.filter((r) => selectedIds.has(r.id)) : rows
-    if (source.length === 0) {
-      setMessage('Nothing to export on this page.')
-      return
+  const handleExport = async () => {
+    if (exporting) return
+    const tickedOnly = selectedIds.size > 0
+    setExporting(true)
+    setMessage('Preparing Export…')
+    try {
+      // Same search and filters as the list on screen, every page.
+      const source = await collectExportRows({
+        selectedIds,
+        pageRows: rows,
+        getId: (r) => r.id,
+        fetchPage: (exportPage, exportPageSize) =>
+          fetchRenewalsPage({ search, page: exportPage, pageSize: exportPageSize }),
+        onProgress: (loaded, all) => setMessage(exportProgressNote(loaded, all)),
+      })
+      if (source.length === 0) {
+        setMessage('Nothing to Export.')
+        return
+      }
+      const date = (value: string | null | undefined) =>
+        value ? (formatDateByPreference(value) ?? value) : ''
+      downloadCsv(
+        'bis_renewals.csv',
+        ['Client', 'CM/L Number', 'IS Code', 'Status', 'Application Date', 'New Validity To'],
+        source.map((r) => ({
+          Client: (r.client?.company_name ?? '').trim(),
+          'CM/L Number': formatCmL(r.project?.cm_l_digits),
+          'IS Code': r.project?.is_code ? formatIsCodeLabel(r.project.is_code) : '',
+          Status: r.renewal_status ?? '',
+          'Application Date': date(r.application_date),
+          'New Validity To': date(r.new_validity_to),
+        })),
+      )
+      const note = exportDoneNote(source.length, tickedOnly)
+      toast.success(note)
+      setMessage(note)
+    } catch (err) {
+      setMessage(`Export Failed: ${formatBisApiError(err)}`)
+    } finally {
+      setExporting(false)
     }
-    downloadCsv(
-      'bis_renewals.csv',
-      ['firm', 'cm_l', 'is_code', 'status', 'application_date', 'new_validity_to'],
-      source.map((r) => ({
-        firm: (r.client?.company_name ?? '').trim(),
-        cm_l: formatCmL(r.project?.cm_l_digits),
-        is_code: r.project?.is_code ? formatIsCodeLabel(r.project.is_code) : '',
-        status: r.renewal_status ?? '',
-        application_date: r.application_date ?? '',
-        new_validity_to: r.new_validity_to ?? '',
-      })),
-    )
-    setMessage(`Exported ${source.length} row(s).`)
   }
 
   const renewalForm = (
@@ -497,7 +523,8 @@ export default function BisRenewalsMasterPage({ dialogOnly = false }: { dialogOn
         page={Math.min(page, pageCount)}
         pageCount={pageCount}
         onDeleteSelected={() => void handleDeleteSelected()}
-        onExport={handleExport}
+        onExport={() => void handleExport()}
+        exportBusy={exporting}
         onPrintList={handlePrintRenewal}
         printListLabel="Print Renewal Form"
         onEmailClient={handleEmailRenewal}
