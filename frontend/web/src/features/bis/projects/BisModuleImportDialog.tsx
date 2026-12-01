@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { useConfirmDialog } from '@/components/ui/useConfirmDialog'
 import { Label } from '@/components/ui/label'
 import {
   limsDarkBarGlowStyle,
@@ -135,6 +136,7 @@ export function BisModuleImportDialog({
   const [loadingClients, setLoadingClients] = useState(false)
   const [loadingSources, setLoadingSources] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [confirm, confirmDialog] = useConfirmDialog({ layer: 'overlay' })
   const [error, setError] = useState<string | null>(null)
 
   const label = title ?? bundle?.label ?? (kind ?BIS_PRINT_DOCUMENT_LABEL[kind] : 'Module')
@@ -284,6 +286,18 @@ export function BisModuleImportDialog({
 
   const handleImport = () => {
     if (!targetRow?.id || !selectedId) return
+    void (async () => {
+      // Importing replaces what this application already has for the module, files included.
+      const ok = await confirm(
+        `Import ${label} from the selected application? Anything already saved for ${label} in this application is replaced and cannot be brought back.`,
+        { title: `Import ${label}`, confirmLabel: 'Import and Replace', destructive: true },
+      )
+      if (ok) runImport()
+    })()
+  }
+
+  const runImport = () => {
+    if (!targetRow?.id || !selectedId) return
     if (onPickSource) {
       void (async () => {
         setImporting(true)
@@ -358,6 +372,8 @@ export function BisModuleImportDialog({
   }
 
   return (
+    <>
+    {confirmDialog}
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         persistOnFocusLoss
@@ -617,5 +633,6 @@ export function BisModuleImportDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    </>
   )
 }
