@@ -95,9 +95,11 @@ export default function LedgerPage() {
       query = bankId === 'unassigned'
         ? query.in('mode_of_payment', ['bank', 'neft_rtgs']).is('bank_account_id', null)
         : query.eq('bank_account_id', bankId)
-    } else if (tab === 'tds_receivable') query = query.eq('client_id', row.party_id).eq('payment_flow', 'in')
-    else if (tab === 'debtors' || tab === 'both') query = query.eq('client_id', row.party_id).eq('payment_flow', 'in')
-    else if (tab === 'creditors') query = query.eq('client_id', row.party_id).eq('payment_flow', 'out')
+    } else if (tab === 'tds_receivable' || tab === 'debtors' || tab === 'both' || tab === 'creditors') {
+      // A "party not linked" row has no party id: its entries are the ones with no client.
+      query = row.party_id ? query.eq('client_id', row.party_id) : query.is('client_id', null)
+      query = query.eq('payment_flow', tab === 'creditors' ? 'out' : 'in')
+    }
     void (async () => {
       try {
         const { data, error } = await query

@@ -31,10 +31,13 @@ function againstInvoiceText(row: QuotationRow, mode: 'receipt' | 'credit' | null
 }
 
 function receiptTdsText(row: QuotationRow): string | null {
-  const percent = row.tds_percent
-  if (percent !== 2 && percent !== 10) return null
-  const net = row.grand_total - tdsAmount(row.grand_total, String(percent))
-  return `TDS ${percent}% · Net ${getCurrencySymbol()} ${formatMoney(net)}`
+  const percent = Number(row.tds_percent)
+  if (!Number.isFinite(percent) || percent <= 0) return null
+  // The TDS saved on the receipt, at any rate. A receipt saved before that was stored: base x rate.
+  const stored = Number(row.tds_amount)
+  const base = Number(row.tds_taxable_amount) > 0 ? Number(row.tds_taxable_amount) : row.grand_total
+  const tds = Number.isFinite(stored) && stored > 0 ? stored : tdsAmount(base, String(percent))
+  return `TDS ${percent}% · Net ${getCurrencySymbol()} ${formatMoney(row.grand_total - tds)}`
 }
 
 /** ~10" / desktop: row table. Below that: cards. */

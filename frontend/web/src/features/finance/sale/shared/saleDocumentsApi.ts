@@ -13,7 +13,7 @@ import {
   type QuotationRow,
   type QuotationStatus,
 } from '../quotation/types'
-import { setSaleDocumentCache } from './clientSaleBalance'
+import { refreshClientBalances, setSaleDocumentCache } from './clientSaleBalance'
 import { allocateDocumentNumber } from './documentSeriesApi'
 import { formForDocumentKind, gstSupplyMode, type GstSupplyMode } from './financeRules'
 import { todayLocalIso } from '@/lib/localDate'
@@ -769,4 +769,6 @@ export async function refreshSaleLedgerCache(): Promise<void> {
     }),
   )
   for (const { kind, rows } of results) setSaleDocumentCache(kind, rows)
+  // The one client balance comes from the database (it knows a draft invoice from an issued one).
+  await refreshClientBalances()
 }
