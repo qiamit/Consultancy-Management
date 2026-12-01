@@ -623,7 +623,7 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
   const handleDeleteSelected = async () => {
     const ids = [...selectedIds]
     if (ids.length === 0) return
-    if (!(await confirm(`Delete ${ids.length} License(s)? This Cannot Be Undone.`, { title: 'Delete Licenses', confirmLabel: 'Delete', destructive: true }))) return
+    if (!(await confirm(`Delete ${ids.length} License(s)? Each License Goes With Its Whole Application: All Module Data, Uploaded Documents, Customer Portal Records and Reminder History. This Cannot Be Undone.`, { title: 'Delete Licenses', confirmLabel: 'Delete', destructive: true }))) return
     setMessage(null)
     try {
       await deleteBisProjects(ids)
