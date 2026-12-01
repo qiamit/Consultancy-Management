@@ -15,6 +15,10 @@ export type LibraryFile = {
   nature: string
   /** An Amendment's number as the indexer read it; null when not known. */
   amendmentNo: number | null
+  /** A Standard's Amendments built into its own file: its "- 02" ending (IS 1161 2014 - 02.pdf carries Nos. 1 and 2). */
+  includedAmendments: number
+  /** How many Amendments the Standards List gives for this edition; 0 when not known. */
+  listedAmendments: number
   kind: string
   year: string
   pages: number | null
@@ -60,6 +64,8 @@ const toFile = (d: DocRow): LibraryFile => ({
   base: d.folder,
   nature: d.kind === 'Product Manual' ? 'Guideline' : natureOfCategory(d.category),
   amendmentNo: d.amendment_no ?? null,
+  includedAmendments: d.kind === 'Standard' ? Number(d.relpath.match(/\s-\s*(\d{1,2})\.pdf$/i)?.[1] ?? 0) : 0,
+  listedAmendments: 0,
   kind: d.kind,
   year: editionOf(d.relpath).year,
   pages: d.pages,
@@ -120,6 +126,20 @@ export function natureOf(type: string | null | undefined, title: string | null |
   if (/dimensions?\b/.test(x) && !/specification/.test(x)) return 'Dimensions'
   if (/specification|requirements?\b/.test(x)) return 'Specification'
   return ''
+}
+
+/** Each Standard's Amendment count from the Standards List (same Part and edition). */
+async function fillListedAmendments(standards: LibraryFile[]): Promise<void> {
+  const bases = [...new Set(standards.map((f) => f.base).filter(Boolean))]
+  if (!bases.length) return
+  const { data, error } = await supabase.from('standard_list').select('*').in('base', bases)
+  if (error) return
+  const rows = (data ?? []) as Array<{ base: string; part: string | null; revision_year: number | null; amendments: number | null }>
+  for (const f of standards) {
+    const part = editionOf(f.name).part
+    const row = rows.find((r) => r.base === f.base && (r.part ?? '') === part && (!r.revision_year || String(r.revision_year) === f.year))
+    f.listedAmendments = row?.amendments ?? 0
+  }
 }
 
 /** Fills each file's nature from the Standards List (Part-matched when the list has that Part). Best effort. */
@@ -298,6 +318,7 @@ export async function loadIsLibraryFiles(isCodeId: string): Promise<IsLibraryFil
         a.key.localeCompare(b.key, undefined, { numeric: true }),
     )
   }
+  await fillListedAmendments(standards).catch(() => undefined)
   await fillNatures([...standards, ...amendments, ...manuals, ...older, ...references.flatMap((r) => (r.file ? [r.file] : []))]).catch(() => undefined)
   return { standards, amendments, manuals, references, older }
 }

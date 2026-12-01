@@ -64,6 +64,30 @@ function amendmentYearOf(file: LibraryFile, standardYear: string): string {
   return issued[issued.length - 1] ?? ''
 }
 
+type AmendmentRow = { no: number; label: string; file: LibraryFile | null; inMain: boolean }
+
+/**
+ * A Standard's Amendments, one row each in number order: the separate Amendment files, and the ones with no file of
+ * their own, which are either inside the Standard's file (its "- 02" ending) or not in the library (the Standards
+ * List counts more). IS 1161 2014 - 02.pdf: two Amendments, both in the Standard's file (owner, 1 Dec 2026).
+ */
+function amendmentRows(standard: LibraryFile, files: LibraryFile[]): AmendmentRow[] {
+  const rows: AmendmentRow[] = files.map((f, i) => {
+    const label = amendmentNoOf(f, i)
+    return { no: Number(label.split('–')[0]) || i + 1, label, file: f, inMain: false }
+  })
+  const covered = new Set<number>()
+  for (const r of rows) {
+    const [from, to] = r.label.split('–').map(Number)
+    for (let n = from || r.no; n <= (to || from || r.no); n++) covered.add(n)
+  }
+  const total = Math.max(standard.includedAmendments, standard.listedAmendments, ...covered, 0)
+  for (let n = 1; n <= total; n++) {
+    if (!covered.has(n)) rows.push({ no: n, label: String(n), file: null, inMain: n <= standard.includedAmendments })
+  }
+  return rows.sort((a, b) => a.no - b.no)
+}
+
 /** The tick of a row, or a spinner while the file is being fetched. */
 function Tick({ file, checked, onToggle, disabled, title, loading }: { file: LibraryFile; checked: boolean; onToggle: () => void; disabled?: boolean; title?: string; loading?: boolean }) {
   return loading ? (
@@ -137,7 +161,8 @@ export function LibraryFileRow({
 }) {
   const [amdOpen, setAmdOpen] = useState(false)
   const { prefix, number } = standardNumberOf(file)
-  const amdCount = amendments?.files.length ?? 0
+  const amdRows = amendments ? amendmentRows(file, amendments.files) : []
+  const amdCount = amdRows.length
   return (
     <>
       <tr className={cn('border-b border-stone-200 transition-colors last:border-b-0', checked ? 'bg-amber-50' : 'hover:bg-stone-50')}>
@@ -196,7 +221,28 @@ export function LibraryFileRow({
         </td>
       </tr>
       {amendments && amdOpen
-        ? amendments.files.map((a, i) => {
+        ? amdRows.map((row) => {
+            const a = row.file
+            if (!a) {
+              // An Amendment with no file of its own: inside the Standard's file, or not in the library.
+              return (
+                <tr key={`n${row.no}`} className="border-b border-stone-200 bg-stone-50/60 last:border-b-0">
+                  <td className="w-10 py-2 pl-4 pr-1" />
+                  <td className={cn(cell, 'py-2 pl-6')}>
+                    <TypePill type="Amendment" />
+                  </td>
+                  <td colSpan={3} className={cn(cell, 'py-2 text-sm font-medium text-stone-800')}>
+                    Amendment No. {row.no}
+                    <span className={cn(pill, 'ml-1.5', row.inMain ? 'bg-sky-100 text-sky-800' : 'bg-stone-100 text-stone-600')}>
+                      {row.inMain ? "In the Standard's File" : 'Not in the Library'}
+                    </span>
+                  </td>
+                  <td className={cn(cell, 'py-2 text-center text-sm tabular-nums text-stone-700')}>—</td>
+                  <td className={cn(cell, 'py-2')} />
+                  <td className="w-px py-2 pl-2 pr-4 align-middle">{row.inMain ? <Actions file={file} onView={onView} onDownload={onDownload} /> : null}</td>
+                </tr>
+              )
+            }
             const on = amendments.checked(a)
             return (
               <tr key={a.relpath} className={cn('border-b border-stone-200 transition-colors last:border-b-0', on ? 'bg-amber-50' : 'bg-stone-50/60 hover:bg-stone-50')}>
@@ -213,7 +259,7 @@ export function LibraryFileRow({
                   <TypePill type="Amendment" />
                 </td>
                 <td colSpan={3} className={cn(cell, 'py-2 text-sm font-medium text-stone-800')} title={a.name}>
-                  Amendment No. {amendmentNoOf(a, i)}
+                  Amendment No. {row.label}
                   {a.status && a.status !== 'Current' ? <span className={cn(pill, 'ml-1.5', STATUS_TONE[a.status] ?? 'bg-stone-100 text-stone-600')}>{a.status}</span> : null}
                 </td>
                 <td className={cn(cell, 'py-2 text-center text-sm tabular-nums text-stone-700')}>{amendmentYearOf(a, yearOf(file)) || '—'}</td>

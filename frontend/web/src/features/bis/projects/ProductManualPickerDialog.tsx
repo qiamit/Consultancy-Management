@@ -26,7 +26,7 @@ const fromLibrary = (files: LibraryFile[], kind: string, type: string): Row[] =>
 /** An IS Code Master upload shown with the same row as a library file (no edition / pages known). */
 const uploadRow = (option: Cmpf311MasterFileOption): Row => ({
   option,
-  file: { relpath: option.storagePath, name: option.fileName, base: '', nature: '', amendmentNo: null, kind: option.documentKind, year: '', pages: null, status: null, supersededBy: null },
+  file: { relpath: option.storagePath, name: option.fileName, base: '', nature: '', amendmentNo: null, includedAmendments: 0, listedAmendments: 0, kind: option.documentKind, year: '', pages: null, status: null, supersededBy: null },
   library: false,
   type: option.documentKind || 'Uploaded File',
 })
