@@ -34,6 +34,15 @@ if compose ps --status running --services 2>/dev/null | grep -qx db; then
   echo "$BACKUP_DIR/db/release-$STAMP.dump ($(du -h "$BACKUP_DIR/db/release-$STAMP.dump" | cut -f1))"
   # Keep the 15 newest release backups (the nightly ones are kept by backup.sh).
   ls -1t "$BACKUP_DIR"/db/release-*.dump 2>/dev/null | tail -n +16 | xargs -r rm -f
+  # Off the server too when the nightly remote is set (kept 30 days there by backup.sh). The dump above is what the
+  # release depends on: a failed copy is only reported, and the next nightly backup copies it again.
+  if [ -n "${BACKUP_RCLONE_REMOTE:-}" ] && command -v rclone >/dev/null; then
+    if timeout 900 rclone copy "$BACKUP_DIR/db/release-$STAMP.dump" "${BACKUP_RCLONE_REMOTE%/}/db"; then
+      echo "Copied off the server → ${BACKUP_RCLONE_REMOTE%/}/db"
+    else
+      echo "WARNING: the release backup was NOT copied off the server (it is on this server; tonight's backup retries)."
+    fi
+  fi
 else
   echo "Skipped: the database container is not running."
 fi

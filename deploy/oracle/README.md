@@ -29,7 +29,7 @@ storage-api `v1.24.7` — इसलिए data जैसा का तैसा 
 | `scripts/deploy.sh` | Server पर: latest main, web build, containers, DB migrations |
 | `scripts/migrate-db.sh` | Railway DB → Oracle (Railway सिर्फ़ पढ़ा जाता है) + हर table की row गिनती मिलाना |
 | `scripts/migrate-storage.mjs` | Railway bucket की files → server disk (resume हो सकता है) + जाँच |
-| `scripts/backup.sh` | रोज़ रात DB backup (14 दिन), हर रविवार files snapshot (4 हफ़्ते), encrypted copy Object Storage में |
+| `scripts/backup.sh` | रोज़ रात DB backup (14 दिन), हर रविवार files snapshot (4 हफ़्ते), encrypted copy Object Storage में, और (चाहें तो) हर रविवार एक copy owner के Google Drive / OneDrive में |
 | `.github/workflows/deploy-oracle.yml` | GitHub से deploy (cutover के बाद हर merge पर अपने-आप) |
 
 ## Phase 0 — आपका काम (Oracle account)
@@ -105,6 +105,67 @@ https://preview.qengineering.in पर (वही live database, migrations न�
 - **Encryption passphrase** सिर्फ़ owner के पास (password manager) — उसके बिना off-site copy नहीं खुलेगी।
   Server खो जाए तो: नए server पर `rclone config` से `ociqe` (नई Customer Secret Key) और `ociqe-crypt`
   (वही passphrase) बनाएँ।
+
+- हर release से पहले का dump (`release-<stamp>.dump`) भी उसी समय `qe/db/` में copy होता है (`deploy.sh`);
+  copy न हो पाए तो release नहीं रुकता, log में WARNING आती है और उसी रात का backup उसे दोबारा भेज देता है।
+
+### साप्ताहिक copy — owner के Google Drive / OneDrive में (`BACKUP_WEEKLY_REMOTE`)
+
+Oracle का account ही बंद हो जाए तो server और Object Storage दोनों साथ जाते हैं। इसलिए हर रविवार एक पूरी copy
+owner के अपने Google Drive (या OneDrive) में भी जाती है: सबसे नया DB dump, xattrs list, Vault root key और
+उस हफ़्ते का files snapshot — folder `<तारीख>/` में। सबसे नए 8 हफ़्ते रहते हैं, पुराने अपने-आप हटते हैं।
+यह copy fail हो तो बाकी backup नहीं रुकता; `/opt/qe/backups/backup.log` में `WEEKLY COPY FAILED` लिखा मिलेगा।
+
+**ध्यान:** dump में clients का पूरा data और secrets हैं, और साथ में root key भी जाती है। इसलिए Drive पर सीधे
+नहीं, हमेशा rclone के `crypt` remote से भेजें — Drive में सिर्फ़ encrypted files दिखेंगी।
+
+एक बार का setup (server पर `ubuntu` user से; Google Drive का उदाहरण, OneDrive में `drive` की जगह `onedrive`):
+
+```bash
+# 1. rclone है या नहीं (server-bootstrap.sh लगा देता है)
+rclone version || sudo apt-get install -y rclone
+
+# 2. Google Drive remote बनाएँ
+rclone config
+#   n (new remote) → name: gdrive → Storage: drive → client_id / client_secret: खाली (Enter)
+#   → scope: drive.file वाला विकल्प चुनें (rclone सिर्फ़ अपनी बनाई files देखेगा) → बाकी सब Enter
+#   → "Use web browser to automatically authenticate?" पर  n  (server में browser नहीं है)
+#   → rclone एक command दिखाएगा:  rclone authorize "drive" "...."
+#   → वही command अपने Mac के Terminal में चलाएँ (Mac पर rclone: `brew install rclone`), browser में
+#     अपने Google account से Allow करें, Mac पर जो लंबा code छपे उसे server के prompt में paste करें
+#   → "Configure this as a Shared Drive?"  n  →  y (ठीक है)
+
+# 3. उसके ऊपर encrypted remote बनाएँ (वही `rclone config`, दोबारा n)
+#   name: gdrive-crypt → Storage: crypt → remote: gdrive:QE-Backups
+#   → filename encryption: standard → directory names: true
+#   → password: y (अपना डालें) या g (rclone बनाए) — इसे password manager में रखें
+#   → password2 (salt): g (rclone बनाए) — इसे भी password manager में रखें → y, फिर q
+```
+
+**दोनों passwords (password और password2) owner के password manager में रखें।** इनके बिना Drive की copy कभी
+नहीं खुलेगी; server पर ये सिर्फ़ `~/.config/rclone/rclone.conf` में हैं (server गया तो वह file भी गई)।
+
+Test (कुछ भी भेजने से पहले):
+
+```bash
+rclone lsd gdrive:                                   # Drive से जुड़ा या नहीं (error न आए)
+rclone copy --dry-run -v "$(ls -1t /opt/qe/backups/db/qe-*.dump | head -1)" gdrive-crypt:test   # सिर्फ़ दिखाएगा, भेजेगा नहीं
+rclone copy -v "$(ls -1t /opt/qe/backups/db/xattrs-*.txt.gz | head -1)" gdrive-crypt:test       # एक छोटी file सच में भेजें
+rclone ls gdrive-crypt:test                          # नाम साफ़ दिखे; Drive की website पर QE-Backups में नाम उलझे हुए दिखें
+rclone purge gdrive-crypt:test                       # test folder हटाएँ
+```
+
+फिर `/opt/qe/app/deploy/oracle/.env` में यह line जोड़ें (container दोबारा चलाने की ज़रूरत नहीं, script हर बार `.env` पढ़ती है):
+
+```bash
+BACKUP_WEEKLY_REMOTE=gdrive-crypt:weekly
+```
+
+अगले रविवार की सुबह देखें: `grep -i weekly /opt/qe/backups/backup.log` में `weekly copy done` और
+`rclone lsf gdrive-crypt:weekly` में उस दिन की तारीख का folder (4 files)। Google Drive में जगह चाहिए:
+8 हफ़्ते × (DB dump + files snapshot)। Restore नीचे जैसा ही है, बस `ociqe-crypt:qe/db/…` की जगह
+`gdrive-crypt:weekly/<तारीख>/…` (root key: `gdrive-crypt:weekly/<तारीख>/pgsodium_root.key`; files: `files-<stamp>.tar.gz` को
+`sudo tar --xattrs --xattrs-include='user.*' -xzf … -C /opt/qe/data` से खोलें)।
 
 Restore (नए / खाली server पर, app बंद करके; db container चलाने से **पहले** root key वापस रखें):
 
