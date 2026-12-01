@@ -14,6 +14,7 @@ import {
 } from '../quotation/types'
 import { listInvoiceOutstanding } from './invoiceBalanceApi'
 import { withCurrencySymbol } from '@/lib/appCurrency'
+import { todayLocalIso } from '@/lib/localDate'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -88,6 +89,10 @@ export async function convertQuotationToSaleDocument(
   const documentNumber = await fetchNextSaleDocumentNumber(target, prefix)
   const form = {
     ...rowToForm(row, true, documentNumber),
+    // The new document is raised today: it must not inherit the source's date (an old quotation
+    // would otherwise produce a back-dated tax invoice in the wrong GST month).
+    quotationDate: todayLocalIso(),
+    validUntil: '',
     status: statusAfterConvert(target),
     referenceNo: row.quotation_number,
   }
@@ -153,6 +158,9 @@ export async function convertInvoiceToPaymentReceiptIfNeeded(
     const documentNumber = await fetchNextSaleDocumentNumber('paymentReceipt', `PR-${year}-`)
     const form = {
       ...rowToForm(row, true, documentNumber),
+      // Money is received today, not on the invoice date.
+      quotationDate: todayLocalIso(),
+      validUntil: '',
       status: 'Finalized' as QuotationStatus,
       referenceNo: row.quotation_number,
       paymentAmount: String(amount),
