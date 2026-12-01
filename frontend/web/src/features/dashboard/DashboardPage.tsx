@@ -21,7 +21,7 @@ import {
   Hourglass,
   Layers,
   RefreshCw,
-  Wallet,
+  IndianRupee,
   AlertTriangle,
 } from 'lucide-react'
 import { NavLink, useNavigate } from 'react-router-dom'
@@ -49,7 +49,6 @@ import {
 } from './dashboardData'
 import {
   daysBetween,
-  daysLeftLabel,
   formatCount,
   formatInr,
   formatInrCompact,
@@ -93,11 +92,10 @@ type PathKey = keyof typeof PATHS
 /**
  * Fit to screen (owner, 24 Nov 2026): on a desktop screen the whole dashboard shows at once, without scrolling the
  * page: a slim title bar, the eight figures in one row, and the cards in three rows that share the rest of the height
- * (charts take their card's height, long lists scroll inside their card). Smaller screens scroll as before.
+ * (charts take their card's height, long lists scroll inside their card). Only phones (under 768px wide) scroll.
  */
-// From 780px of height: below that three rows of cards are too short for their charts (1280 × 720: axis labels ran
-// into each other), so such screens scroll as before.
-const FIT_QUERY = '(min-width: 1280px) and (min-height: 780px)'
+// Every screen from tablet width up fits (owner, 1 Dec 2026: "only mobile scrolls"); phones scroll as before.
+const FIT_QUERY = '(min-width: 768px)'
 
 function subscribeFit(onChange: () => void) {
   const mq = window.matchMedia(FIT_QUERY)
@@ -109,10 +107,22 @@ function useDashFit(): boolean {
   return useSyncExternalStore(subscribeFit, () => window.matchMedia(FIT_QUERY).matches, () => false)
 }
 
+/** One Apple system colour per figure tile, so each is recognised by colour and icon (owner, 1 Dec 2026). */
+const KPI_COLOR = {
+  active: '#34C759',
+  dueSoon: '#FF9500',
+  lateFee: '#A2845E',
+  expired: '#FF3B30',
+  applications: '#007AFF',
+  inclusions: '#5856D6',
+  nonConformity: '#FF2D55',
+  money: '#30B0C7',
+} as const
+
 const DashFitContext = createContext(false)
 /** Fit to screen with room for all eight figures in one row (no pinned sidebar beside a mid-size screen). */
 const DashWideContext = createContext(false)
-const WIDE_PX = 1300
+const WIDE_PX = 1320
 
 /** Width of an element, kept up to date (0 until measured). A callback ref: the page's element appears only once
  * the data has loaded. */
@@ -306,7 +316,7 @@ function ListBody({
   )
 }
 
-type RankRow = { id: string; label: string; count: number }
+type RankRow = { id: string; label: string; count: number; /** Bar colour (default: the theme accent). */ color?: string }
 
 /**
  * A ranked list with a bar under each row, like iPhone's Screen Time (owner, 24 Nov 2026): the full name on the
@@ -367,14 +377,16 @@ function RankBody({
               </span>
               <span
                 className={cn(
-                  'block overflow-hidden rounded-full bg-[var(--dash-accent-soft)]',
+                  'block overflow-hidden rounded-full',
+                  !row.color && 'bg-[var(--dash-accent-soft)]',
                   fit ? 'mt-0.5 h-1' : 'mt-1 h-1.5',
                   numbered && 'ml-6',
                 )}
+                style={row.color ? { background: `color-mix(in srgb, ${row.color} 18%, transparent)` } : undefined}
               >
                 <span
-                  className="block h-full rounded-full bg-[var(--dash-accent)]"
-                  style={{ width: `${Math.max(3, Math.round((row.count / max) * 100))}%` }}
+                  className={cn('block h-full rounded-full', !row.color && 'bg-[var(--dash-accent)]')}
+                  style={{ width: `${Math.max(3, Math.round((row.count / max) * 100))}%`, ...(row.color ? { background: row.color } : {}) }}
                 />
               </span>
             </>
@@ -458,13 +470,13 @@ export default function DashboardPage() {
       <div className={limsDarkBarAccentClass} aria-hidden="true" />
       <div className={cn('relative flex min-w-0 gap-3', fit ? 'flex-row items-center justify-between' : 'flex-col lg:flex-row lg:items-end lg:justify-between')}>
         <div className={cn('min-w-0', fit && 'flex items-baseline gap-3')}>
-          <h1 className="break-words font-jakarta text-xl font-bold tracking-tight text-white sm:text-2xl">
+          <h1 className={cn('font-jakarta font-bold tracking-tight text-white', fit ? 'truncate text-lg xl:text-2xl' : 'break-words text-xl sm:text-2xl')}>
             Welcome{greetingName ? `, ${greetingName}` : ''}
           </h1>
-          <p className={cn('text-xs text-white/70 sm:text-sm', !fit && 'mt-0.5')}>{todayLabel}</p>
+          <p className={cn('text-xs text-white/70 sm:text-sm', fit ? 'hidden shrink-0 lg:block' : 'mt-0.5')}>{todayLabel}</p>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {data ? <HeaderStats data={data} href={href} /> : null}
+        <div className={cn('flex min-w-0 items-center gap-2', fit ? 'shrink-0 flex-nowrap' : 'flex-wrap')}>
+          {data ? <HeaderStats data={data} href={href} compact={fit} /> : null}
           <button
             type="button"
             onClick={retry}
@@ -539,14 +551,14 @@ export default function DashboardPage() {
   )
 }
 
-function HeaderStats({ data, href }: { data: DashboardData; href: (k: PathKey) => string | null }) {
+function HeaderStats({ data, href, compact = false }: { data: DashboardData; href: (k: PathKey) => string | null; compact?: boolean }) {
   const stats: Array<{ label: string; value: number; to: string | null }> = []
   if (data.clientsCount?.data != null) stats.push({ label: 'Clients', value: data.clientsCount.data, to: href('clients') })
   if (data.licences?.data) stats.push({ label: 'Licences', value: data.licences.data.total, to: href('licences') })
   if (data.isCodesCount?.data != null) stats.push({ label: 'IS Codes', value: data.isCodesCount.data, to: href('isCodes') })
   if (!stats.length) return null
   return (
-    <ul className="flex min-w-0 flex-wrap items-center gap-2" aria-label="Totals">
+    <ul className={cn('flex min-w-0 items-center gap-2', compact ? 'flex-nowrap' : 'flex-wrap')} aria-label="Totals">
       {stats.map((s) => {
         const inner = (
           <>
@@ -559,7 +571,7 @@ function HeaderStats({ data, href }: { data: DashboardData; href: (k: PathKey) =
             {s.to ? (
               <NavLink
                 to={s.to}
-                className="inline-flex h-10 min-h-10 items-center gap-1.5 border border-stone-600 bg-stone-900/60 px-3 hover:border-amber-500/60"
+                className={cn('inline-flex items-center gap-1.5 border border-stone-600 bg-stone-900/60 hover:border-amber-500/60', compact ? 'h-8 min-h-8 px-2' : 'h-10 min-h-10 px-3')}
               >
                 {inner}
               </NavLink>
@@ -600,6 +612,8 @@ function DashboardBody({
     kpis.push(
       {
         label: 'Active Licences',
+        caption: 'Active Licences',
+        color: KPI_COLOR.active,
         value: s ? formatCount(s.operative + s.renewal) : '—',
         icon: BadgeCheck,
         tone: 'good',
@@ -608,6 +622,8 @@ function DashboardBody({
       },
       {
         label: 'Due Soon (≤ 90 Days)',
+        caption: 'Due in 90 Days',
+        color: KPI_COLOR.dueSoon,
         value: s ? formatCount(s.renewal) : '—',
         icon: CalendarClock,
         tone: 'warning',
@@ -616,6 +632,8 @@ function DashboardBody({
       },
       {
         label: 'Deferred (Late Fee)',
+        caption: 'Late Fee',
+        color: KPI_COLOR.lateFee,
         value: s ? formatCount(s.deferred) : '—',
         icon: Hourglass,
         tone: 'serious',
@@ -623,6 +641,8 @@ function DashboardBody({
       },
       {
         label: 'Expired',
+        caption: 'Expired',
+        color: KPI_COLOR.expired,
         value: s ? formatCount(s.expired) : '—',
         icon: CalendarX2,
         tone: 'critical',
@@ -633,6 +653,8 @@ function DashboardBody({
   if (apps) {
     kpis.push({
       label: 'Applications In Progress',
+      caption: 'Applications',
+      color: KPI_COLOR.applications,
       value: apps.data ? formatCount(apps.data.inProgress) : '—',
       icon: FilePlus2,
       href: href('applications'),
@@ -643,6 +665,8 @@ function DashboardBody({
     const n = data.inclusionsInProgress.data
     kpis.push({
       label: 'Inclusions In Progress',
+      caption: 'Inclusions',
+      color: KPI_COLOR.inclusions,
       value: n != null ? formatCount(n) : '—',
       icon: Layers,
       href: href('inclusions'),
@@ -652,6 +676,8 @@ function DashboardBody({
     const d = nc.data
     kpis.push({
       label: 'Open Non-Conformity',
+      caption: 'Non Conformities',
+      color: KPI_COLOR.nonConformity,
       value: d ? formatCount(d.total) : '—',
       icon: d && d.overdue ? AlertTriangle : Ban,
       tone: !d ? 'neutral' : d.total > 0 ? 'critical' : 'good',
@@ -663,8 +689,10 @@ function DashboardBody({
     if (!f || f.hasReceipts) {
       kpis.push({
         label: 'Receipts This Month',
+        caption: 'Received',
+        color: KPI_COLOR.money,
         value: f ? formatInrCompact(f.receiptsThisMonth) : '—',
-        icon: Wallet,
+        icon: IndianRupee,
         href: href('receipts'),
         spark: f?.months.map((m) => m.receipts),
         ariaLabel: f ? `Receipts this month: ${formatInr(f.receiptsThisMonth)}. Open payment receipts` : undefined,
@@ -672,8 +700,10 @@ function DashboardBody({
     } else if (f.hasQuotations) {
       kpis.push({
         label: 'Quotations (12 Months)',
+        caption: 'Quoted (12 Mo)',
+        color: KPI_COLOR.money,
         value: formatInrCompact(f.quotations12m),
-        icon: Wallet,
+        icon: IndianRupee,
         href: href('quotations'),
         spark: f.months.map((m) => m.quotations),
         ariaLabel: `Quotations in the last 12 months: ${formatInr(f.quotations12m)}. Open quotations`,
@@ -682,25 +712,6 @@ function DashboardBody({
   }
 
   // ---------------------------------------------------------------- Lists
-  const dueItems: ListItem[] = (data.dueSoon?.data?.rows ?? []).map((row) => {
-    const days = daysBetween(data.today, row.validity)
-    return {
-      id: row.id,
-      href: href('renewals', `?edit=${encodeURIComponent(row.id)}`) ?? href('licences', `?edit=${encodeURIComponent(row.id)}`),
-      primary: row.client,
-      secondary: `${row.cmL} · ${row.isCode}`,
-      badge: <Badge tone={days <= 7 ? 'critical' : days <= 15 ? 'serious' : 'warning'}>{daysLeftLabel(days)}</Badge>,
-      meta: formatDisplayDate(row.validity),
-    }
-  })
-  const recentItems: ListItem[] = (data.recentApplications?.data ?? []).map((row) => ({
-    id: row.id,
-    href: href('applications', `?edit=${encodeURIComponent(row.id)}`),
-    primary: row.client !== '—' ? row.client : row.title || 'Application',
-    secondary: row.isCode,
-    badge: <Badge tone="neutral">{row.stage}</Badge>,
-    meta: relativeTimeLabel(row.updatedAt),
-  }))
   const ncItems: ListItem[] = (nc?.data?.rows ?? []).map((row) => {
     const overdue = row.deadline ? daysBetween(data.today, row.deadline) < 0 : false
     return {
@@ -714,41 +725,11 @@ function DashboardBody({
   })
 
   const listCards: ReactNode[] = []
-  if (data.dueSoon) {
-    const total = data.dueSoon.data?.total ?? 0
-    listCards.push(
-      <DashCard key="due">
-        <CardHeader title="Due in Next 30 Days" href={renewalsHref} linkLabel="Renewals" />
-        <ListBody
-          section={data.dueSoon}
-          items={dueItems}
-          onRetry={retry}
-          emptyTitle="Nothing Due in 30 Days"
-          emptyHint="No QE-Managed Licence Reaches Its Validity Date in the Next 30 Days."
-          footer={total > dueItems.length ? `Showing ${dueItems.length} of ${formatCount(total)}` : null}
-        />
-      </DashCard>,
-    )
-  }
-  if (data.recentApplications) {
-    listCards.push(
-      <DashCard key="recent">
-        <CardHeader title="Recently Edited Applications" href={href('applications')} />
-        <ListBody
-          section={data.recentApplications}
-          items={recentItems}
-          onRetry={retry}
-          emptyTitle="No Applications Yet"
-          emptyHint="New BIS Applications Appear Here as They Are Edited."
-        />
-      </DashCard>,
-    )
-  }
   if (nc) {
     const total = nc.data?.total ?? 0
     listCards.push(
       <DashCard key="nc">
-        <CardHeader title="Open Non-Conformity / Stop Marking" href={href('nonConformity')} />
+        <CardHeader title="Non Conformities" href={href('nonConformity')} />
         <ListBody
           section={nc}
           items={ncItems}
@@ -773,16 +754,8 @@ function DashboardBody({
   const licData = lic?.data
   const pipelineTotal = licData?.pipeline.reduce((a, p) => a + p.count, 0) ?? 0
   const statusTotal = licData ? Object.values(licData.status).reduce((a, b) => a + b, 0) : 0
-  const filedAny = Boolean(apps?.data?.filed.some((f) => f.count > 0))
-  const trendRows = licData
-    ? licData.granted.map((g, i) => ({
-        key: g.key,
-        label: g.label,
-        granted: g.count,
-        filed: apps?.data?.filed[i]?.count ?? 0,
-      }))
-    : []
-  const grantedTotal = trendRows.reduce((a, r) => a + r.granted, 0)
+  const IDLE_COLOR: Record<string, string> = { week: KPI_COLOR.active, month: KPI_COLOR.applications, quarter: KPI_COLOR.dueSoon, older: KPI_COLOR.expired }
+  const idleRows = (apps?.data?.idle ?? []).map((b) => ({ id: b.key, label: b.label, count: b.count, color: IDLE_COLOR[b.key] }))
   const financeSeries = fin?.data
     ? ([
         fin.data.hasQuotations ? 'quotations' : null,
@@ -796,17 +769,20 @@ function DashboardBody({
   const showFinance = Boolean(fin && (fin.error || financeHasValues))
 
   const stageRows = apps?.data?.byStage ?? []
-  const isRows = licData?.topIsCodes ?? []
 
   return (
     <>
       {kpis.length ? (
         <section
           aria-label="Key Figures"
-          className={cn('grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 lg:grid-cols-4', fit && 'shrink-0 xl:gap-2', wide && 'xl:grid-cols-8')}
+          className={cn(
+            'grid gap-3',
+            fit ? cn('shrink-0 grid-cols-4 gap-2', wide && 'grid-cols-8') : 'grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-4',
+          )}
         >
           {kpis.map((k) => (
-            <KpiTile key={k.label} {...k} compact={fit} />
+            // Eight in one row: no room for the trend line, so the number and its caption stay whole.
+            <KpiTile key={k.label} {...k} spark={wide ? undefined : k.spark} compact={fit} />
           ))}
         </section>
       ) : null}
@@ -823,16 +799,19 @@ function DashboardBody({
 
       <div
         className={cn(
-          'grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12 xl:gap-4',
-          // Three rows sharing the height; each card fills its cell.
-          fit && 'min-h-0 flex-1 xl:grid-rows-3 xl:gap-2 [&>*]:min-h-0',
+          'grid',
+          // Fit: the rows share the height left under the figures (each card fills its cell; lists scroll inside).
+          // Six cards: tablet portrait 2 columns × 3 rows; tablet landscape, laptop and desktop 3 columns × 2 rows.
+          fit
+            ? 'min-h-0 flex-1 auto-rows-[minmax(0,1fr)] grid-cols-2 gap-2 lg:grid-cols-3 xl:grid-cols-12 [&>*]:min-h-0'
+            : 'grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12 xl:gap-4',
         )}
       >
         {lic ? (
           <>
-            <DashCard className={cn('md:col-span-2', fit ? (wide ? 'xl:col-span-5' : 'xl:col-span-4') : XL_SPAN[8])}>
+            <DashCard className={fit ? cn('col-span-1', wide ? 'xl:col-span-5' : 'xl:col-span-4') : cn('md:col-span-2', XL_SPAN[8])}>
               <CardHeader
-                title="Renewal Pipeline — Next 12 Months"
+                title="Renewal Pipeline"
                 href={renewalsHref}
                 linkLabel="Renewals"
               />
@@ -850,7 +829,7 @@ function DashboardBody({
               />
             </DashCard>
 
-            <DashCard className={cn('md:col-span-1', fit ? (wide ? 'xl:col-span-3' : 'xl:col-span-4') : XL_SPAN[4])}>
+            <DashCard className={fit ? cn('col-span-1', wide ? 'xl:col-span-3' : 'xl:col-span-4') : cn('md:col-span-1', XL_SPAN[4])}>
               <CardHeader title="Licence Status" href={href('licences')} />
               {/* Fit to screen: the legend sits beside the donut, so the donut keeps its size in a short card. */}
               <div className={cn(fit && 'flex min-h-0 flex-1 items-stretch')}>
@@ -870,7 +849,7 @@ function DashboardBody({
                 <ul
                   className={cn(
                     'grid grid-cols-1 gap-x-3 border-t border-[rgb(var(--lims-paper-border))] px-3 min-[420px]:grid-cols-2 md:grid-cols-1 xl:grid-cols-2',
-                    fit ? 'w-44 shrink-0 self-center border-l border-t-0 !grid-cols-1 py-1' : 'py-2',
+                    fit ? 'min-h-0 w-1/2 max-w-[11rem] shrink-0 content-start self-stretch overflow-y-auto border-l border-t-0 !grid-cols-1 py-1' : 'py-2',
                   )}
                 >
                   {STATUS_META.map((m) => {
@@ -882,17 +861,18 @@ function DashboardBody({
                         <span aria-hidden="true" className="h-3 w-3 shrink-0" style={{ background: m.color }} />
                         <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={m.hint}>{m.label}</span>
                         <span className="text-xs font-semibold tabular-nums text-foreground">{formatCount(n)}</span>
-                        <span className="w-9 text-right text-[11px] tabular-nums text-muted-foreground">{pct}%</span>
+                        {/* Fit to screen: the % column only on wide screens, so the status names keep their room. */}
+                        <span className={cn('w-9 text-right text-[11px] tabular-nums text-muted-foreground', fit && 'hidden 2xl:inline')}>{pct}%</span>
                       </>
                     )
                     return (
                       <li key={m.key}>
                         {to ? (
-                          <NavLink to={to} className={cn('flex items-center gap-2 px-1 hover:bg-amber-500/10', fit ? 'min-h-7' : 'min-h-9')} aria-label={`${m.label}: ${n} licences (${pct}%). ${m.hint}`}>
+                          <NavLink to={to} className={cn('flex items-center gap-2 px-1 hover:bg-amber-500/10', fit ? 'min-h-6' : 'min-h-9')} aria-label={`${m.label}: ${n} licences (${pct}%). ${m.hint}`}>
                             {inner}
                           </NavLink>
                         ) : (
-                          <div className={cn('flex items-center gap-2 px-1', fit ? 'min-h-7' : 'min-h-9')}>{inner}</div>
+                          <div className={cn('flex items-center gap-2 px-1', fit ? 'min-h-6' : 'min-h-9')}>{inner}</div>
                         )}
                       </li>
                     )
@@ -909,9 +889,9 @@ function DashboardBody({
             key={i}
             className={cn(
               'flex min-w-0 [&>section]:min-h-0 [&>section]:flex-1',
-              fit ? 'xl:col-span-4' : listSpan,
+              fit ? 'col-span-1 xl:col-span-4' : listSpan,
               // Tablet: 2 columns; the last card spans both when the donut + lists leave it alone.
-              i === listCards.length - 1 && ((lic ? 1 : 0) + listCards.length) % 2 === 1 && 'md:col-span-2',
+              !fit && i === listCards.length - 1 && ((lic ? 1 : 0) + listCards.length) % 2 === 1 && 'md:col-span-2',
             )}
           >
             {card}
@@ -919,7 +899,7 @@ function DashboardBody({
         ))}
 
         {apps ? (
-          <DashCard className={cn('md:col-span-1', fit ? 'xl:col-span-4' : XL_SPAN[lic ? 6 : 12])}>
+          <DashCard className={fit ? 'col-span-1 xl:col-span-4' : cn('md:col-span-2', XL_SPAN[12])}>
             <CardHeader title="Applications by Stage" href={href('applications')} />
             <RankBody
               section={apps}
@@ -937,55 +917,31 @@ function DashboardBody({
           </DashCard>
         ) : null}
 
-        {lic ? (
-          <DashCard className={cn('md:col-span-1', fit ? 'xl:col-span-4' : XL_SPAN[apps ? 6 : 12])}>
-            <CardHeader title="Top 10 IS Codes" href={href('licences')} linkLabel="Licences" />
+
+        {apps ? (
+          // Replaces "Licences Granted & Applications Filed" (owner, 1 Dec 2026): 136 of 153 open applications had no
+          // Application Date, so its "filed" line said little; how long each open application has been idle is what
+          // needs follow-up.
+          <DashCard className={fit ? (showFinance ? 'col-span-1 xl:col-span-4' : 'col-span-1 lg:col-span-2 xl:col-span-8') : cn('md:col-span-2', XL_SPAN[showFinance ? 6 : 12])}>
+            <CardHeader title="Application Follow-Up" href={href('applications')} />
             <RankBody
-              section={lic}
-              rows={isRows}
+              section={apps}
+              rows={idleRows}
               onRetry={retry}
-              empty="No IS Codes Linked Yet"
-              numbered
-              hrefFor={() => href('licences')}
-              unit="licences"
+              empty="No Open Applications"
+              hrefFor={() => href('applications')}
+              unit="applications"
               table={{
-                caption: 'Top 10 IS codes by number of licences',
-                columns: ['IS Code', 'Licences'],
-                rows: isRows.map((r) => [r.label, r.count]),
+                caption: 'Open applications by days since their last update',
+                columns: ['Last Update', 'Applications'],
+                rows: idleRows.map((r) => [r.label, r.count]),
               }}
             />
           </DashCard>
         ) : null}
 
-        {lic ? (
-          <DashCard className={cn('md:col-span-2', fit ? (showFinance ? 'xl:col-span-4' : 'xl:col-span-8') : XL_SPAN[showFinance ? 6 : 12])}>
-            <CardHeader
-              title={filedAny ? 'Licences Granted & Applications Filed' : 'Licences Granted per Month'}
-              href={href('licences')}
-            />
-            <ChartBody
-              section={lic}
-              height={250}
-              onRetry={retry}
-              empty={licData && grantedTotal === 0 && !filedAny ? { title: 'No Grants in the Last 12 Months' } : null}
-              chart={licData ? {
-                kind: 'trend',
-                data: trendRows,
-                showFiled: filedAny,
-                height: 250,
-                onSelect: href('licences') ? () => go(href('licences')) : undefined,
-              } : null}
-              table={licData ? {
-                caption: 'Licences granted per month over the last 12 months',
-                columns: filedAny ? ['Month', 'Licences Granted', 'Applications Filed'] : ['Month', 'Licences Granted'],
-                rows: trendRows.map((r) => (filedAny ? [r.label, r.granted, r.filed] : [r.label, r.granted])),
-              } : null}
-            />
-          </DashCard>
-        ) : null}
-
         {fin && showFinance ? (
-          <DashCard className={cn('md:col-span-2', fit ? 'xl:col-span-4' : XL_SPAN[lic ? 6 : 12])}>
+          <DashCard className={fit ? 'col-span-1 xl:col-span-4' : cn('md:col-span-2', XL_SPAN[lic ? 6 : 12])}>
             <CardHeader
               title="Finance — Last 12 Months"
               href={href('quotations') ?? href('invoices') ?? href('receipts')}
