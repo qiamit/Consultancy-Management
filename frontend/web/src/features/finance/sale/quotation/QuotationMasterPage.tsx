@@ -32,7 +32,8 @@ import {
 } from './types'
 import { fetchQuotationPrefix } from './quotationNumberPrefix'
 import { allocateDocumentNumber } from '../shared/documentSeriesApi'
-import { linesForDocumentKind } from '../shared/financeRules'
+import { fetchAllRows } from '@/lib/fetchAllRows'
+import { formForDocumentKind } from '../shared/financeRules'
 import { fetchDefaultQuotationTerm } from './quotationTermsApi'
 import { fetchDefaultQuotationNote } from './quotationNotesApi'
 import {
@@ -296,17 +297,25 @@ export default function QuotationMasterPage() {
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           // Sequential queries avoid auth-lock races from parallel session access.
-          const { data: headers, error: hErr } = await supabase
-            .from('quotations')
-            .select('*')
-            .order('quotation_date', { ascending: false })
-          if (hErr) throw hErr
-
-          const { data: lines, error: lErr } = await supabase
-            .from('quotation_line_items')
-            .select('*')
-            .order('line_no', { ascending: true })
-          if (lErr) throw lErr
+          // Paged loads: one request stops at the server's 1,000-row cap, and a quotation whose
+          // lines were cut off would show a lower total and lose those lines on its next save.
+          const headers = await fetchAllRows<QuotationRow>((from, to) =>
+            supabase
+              .from('quotations')
+              .select('*')
+              .order('quotation_date', { ascending: false })
+              .order('id', { ascending: true })
+              .range(from, to),
+          )
+          const lines = await fetchAllRows<QuotationLineRow>((from, to) =>
+            supabase
+              .from('quotation_line_items')
+              .select('*')
+              .order('quotation_id', { ascending: true })
+              .order('line_no', { ascending: true })
+              .order('id', { ascending: true })
+              .range(from, to),
+          )
 
           const lineRows = (Array.isArray(lines) ? lines : []) as QuotationLineRow[]
           const byQuotation = new Map<string, QuotationLineRow[]>()
@@ -482,8 +491,8 @@ export default function QuotationMasterPage() {
     setSaveLoading(true)
     setSaveMessage(null)
     try {
-      const linesToSave = linesForDocumentKind('quotation', form.lines)
-      const totals = computeQuotationTotals({ ...form, lines: linesToSave, gstPercent: '0' })
+      const linesToSave = formForDocumentKind('quotation', form).lines
+      const totals = computeQuotationTotals(formForDocumentKind('quotation', form))
       const payload = {
         quotation_number: form.quotationNumber.trim(),
         quotation_date: form.quotationDate || null,

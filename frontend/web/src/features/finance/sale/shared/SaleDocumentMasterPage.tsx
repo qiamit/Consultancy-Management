@@ -26,7 +26,7 @@ import {
   type QuotationRow,
   type QuotationStatus,
 } from '../quotation/types'
-import { DEFAULT_CONSULTANCY_GST, DEFAULT_CONSULTANCY_SAC } from './financeRules'
+import { DEFAULT_CONSULTANCY_GST, DEFAULT_CONSULTANCY_SAC, formForDocumentKind } from './financeRules'
 import { InvoiceAgeingStrip } from './InvoiceAgeingStrip'
 import {
   emptyInvoiceAgeing,
@@ -609,7 +609,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         persistStatus === form.status ? form : { ...form, status: persistStatus },
         editingId,
       )
-      const totals = computeQuotationTotals(form)
+      const totals = computeQuotationTotals(formForDocumentKind(config.documentKind, form))
       const convertSource: QuotationRow = {
         id: editingId ?? 'new',
         quotation_number: form.quotationNumber,

@@ -1,5 +1,5 @@
 import { gstinStateCode, isValidGstin } from '@/lib/indiaValidators'
-import type { QuotationLineForm } from '../quotation/types'
+import type { QuotationForm, QuotationLineForm } from '../quotation/types'
 
 export type GstSupplyMode = 'intra' | 'inter'
 
@@ -37,6 +37,23 @@ export function linesForDocumentKind(kind: string, lines: QuotationLineForm[]): 
     return lines.map((line) => ({ ...line, gstPercent: '0' }))
   }
   return lines
+}
+
+/**
+ * The form exactly as it is saved for this document kind: line GST / SAC defaults applied and the
+ * header GST rate kept only where the document stores one. The screen totals, the saved totals and
+ * the PDF must all be computed from this, so they cannot disagree.
+ */
+export function formForDocumentKind(kind: string, form: QuotationForm): QuotationForm {
+  const keepsHeaderGst =
+    kind === 'invoice' || kind === 'creditNote' || kind === 'purchase' || kind === 'debitNote' || kind === 'salesDebitNote'
+  // Receipts, payments made and refunds are money documents: their amount is typed, not built from lines.
+  if (kind === 'paymentReceipt' || kind === 'paymentMade' || kind === 'refund') return form
+  return {
+    ...form,
+    lines: linesForDocumentKind(kind, form.lines),
+    gstPercent: keepsHeaderGst ? form.gstPercent : '0',
+  }
 }
 
 export function tdsAmount(gross: number, percent: string): number {

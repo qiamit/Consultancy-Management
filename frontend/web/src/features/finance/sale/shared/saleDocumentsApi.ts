@@ -15,7 +15,7 @@ import {
 } from '../quotation/types'
 import { setSaleDocumentCache } from './clientSaleBalance'
 import { allocateDocumentNumber } from './documentSeriesApi'
-import { gstSupplyMode, linesForDocumentKind, type GstSupplyMode } from './financeRules'
+import { formForDocumentKind, gstSupplyMode, type GstSupplyMode } from './financeRules'
 import { todayLocalIso } from '@/lib/localDate'
 
 /** Sale modules persisted in Postgres through the finance_* tables / transactions. */
@@ -509,14 +509,7 @@ async function saveHeaderDocument(
   editingId: string | null,
 ): Promise<void> {
   const cfg = HEADER_TABLES[kind]
-  const prepared: QuotationForm = {
-    ...form,
-    lines: linesForDocumentKind(kind, form.lines),
-    gstPercent:
-      kind === 'invoice' || kind === 'creditNote' || kind === 'purchase' || kind === 'debitNote' || kind === 'salesDebitNote'
-        ? form.gstPercent
-        : '0',
-  }
+  const prepared: QuotationForm = formForDocumentKind(kind, form)
   const purchaseSide = kind === 'purchase' || kind === 'debitNote'
   const saleSide = kind === 'invoice' || kind === 'creditNote' || kind === 'salesDebitNote'
   const companyGstin = purchaseSide || saleSide ? await labGstin() : ''

@@ -78,7 +78,7 @@ import {
   type PaymentMethod,
 } from './types'
 import { amountInIndianRupeesWords } from './amountInIndianRupeesWords'
-import { gstSupplyMode, tdsAmount } from '@/features/finance/sale/shared/financeRules'
+import { formForDocumentKind, gstSupplyMode, tdsAmount } from '@/features/finance/sale/shared/financeRules'
 import {
   listClientInvoiceBalances,
   listClientReceipts,
@@ -571,9 +571,12 @@ export function QuotationFormView({
   const showCgst = placeOfSupply ? supplyMode === 'intra' : showCgstRow
   const showSgst = placeOfSupply ? supplyMode === 'intra' : showSgstRow
   const showIgst = placeOfSupply ? supplyMode === 'inter' : showIgstRow
-  const totals = computeQuotationTotals(form, supplyMode)
+  // Totals on screen use the form exactly as it will be saved (missing line GST defaults to 18% on
+  // sale documents), so the figure shown here is the figure on the saved document and its PDF.
+  const formAsSaved = formForDocumentKind(documentKind, form)
+  const totals = computeQuotationTotals(formAsSaved, supplyMode)
   // Per-line GST after each line's share of the header discount (adds up to the totals).
-  const lineTaxBreakdowns = computeLineTaxBreakdowns(form, supplyMode)
+  const lineTaxBreakdowns = computeLineTaxBreakdowns(formAsSaved, supplyMode)
   const showGstBreakdown = showCgst || showSgst || showIgst
   const visibleInvoiceBalances = form.clientId ? invoiceBalances : []
   const matchedInvoiceBalance = visibleInvoiceBalances.find(
