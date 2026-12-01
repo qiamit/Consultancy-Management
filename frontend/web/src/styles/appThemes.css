@@ -460,6 +460,11 @@ html.dark .hover\:text-amber-900:hover {
   background-color: rgb(var(--lims-paper) / 0.8) !important;
 }
 
+.bg-\[\#f7f3eb\]\/70,
+.bg-\[\#F7F3EB\]\/70 {
+  background-color: rgb(var(--lims-paper) / 0.7) !important;
+}
+
 .border-\[\#e7e0d4\] {
   border-color: rgb(var(--lims-paper-border)) !important;
 }
