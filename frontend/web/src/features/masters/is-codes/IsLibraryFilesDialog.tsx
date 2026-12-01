@@ -134,12 +134,11 @@ function AddReferenceDialog({
 function IsAskPanel({ isLabel, files, selectedCount }: { isLabel: string; files: IsLibraryFiles; selectedCount: number }) {
   return (
     <StandardsAskPanel
-      intro={`Ask Anything About ${isLabel || 'This Standard'}: Requirements, Tests, Tables, Marking, Sampling … The Answer Comes Only From Its Files in the Standards Library, With Clause and Page.`}
+      intro={`Ask Anything About ${isLabel || 'This Standard'}: Requirements, Tests, Tables, Marking, Sampling … The Answer Covers the Standard, Its Amendments, Product Manual and Reference Standards in the Standards Library, With Clause and Page.`}
       placeholder="Ask About This Standard…"
-      flagLabel={selectedCount ? undefined : 'Also Read the Reference Standards'}
-      flagDefault
       note={selectedCount ? `Reading Only the ${selectedCount} Selected Files.` : undefined}
-      ask={(question, history, flag, attached) => askStandards({ isLabel, files, question, history, useReferences: flag || selectedCount > 0, attached })}
+      // Always every Standard and Reference Standard (owner, 1 Dec 2026), or only the ticked files.
+      ask={(question, history, _flag, attached) => askStandards({ isLabel, files, question, history, useReferences: true, attached })}
     />
   )
 }
