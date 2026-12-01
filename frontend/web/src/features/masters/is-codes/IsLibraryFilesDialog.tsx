@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { limsDarkBarGlowStyle, limsDialogClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import { askStandards } from './isLibraryAsk'
-import { LibraryEmpty, LibraryFileRow, LibraryGroup } from './LibraryFileList'
+import { LIBRARY_COLUMNS, LibraryEmpty, LibraryFileRow, LibrarySectionRow, LibraryTable } from './LibraryFileList'
 import { StandardsAskPanel } from './StandardsAskPanel'
 import {
   addReferenceLink,
@@ -22,12 +22,9 @@ import {
 type Selection = { has: (relpath: string) => boolean; toggle: (relpath: string) => void }
 
 /** A library file row of this dialog, ticked for Download Selected / Ask AI. */
-function FileRow({ file, label, tag, sel }: { file: LibraryFile; label?: string; tag?: string; sel: Selection }) {
-  return <LibraryFileRow file={file} label={label} tag={tag} checked={sel.has(file.relpath)} onToggle={() => sel.toggle(file.relpath)} />
+function FileRow({ file, type, tag, sel }: { file: LibraryFile; type: string; tag?: string; sel: Selection }) {
+  return <LibraryFileRow file={file} type={type} tag={tag} checked={sel.has(file.relpath)} onToggle={() => sel.toggle(file.relpath)} />
 }
-
-const Group = LibraryGroup
-const Empty = LibraryEmpty
 
 /** Add Reference: type an IS number, pick the standard from the library, and it stays linked to this IS Code. */
 function AddReferenceDialog({
@@ -99,12 +96,12 @@ function AddReferenceDialog({
         </DialogHeader>
         <input
           autoFocus
-          className="w-full border border-stone-300 px-2 py-1.5 text-sm outline-none focus:border-amber-600"
+          className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-sm outline-none focus:border-amber-600"
           placeholder="Type the IS Number, e.g. 1608 or IS 1608 Part 1"
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
-        <div className="max-h-[50dvh] overflow-y-auto border border-stone-200">
+        <div className="max-h-[50dvh] overflow-y-auto rounded-xl border border-stone-200">
           {busy ? <p className="px-3 py-2 text-xs text-muted-foreground">Searching the Library…</p> : null}
           {!busy && text.trim() && !hits.length ? <p className="px-3 py-2 text-xs text-muted-foreground">No Standard With This Number in the Library.</p> : null}
           {hits.map((h) => {
@@ -162,6 +159,8 @@ export function IsLibraryFilesDialog({
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [addOpen, setAddOpen] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [refsOpen, setRefsOpen] = useState(false)
+  const [olderOpen, setOlderOpen] = useState(false)
 
   useEffect(() => {
     if (!open) setMode('files')
@@ -239,7 +238,7 @@ export function IsLibraryFilesDialog({
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 shrink-0 gap-1.5 rounded-none border-amber-500/50 bg-stone-800/80 px-3 text-xs text-amber-100 hover:bg-amber-500/20 hover:text-amber-50"
+              className="h-8 shrink-0 gap-1.5 rounded-lg border-amber-500/50 bg-stone-800/80 px-3 text-xs text-amber-100 hover:bg-amber-500/20 hover:text-amber-50"
               onClick={() => setMode((m) => (m === 'ask' ? 'files' : 'ask'))}
               disabled={loading || !!error || nothing}
             >
@@ -268,10 +267,10 @@ export function IsLibraryFilesDialog({
                 <span className="mr-auto min-w-0">{`${selected.size} Selected — Ask AI Reads Only These`}</span>
                 {selected.size ? (
                   <>
-                    <Button type="button" variant="outline" size="sm" className="h-7 rounded-none px-2 text-[11px]" onClick={() => setSelected(new Set())}>
+                    <Button type="button" variant="outline" size="sm" className="h-7 rounded-lg px-2.5 text-xs" onClick={() => setSelected(new Set())}>
                       Clear
                     </Button>
-                    <Button type="button" size="sm" className="h-7 gap-1 rounded-none bg-amber-700 px-2 text-[11px] text-white hover:bg-amber-800" onClick={() => void downloadSelected()}>
+                    <Button type="button" size="sm" className="h-7 gap-1 rounded-lg bg-amber-700 px-2.5 text-xs text-white hover:bg-amber-800" onClick={() => void downloadSelected()}>
                       <Download className="h-3.5 w-3.5" aria-hidden />
                       Download Selected
                     </Button>
@@ -279,52 +278,59 @@ export function IsLibraryFilesDialog({
                 ) : null}
               </div>
               ) : null}
-              <Group title="Main Standard" count={f.standards.length}>
-                {f.standards.length ? f.standards.map((s) => <FileRow key={s.relpath} file={s} sel={sel} />) : <Empty text="Not in the Library." />}
-              </Group>
-              <Group title="Amendments" count={f.amendments.length}>
-                {f.amendments.length ? f.amendments.map((s) => <FileRow key={s.relpath} file={s} sel={sel} />) : <Empty text="No Separate Amendment File." />}
-              </Group>
-              <Group title="Product Manual" count={f.manuals.length}>
-                {f.manuals.length ? f.manuals.map((s) => <FileRow key={s.relpath} file={s} sel={sel} />) : <Empty text="Not in the Library." />}
-              </Group>
-              <Group
-                title="Reference Standards"
-                count={f.references.length}
-                collapsible
-                action={
-                  isCodeId ? (
-                    <Button type="button" variant="outline" size="sm" className="h-6 gap-1 rounded-none bg-white px-2 text-[11px]" onClick={() => setAddOpen(true)}>
-                      <Plus className="h-3.5 w-3.5" aria-hidden />
-                      Add Reference
-                    </Button>
-                  ) : null
-                }
-              >
-                {f.references.length ? (
-                  f.references.map((r) =>
-                    r.file ? (
-                      <FileRow key={r.key} file={r.file} label={r.key} tag={r.manual ? 'Added' : undefined} sel={sel} />
-                    ) : (
-                      <tr key={r.key} className="border-b border-stone-200 last:border-b-0">
-                        <td className="w-9 px-3 py-1.5 max-sm:w-8" />
-                        <td colSpan={4} className="px-2 py-1.5 text-sm text-stone-400">
-                          {r.key} — Not in the Library
-                        </td>
-                      </tr>
-                    ),
-                  )
+              <LibraryTable>
+                {f.standards.length ? (
+                  f.standards.map((s) => <FileRow key={s.relpath} file={s} type="Main Standard" sel={sel} />)
                 ) : (
-                  <Empty text="None Found in the Standard's Text. Use Add Reference to Link One." />
+                  <LibraryEmpty type="Main Standard" text="Not in the Library." />
                 )}
-              </Group>
-              {f.older.length ? (
-                <Group title="Older Editions (Superseded)" count={f.older.length}>
-                  {f.older.map((s) => (
-                    <FileRow key={s.relpath} file={s} sel={sel} />
-                  ))}
-                </Group>
-              ) : null}
+                {f.amendments.length ? (
+                  f.amendments.map((s) => <FileRow key={s.relpath} file={s} type="Amendment" sel={sel} />)
+                ) : (
+                  <LibraryEmpty type="Amendment" text="No Separate Amendment File." />
+                )}
+                {f.manuals.length ? (
+                  f.manuals.map((s) => <FileRow key={s.relpath} file={s} type="Product Manual" sel={sel} />)
+                ) : (
+                  <LibraryEmpty type="Product Manual" text="Not in the Library." />
+                )}
+                <LibrarySectionRow
+                  title="Reference Standards"
+                  count={f.references.length}
+                  open={refsOpen}
+                  onToggle={() => setRefsOpen((o) => !o)}
+                  action={
+                    isCodeId ? (
+                      <Button type="button" variant="outline" size="sm" className="h-7 gap-1 rounded-lg bg-white px-2.5 text-xs" onClick={() => setAddOpen(true)}>
+                        <Plus className="h-3.5 w-3.5" aria-hidden />
+                        Add Reference
+                      </Button>
+                    ) : null
+                  }
+                />
+                {refsOpen
+                  ? f.references.length
+                    ? f.references.map((r) =>
+                        r.file ? (
+                          <FileRow key={r.key} file={r.file} type="Reference Standard" tag={r.manual ? 'Added' : undefined} sel={sel} />
+                        ) : (
+                          <tr key={r.key} className="border-b border-stone-200 last:border-b-0">
+                            <td className="w-10 py-2.5 pl-4 pr-1" />
+                            <td colSpan={LIBRARY_COLUMNS - 1} className="px-2 py-2.5 text-sm text-stone-400">
+                              {r.key} — Not in the Library
+                            </td>
+                          </tr>
+                        ),
+                      )
+                    : [<LibraryEmpty key="none" type="Reference Standard" text="None Found in the Standard's Text. Use Add Reference to Link One." />]
+                  : null}
+                {f.older.length ? (
+                  <>
+                    <LibrarySectionRow title="Older Editions (Superseded)" count={f.older.length} open={olderOpen} onToggle={() => setOlderOpen((o) => !o)} />
+                    {olderOpen ? f.older.map((s) => <FileRow key={s.relpath} file={s} type="Main Standard" sel={sel} />) : null}
+                  </>
+                ) : null}
+              </LibraryTable>
             </>
           ) : null}
         </div>

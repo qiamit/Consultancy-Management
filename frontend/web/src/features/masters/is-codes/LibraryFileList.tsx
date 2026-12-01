@@ -1,16 +1,19 @@
-import { useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Download, ExternalLink, FileText, Loader2 } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { ChevronDown, ChevronRight, Download, ExternalLink, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { openLibraryFile, type LibraryFile } from './isLibraryFiles'
+import { openLibraryFile, standardNumberOf, type LibraryFile } from './isLibraryFiles'
 
 /*
  * One look for an IS Code's Standards Library files wherever they are listed (owner, 1 Dec 2026): IS Files in IS Code
- * Master and on the application screens, and Choose Product Manual PDFs in CMPF-311. A section per kind of file
- * (Main Standard, Amendments, Product Manual …), one row per file with a tick, its name, edition and pages, and
- * View / Download.
+ * Master and on the application screens, and Choose Product Manual PDFs in CMPF-311. One table in a rounded,
+ * bordered iPhone-style card (owner, 1 Dec 2026), one row per file with a tick and the columns Type of Standard,
+ * Nature, Prefix, Number, Revision Year, View and Download.
  */
+
+/** Columns of the table, the tick included (for rows that span it). */
+export const LIBRARY_COLUMNS = 8
 
 const STATUS_TONE: Record<string, string> = {
   Withdrawn: 'bg-red-100 text-red-800',
@@ -18,11 +21,24 @@ const STATUS_TONE: Record<string, string> = {
   Included: 'bg-sky-100 text-sky-800',
 }
 
+const TYPE_TONE: Record<string, string> = {
+  'Main Standard': 'bg-sky-100 text-sky-800',
+  Amendment: 'bg-violet-100 text-violet-800',
+  'Product Manual': 'bg-emerald-100 text-emerald-800',
+  'Reference Standard': 'bg-stone-100 text-stone-700',
+}
+
 const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e))
+
+const pill = 'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium'
+
+function TypePill({ type }: { type: string }) {
+  return <span className={cn(pill, TYPE_TONE[type] ?? 'bg-stone-100 text-stone-700')}>{type}</span>
+}
 
 export function LibraryFileRow({
   file,
-  label,
+  type,
   tag,
   checked,
   onToggle,
@@ -33,8 +49,8 @@ export function LibraryFileRow({
   onDownload,
 }: {
   file: LibraryFile
-  /** Bold line above the file name (a Reference Standard's number). */
-  label?: string
+  /** Type of Standard: Main Standard, Amendment, Product Manual, Reference Standard … */
+  type: string
   tag?: string
   checked: boolean
   onToggle: () => void
@@ -46,15 +62,14 @@ export function LibraryFileRow({
   onView?: () => Promise<void>
   onDownload?: () => Promise<void>
 }) {
-  // Phones: Edition and Pages move under the file name and View / Download keep only their icons, so the name gets
-  // the width instead of wrapping one letter per line.
-  const btn = 'h-7 gap-1 rounded-none px-2 text-[11px] max-sm:w-8 max-sm:justify-center max-sm:px-0'
-  const meta = [file.year, file.pages != null ? `${file.pages} Pages` : ''].filter(Boolean).join(' · ')
+  // Phones: Nature and Prefix fold into the Number cell and View / Download keep only their icons.
+  const btn = 'h-8 gap-1 rounded-lg px-2.5 text-xs max-sm:w-8 max-sm:justify-center max-sm:px-0'
   const view = onView ?? (() => openLibraryFile(file.relpath))
   const download = onDownload ?? (() => openLibraryFile(file.relpath, true))
+  const { prefix, number } = standardNumberOf(file)
   return (
-    <tr className={cn('border-b border-stone-200 transition-colors last:border-b-0', checked ? 'bg-amber-50' : 'hover:bg-amber-50/40')}>
-      <td className="w-9 px-3 py-2 align-middle max-sm:w-8 max-sm:pl-2.5 max-sm:pr-1">
+    <tr className={cn('border-b border-stone-200 transition-colors last:border-b-0', checked ? 'bg-amber-50' : 'hover:bg-stone-50')}>
+      <td className="w-10 py-2.5 pl-4 pr-1 align-middle">
         {loading ? (
           <Loader2 className="h-4 w-4 animate-spin text-amber-700" aria-label={`Loading ${file.name}`} />
         ) : (
@@ -69,105 +84,126 @@ export function LibraryFileRow({
           />
         )}
       </td>
-      <td className="min-w-0 px-2 py-2 align-middle text-sm text-stone-900">
-        <div className="flex min-w-0 items-start gap-2">
-          <FileText className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden />
-          <div className="min-w-0 flex-1">
-            {label ? <span className="block font-medium">{label}</span> : null}
-            <span className={cn('[overflow-wrap:anywhere]', label ? 'block text-xs text-stone-500' : 'font-medium')}>{file.name}</span>
-            {tag ? <span className="ml-1 inline-flex bg-amber-100 px-1.5 text-[10px] font-medium uppercase text-amber-800">{tag}</span> : null}
-            {file.status && file.status !== 'Current' ? (
-              <span
-                className={cn('ml-1 inline-flex px-1.5 text-[10px] font-medium uppercase', STATUS_TONE[file.status] ?? 'bg-stone-100 text-stone-600')}
-                title={file.supersededBy ? `Superseded by ${file.supersededBy}` : undefined}
-              >
-                {file.status}
-                {file.supersededBy ? ` → ${file.supersededBy}` : ''}
-              </span>
-            ) : null}
-            {meta ? <span className="mt-0.5 block text-[11px] tabular-nums text-stone-500 sm:hidden">{meta}</span> : null}
-          </div>
-        </div>
+      <td className="px-2 py-2.5 align-middle">
+        <TypePill type={type} />
       </td>
-      <td className="hidden w-16 px-2 py-2 text-center align-middle text-xs tabular-nums text-stone-600 sm:table-cell">{file.year || '—'}</td>
-      <td className="hidden w-16 px-2 py-2 text-right align-middle text-xs tabular-nums text-stone-600 sm:table-cell">{file.pages ?? '—'}</td>
-      <td className="w-px px-2 py-2 align-middle sm:w-[11.5rem] sm:px-3">
-        <div className="flex justify-end gap-1.5">
-          <Button type="button" variant="outline" size="sm" className={btn} onClick={() => void view().catch(fail)} aria-label={`View ${file.name}`} title="View">
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-            <span className="max-sm:hidden">View</span>
-          </Button>
-          <Button type="button" variant="outline" size="sm" className={btn} onClick={() => void download().catch(fail)} aria-label={`Download ${file.name}`} title="Download">
-            <Download className="h-3.5 w-3.5" aria-hidden />
-            <span className="max-sm:hidden">Download</span>
-          </Button>
-        </div>
+      <td className="hidden px-2 py-2.5 align-middle text-sm text-stone-700 md:table-cell">{file.nature || '—'}</td>
+      <td className="hidden px-2 py-2.5 align-middle text-sm font-medium text-stone-700 sm:table-cell">{prefix || '—'}</td>
+      <td className="min-w-0 px-2 py-2.5 align-middle text-sm text-stone-900" title={file.name}>
+        <span className="font-semibold tabular-nums">
+          <span className="sm:hidden">{prefix ? `${prefix} ` : ''}</span>
+          {number || file.name}
+        </span>
+        {tag ? <span className={cn(pill, 'ml-1.5 bg-amber-100 text-amber-800')}>{tag}</span> : null}
+        {file.status && file.status !== 'Current' ? (
+          <span
+            className={cn(pill, 'ml-1.5', STATUS_TONE[file.status] ?? 'bg-stone-100 text-stone-600')}
+            title={file.supersededBy ? `Superseded by ${file.supersededBy}` : undefined}
+          >
+            {file.status}
+            {file.supersededBy ? ` → ${file.supersededBy}` : ''}
+          </span>
+        ) : null}
+        {file.nature ? <span className="mt-0.5 block text-xs text-stone-500 md:hidden">{file.nature}</span> : null}
+      </td>
+      <td className="px-2 py-2.5 text-center align-middle text-sm tabular-nums text-stone-700">{file.year || '—'}</td>
+      <td className="w-px py-2.5 pl-2 pr-1 align-middle">
+        <Button type="button" variant="outline" size="sm" className={btn} onClick={() => void view().catch(fail)} aria-label={`View ${file.name}`} title="View">
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+          <span className="max-sm:hidden">View</span>
+        </Button>
+      </td>
+      <td className="w-px py-2.5 pl-1 pr-4 align-middle">
+        <Button type="button" variant="outline" size="sm" className={btn} onClick={() => void download().catch(fail)} aria-label={`Download ${file.name}`} title="Download">
+          <Download className="h-3.5 w-3.5" aria-hidden />
+          <span className="max-sm:hidden">Download</span>
+        </Button>
       </td>
     </tr>
   )
 }
 
-export function LibraryGroup({
-  title,
-  count,
-  collapsible = false,
-  action,
-  children,
-}: {
-  title: string
-  count: number
-  collapsible?: boolean
-  action?: ReactNode
-  children: ReactNode
-}) {
-  const [open, setOpen] = useState(!collapsible)
-  const label = (
-    <>
-      {collapsible ? open ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden /> : null}
-      {title}
-      <span className="ml-0.5 inline-flex min-w-5 justify-center rounded-full bg-stone-200 px-1.5 text-[10px] font-semibold tabular-nums text-stone-700">{count}</span>
-    </>
-  )
+/** The files table: a rounded, bordered card (iPhone grouped-list look) with one header row. */
+export function LibraryTable({ children }: { children: ReactNode }) {
+  const th = 'px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-stone-500'
   return (
-    <section className="overflow-hidden border border-stone-300 bg-white shadow-sm">
-      <div className={cn('flex items-center gap-2 bg-stone-100 px-3 py-2', open && 'border-b border-stone-300')}>
-        {collapsible ? (
-          <button
-            type="button"
-            className="flex flex-1 items-center gap-1.5 text-left text-xs font-semibold uppercase tracking-wide text-stone-700"
-            onClick={() => setOpen((o) => !o)}
-            aria-expanded={open}
-          >
-            {label}
-          </button>
-        ) : (
-          <h3 className="flex flex-1 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-stone-700">{label}</h3>
-        )}
-        {action}
-      </div>
-      {open ? (
+    <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
+      <div className="overflow-x-auto">
         <table className="w-full border-collapse">
-          <thead>
-            <tr className="border-b border-stone-200 text-[10px] uppercase tracking-wide text-stone-500">
-              <th className="w-9 px-3 py-1 max-sm:w-8" />
-              <th className="px-2 py-1 text-left font-medium">File</th>
-              <th className="hidden w-16 px-2 py-1 text-center font-medium sm:table-cell">Edition</th>
-              <th className="hidden w-16 px-2 py-1 text-right font-medium sm:table-cell">Pages</th>
-              <th className="w-px px-2 py-1 sm:w-[11.5rem] sm:px-3" />
+          <thead className="border-b border-stone-200 bg-stone-50">
+            <tr>
+              <th className="w-10 py-2 pl-4 pr-1" aria-label="Select" />
+              <th className={th}>Type of Standard</th>
+              <th className={cn(th, 'hidden md:table-cell')}>Nature</th>
+              <th className={cn(th, 'hidden sm:table-cell')}>Prefix</th>
+              <th className={th}>Number</th>
+              <th className={cn(th, 'text-center')}>Revision Year</th>
+              <th className={cn(th, 'w-px pr-1 text-center')}>View</th>
+              <th className={cn(th, 'w-px pr-4 text-center')}>Download</th>
             </tr>
           </thead>
           <tbody>{children}</tbody>
         </table>
-      ) : null}
-    </section>
+      </div>
+    </div>
   )
 }
 
-export function LibraryEmpty({ text }: { text: string }) {
+/** A row in place of a type with no file ("Amendment — No Separate Amendment File."). */
+export function LibraryEmpty({ type, text }: { type: string; text: string }) {
   return (
-    <tr>
-      <td colSpan={5} className="px-3 py-2.5 text-xs text-muted-foreground">
+    <tr className="border-b border-stone-200 last:border-b-0">
+      <td className="w-10 py-2.5 pl-4 pr-1" />
+      <td className="px-2 py-2.5 align-middle">
+        <TypePill type={type} />
+      </td>
+      <td colSpan={LIBRARY_COLUMNS - 2} className="px-2 py-2.5 text-sm text-stone-400">
         {text}
+      </td>
+    </tr>
+  )
+}
+
+/** A section row inside the table (Reference Standards, Older Editions …), optionally folding its rows away. */
+export function LibrarySectionRow({
+  title,
+  count,
+  open,
+  onToggle,
+  action,
+}: {
+  title: string
+  count: number
+  /** Omit for a section that does not fold. */
+  open?: boolean
+  onToggle?: () => void
+  action?: ReactNode
+}) {
+  const label = (
+    <>
+      {onToggle ? open ? <ChevronDown className="h-4 w-4" aria-hidden /> : <ChevronRight className="h-4 w-4" aria-hidden /> : null}
+      {title}
+      <span className="ml-0.5 inline-flex min-w-5 justify-center rounded-full bg-stone-200 px-1.5 text-[11px] font-semibold tabular-nums text-stone-700">{count}</span>
+    </>
+  )
+  return (
+    <tr className="border-b border-stone-200 bg-stone-50 last:border-b-0">
+      <td colSpan={LIBRARY_COLUMNS} className="px-4 py-2">
+        <div className="flex items-center gap-2">
+          {onToggle ? (
+            <button
+              type="button"
+              className="flex flex-1 items-center gap-1.5 text-left text-xs font-semibold uppercase tracking-wide text-stone-600"
+              onClick={onToggle}
+              aria-expanded={open}
+            >
+              {label}
+            </button>
+          ) : (
+            <span className="flex flex-1 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-stone-600">{label}</span>
+          )}
+          {action}
+        </div>
       </td>
     </tr>
   )

@@ -9,6 +9,10 @@ import { editionOf, fetchIsCodeEdition, fetchStandardFolders, pickStandardDocs }
 export type LibraryFile = {
   relpath: string
   name: string
+  /** The IS number the file belongs to ("IS 14650", "IS ISO 7240"): its library folder; '' when not known. */
+  base: string
+  /** Specification, Test Method, Code of Practice, Guideline … (Standards List type, else read from its title). */
+  nature: string
   kind: string
   year: string
   pages: number | null
@@ -49,6 +53,8 @@ const DOC_COLUMNS = '*'
 const toFile = (d: DocRow): LibraryFile => ({
   relpath: d.relpath,
   name: d.relpath.split('/').pop() ?? d.relpath,
+  base: d.folder,
+  nature: '',
   kind: d.kind,
   year: editionOf(d.relpath).year,
   pages: d.pages,
@@ -59,6 +65,54 @@ const toFile = (d: DocRow): LibraryFile => ({
 const byYearDesc = (a: LibraryFile, b: LibraryFile) => Number(b.year || 0) - Number(a.year || 0) || a.name.localeCompare(b.name)
 
 const refKey = (base: string, part: string | null | undefined) => `${base}${part ? ` Part ${part}` : ''}`
+
+/**
+ * A standard's number split for the IS Files table: "IS ISO 7240" → IS/ISO · 7240; the Part / Section comes from the
+ * file name ("… Part 11 …" → 7240 (Part 11)).
+ */
+export function standardNumberOf(file: Pick<LibraryFile, 'base' | 'name'>): { prefix: string; number: string } {
+  const base = (file.base || file.name.match(/^[A-Z][A-Z/ ]*?\s*\d+/)?.[0] || '').trim()
+  const m = base.match(/^(.*?)\s*(\d[\d.]*)\s*$/)
+  const prefix = m ? m[1].trim().replace(/\s+/g, '/') : ''
+  const e = editionOf(file.name)
+  const suffix = [e.part ? `Part ${e.part}` : '', e.section ? `Sec ${e.section}` : ''].filter(Boolean).join(' ')
+  const number = m ? m[2] : base
+  return { prefix, number: number ? `${number}${suffix ? ` (${suffix})` : ''}` : '' }
+}
+
+/** The nature of a standard from the Standards List type or its title. */
+export function natureOf(type: string | null | undefined, title: string | null | undefined): string {
+  const t = (type ?? '').trim()
+  if (t && !/^(is|standard|indian standard)$/i.test(t)) return t
+  const x = (title ?? '').toLowerCase()
+  if (!x) return ''
+  if (/code of (safe )?practice/.test(x)) return 'Code of Practice'
+  if (/methods? (of|for) (sampling and )?(test|testing|analysis|measurement|determination)|test methods?|determination of/.test(x)) return 'Test Method'
+  if (/guide(line)?s?\b|guidance/.test(x)) return 'Guideline'
+  if (/glossary|terminology|vocabulary|definitions/.test(x)) return 'Terminology'
+  if (/dimensions?\b/.test(x) && !/specification/.test(x)) return 'Dimensions'
+  if (/specification|requirements?\b/.test(x)) return 'Specification'
+  return ''
+}
+
+/** Fills each file's nature from the Standards List (Part-matched when the list has that Part). Best effort. */
+async function fillNatures(files: LibraryFile[]): Promise<void> {
+  const bases = [...new Set(files.map((f) => f.base).filter(Boolean))]
+  if (!bases.length) return
+  const rows: Array<{ base: string; part: string | null; title: string | null; standard_type: string | null }> = []
+  for (let i = 0; i < bases.length; i += 80) {
+    const { data, error } = await supabase.from('standard_list').select('*').in('base', bases.slice(i, i + 80))
+    if (error) return
+    rows.push(...((data ?? []) as typeof rows))
+  }
+  for (const f of files) {
+    const part = editionOf(f.name).part
+    const mine = rows.filter((r) => r.base === f.base)
+    const row = mine.find((r) => (r.part ?? '') === part) ?? mine[0]
+    if (f.kind === 'Product Manual') f.nature = 'Guideline'
+    else if (row) f.nature = natureOf(row.standard_type, row.title)
+  }
+}
 
 /** References added by hand; none while the table is not there yet (before its release). */
 async function manualReferences(isCodeId: string): Promise<Array<{ ref_base: string; ref_part: string }>> {
@@ -184,6 +238,7 @@ export async function loadIsLibraryFiles(isCodeId: string): Promise<IsLibraryFil
           a.key.localeCompare(b.key, undefined, { numeric: true }),
       )
   }
+  await fillNatures([...standards, ...amendments, ...manuals, ...older, ...references.flatMap((r) => (r.file ? [r.file] : []))]).catch(() => undefined)
   return { standards, amendments, manuals, references, older }
 }
 
