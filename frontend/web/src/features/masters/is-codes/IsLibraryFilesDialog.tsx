@@ -322,7 +322,7 @@ export function IsLibraryFilesDialog({
                 {f.references.length ? (
                   f.references.map((r) =>
                     r.file ? (
-                      <FileRow key={r.key} file={r.file} type="Reference Standard" tag={r.manual ? 'Added' : undefined} sel={sel} />
+                      <FileRow key={r.key} file={r.file} type="Reference Standard" sel={sel} />
                     ) : (
                       <tr key={r.key} className="border-b border-stone-200 last:border-b-0">
                         <td className="w-10 py-2.5 pl-4 pr-1" />
