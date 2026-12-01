@@ -71,6 +71,15 @@ const byYearDesc = (a: LibraryFile, b: LibraryFile) => Number(b.year || 0) - Num
 
 const refKey = (base: string, part: string | null | undefined) => `${base}${part ? ` Part ${part}` : ''}`
 
+/** The standards a "Superseded by" note names: "IS 2062(Part1):2025" → IS 2062, Part 1 (several when listed). */
+function supersedingKeys(note: string): Array<{ base: string; part: string }> {
+  const out: Array<{ base: string; part: string }> = []
+  for (const m of note.matchAll(/\b((?:IS|ISO|IEC)(?:\s*\/\s*(?:ISO|IEC))*)\s*(\d{2,6})\s*(?:\(\s*Part\s*-?\s*(\d+)\s*\)|Part\s*(\d+))?/gi)) {
+    out.push({ base: `${m[1].toUpperCase().replace(/\s*\/\s*/g, ' ')} ${m[2]}`, part: m[3] ?? m[4] ?? '' })
+  }
+  return out
+}
+
 /**
  * A standard's number split for the IS Files table: "IS ISO 7240" → IS/ISO · 7240; the Part / Section comes from the
  * file name ("… Part 11 …" → 7240 (Part 11)).
@@ -237,28 +246,57 @@ export async function loadIsLibraryFiles(isCodeId: string): Promise<IsLibraryFil
     }
     // A withdrawn standard is never a reference (owner, 1 Dec 2026): not listed, so Ask AI never reads it either.
     const withdrawn = (f: LibraryFile) => f.status === 'Withdrawn'
-    references = [...merged.entries()]
-      .map(([key, m]) => {
-        const all = refDocs
-          .filter((d) => d.folder === m.base)
-          .filter((d) => {
-            const e = editionOf(d.relpath)
-            return m.part ? e.part === m.part : !e.part
-          })
-          .map(toFile)
-          .sort((a, b) => (Number(b.pages ?? 0) > 0 ? 1 : 0) - (Number(a.pages ?? 0) > 0 ? 1 : 0) || byYearDesc(a, b))
-        const candidates = all.filter((f) => !withdrawn(f))
-        return { key, cites: m.cites, file: candidates[0] ?? null, manual: m.manual, onlyWithdrawn: all.length > 0 && !candidates.length }
-      })
-      .filter((r) => !r.onlyWithdrawn)
-      .map((r) => ({ key: r.key, cites: r.cites, file: r.file, manual: r.manual }))
-      .sort(
-        (a, b) =>
-          Number(b.manual) - Number(a.manual) ||
-          Number(Boolean(b.file)) - Number(Boolean(a.file)) ||
-          b.cites - a.cites ||
-          a.key.localeCompare(b.key, undefined, { numeric: true }),
-      )
+    const pick = (base: string, part: string) =>
+      refDocs
+        .filter((d) => d.folder === base)
+        .filter((d) => {
+          const e = editionOf(d.relpath)
+          return part ? e.part === part : !e.part
+        })
+        .map(toFile)
+        .sort(
+          (a, b) =>
+            Number(b.status !== 'Superseded') - Number(a.status !== 'Superseded') ||
+            (Number(b.pages ?? 0) > 0 ? 1 : 0) - (Number(a.pages ?? 0) > 0 ? 1 : 0) ||
+            byYearDesc(a, b),
+        )
+    const resolved = [...merged.entries()].map(([key, m]) => {
+      const all = pick(m.base, m.part)
+      const candidates = all.filter((f) => !withdrawn(f))
+      return { key, m, file: candidates[0] ?? null, onlyWithdrawn: all.length > 0 && !candidates.length }
+    })
+    // A superseded standard is never the reference either (owner, 1 Dec 2026): even when the Standard's text still
+    // names the old one, the one that replaced it is listed ("IS 2062" → "IS 2062(Part1):2025").
+    const targets = resolved.flatMap((r) => (r.file?.status === 'Superseded' && r.file.supersededBy ? supersedingKeys(r.file.supersededBy) : []))
+    const missing = [...new Set(targets.map((t) => t.base))].filter((b) => !refDocs.some((d) => d.folder === b))
+    if (missing.length) {
+      const { data: rd } = await supabase.from('standard_docs').select(DOC_COLUMNS).in('folder', missing).eq('kind', 'Standard')
+      refDocs.push(...(((rd ?? []) as DocRow[]).filter((d) => !d.relpath.includes('::'))))
+    }
+    const out = new Map<string, LibraryReference>()
+    const put = (key: string, file: LibraryFile | null, cites: number, manual: boolean) => {
+      const have = out.get(key)
+      out.set(key, { key, file: have?.file ?? file, cites: (have?.cites ?? 0) + cites, manual: (have?.manual ?? false) || manual })
+    }
+    for (const r of resolved) {
+      if (r.onlyWithdrawn) continue
+      const newer =
+        r.file?.status === 'Superseded' && r.file.supersededBy
+          ? supersedingKeys(r.file.supersededBy).flatMap((t) => {
+              const f = pick(t.base, t.part).find((x) => !withdrawn(x) && x.status !== 'Superseded')
+              return f ? [{ key: refKey(t.base, t.part), file: f }] : []
+            })
+          : []
+      if (newer.length) for (const n of newer) put(n.key, n.file, r.m.cites, r.m.manual)
+      else put(r.key, r.file, r.m.cites, r.m.manual)
+    }
+    references = [...out.values()].sort(
+      (a, b) =>
+        Number(b.manual) - Number(a.manual) ||
+        Number(Boolean(b.file)) - Number(Boolean(a.file)) ||
+        b.cites - a.cites ||
+        a.key.localeCompare(b.key, undefined, { numeric: true }),
+    )
   }
   await fillNatures([...standards, ...amendments, ...manuals, ...older, ...references.flatMap((r) => (r.file ? [r.file] : []))]).catch(() => undefined)
   return { standards, amendments, manuals, references, older }

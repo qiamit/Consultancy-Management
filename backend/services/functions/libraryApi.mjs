@@ -349,19 +349,55 @@ export function createLibraryApi({ rest, readBody, json, standardsFiles, publicF
       )
       refDocs.push(...(Array.isArray(rows) ? rows : []).filter((d) => !String(d.relpath).includes('::')))
     }
-    const title = await titlesFor([...merged.values()])
-    // A withdrawn standard is never a reference (owner, 1 Dec 2026): a reference the library holds only withdrawn
-    // editions of is left out, so no AI reads it.
-    return [...merged.entries()]
-      .map(([k, m]) => {
-        const all = refDocs
-          .filter((d) => d.folder === m.folder && (m.part ? editionOf(d.relpath).part === m.part : !editionOf(d.relpath).part))
-          .sort((a, b) => (Number(b.pages ?? 0) > 0 ? 1 : 0) - (Number(a.pages ?? 0) > 0 ? 1 : 0) || byYearDesc(a, b))
-        const candidates = all.filter((d) => d.version_status !== 'Withdrawn')
-        if (all.length && !candidates.length) return null
-        return { key: k, base: m.base, part: m.part || null, cites: m.cites, manual: m.manual, title: title(m.base, m.part), file: candidates[0] ? docOut(candidates[0]) : null }
-      })
-      .filter(Boolean)
+    // A withdrawn standard is never a reference, nor a superseded one (owner, 1 Dec 2026): a reference the library
+    // holds only withdrawn editions of is left out, and a superseded one is replaced by the standard that replaced it
+    // ("IS 2062" → "IS 2062 Part 1"), even when the Standard's text still names the old one. So no AI reads them.
+    const pick = (folder, part) =>
+      refDocs
+        .filter((d) => d.folder === folder && (part ? editionOf(d.relpath).part === part : !editionOf(d.relpath).part))
+        .sort(
+          (a, b) =>
+            Number(b.version_status !== 'Superseded') - Number(a.version_status !== 'Superseded') ||
+            (Number(b.pages ?? 0) > 0 ? 1 : 0) - (Number(a.pages ?? 0) > 0 ? 1 : 0) ||
+            byYearDesc(a, b),
+        )
+    const supersedingKeys = (note) =>
+      [...String(note ?? '').matchAll(/\b((?:IS|ISO|IEC)(?:\s*\/\s*(?:ISO|IEC))*)\s*(\d{2,6})\s*(?:\(\s*Part\s*-?\s*(\d+)\s*\)|Part\s*(\d+))?/gi)].map(
+        (x) => ({ base: `${x[1].toUpperCase().replace(/\s*\/\s*/g, ' ')} ${x[2]}`, part: x[3] ?? x[4] ?? '' }),
+      )
+    const resolved = [...merged.entries()].map(([k, m]) => {
+      const all = pick(m.folder, m.part)
+      const candidates = all.filter((d) => d.version_status !== 'Withdrawn')
+      return { k, m, doc: candidates[0] ?? null, onlyWithdrawn: all.length > 0 && !candidates.length }
+    })
+    const targets = resolved.flatMap((r) => (r.doc?.version_status === 'Superseded' && r.doc.superseded_by ? supersedingKeys(r.doc.superseded_by) : []))
+    const missing = [...new Set(targets.map((t) => t.base))].filter((b) => !refDocs.some((d) => d.folder === b))
+    if (missing.length) {
+      const rows = await rest(
+        `/standard_docs?folder=in.(${encodeURIComponent(inList(missing))})&kind=eq.Standard&source=eq.library&active=eq.true&select=${DOC_SELECT}&limit=5000`,
+      )
+      refDocs.push(...(Array.isArray(rows) ? rows : []).filter((d) => !String(d.relpath).includes('::')))
+    }
+    const out = new Map()
+    const put = (k, base, part, doc, cites, manual) => {
+      const have = out.get(k)
+      out.set(k, { base, part, doc: have?.doc ?? doc, cites: (have?.cites ?? 0) + cites, manual: (have?.manual ?? false) || manual })
+    }
+    for (const r of resolved) {
+      if (r.onlyWithdrawn) continue
+      const newer =
+        r.doc?.version_status === 'Superseded' && r.doc.superseded_by
+          ? supersedingKeys(r.doc.superseded_by).flatMap((t) => {
+              const d = pick(t.base, t.part).find((x) => x.version_status !== 'Withdrawn' && x.version_status !== 'Superseded')
+              return d ? [{ k: key(t.base, t.part), base: t.base, part: t.part, doc: d }] : []
+            })
+          : []
+      if (newer.length) for (const n of newer) put(n.k, n.base, n.part, n.doc, r.m.cites, r.m.manual)
+      else put(r.k, r.m.base, r.m.part, r.doc, r.m.cites, r.m.manual)
+    }
+    const title = await titlesFor([...out.values()])
+    return [...out.entries()]
+      .map(([k, m]) => ({ key: k, base: m.base, part: m.part || null, cites: m.cites, manual: m.manual, title: title(m.base, m.part), file: m.doc ? docOut(m.doc) : null }))
       .sort(
         (a, b) =>
           Number(b.manual) - Number(a.manual) ||
