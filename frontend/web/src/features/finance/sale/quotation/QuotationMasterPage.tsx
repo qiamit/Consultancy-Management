@@ -4,6 +4,7 @@ import { limsDarkBarGlowStyle, limsPageShellClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import { activePickerClients, getPickerClients, type PickerClientRow } from '@/lib/clientsCache'
 import { supabase } from '@/lib/supabaseClient'
+import { UNSAVED_CLOSE_MESSAGE, useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard'
 import { useFormDialogOpenChange } from '@/lib/formDialogOpenChange'
 import { useMasterUiSearchState } from '@/lib/useMasterUiSearchState'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -141,6 +142,26 @@ export default function QuotationMasterPage() {
     }
   })
   const [form, setForm] = useState<QuotationFormType>(() => emptyQuotationForm())
+  // Closing with X or Escape asks first when something was changed and not saved.
+  const unsaved = useUnsavedChangesGuard(form, showForm)
+  const resetUnsaved = unsaved.reset
+  useEffect(() => {
+    resetUnsaved()
+  }, [editId, resetUnsaved])
+  const requestFormOpenChange = (open: boolean) => {
+    if (open || !unsaved.isDirty()) {
+      handleFormOpenChange(open)
+      return
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    void confirm(UNSAVED_CLOSE_MESSAGE, {
+      title: 'Unsaved Changes',
+      confirmLabel: 'Close Without Saving',
+      destructive: true,
+    }).then((ok) => {
+      if (ok) handleFormOpenChange(false)
+    })
+  }
   const [saveLoading, setSaveLoading] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null)
@@ -839,8 +860,10 @@ export default function QuotationMasterPage() {
         documentKind="quotation"
       />
 
-      <Dialog open={showForm} onOpenChange={handleFormOpenChange}>
+      <Dialog open={showForm} onOpenChange={requestFormOpenChange}>
         <DialogContent
+          onPointerDownCapture={unsaved.markTouched}
+          onKeyDownCapture={unsaved.markTouched}
           persistOnFocusLoss
           aria-describedby={undefined}
           className={cn(

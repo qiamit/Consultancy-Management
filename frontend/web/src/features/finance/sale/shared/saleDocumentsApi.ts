@@ -372,6 +372,7 @@ export async function fetchSaleDocumentsPage({
       .select(`*, ${CLIENT_JOIN}`, { count: 'exact' })
       .eq('payment_flow', money.flow)
     if (money.book) query = query.eq('extra->>book', money.book)
+    if (ids && ids.length > 0) query = query.in('id', ids)
     if (term) {
       const parts = [`receipt_number.ilike.*${term}*`, `description.ilike.*${term}*`]
       if (clientIds.length > 0) parts.push(`client_id.in.(${clientIds.join(',')})`)
@@ -407,6 +408,12 @@ export async function fetchSaleDocumentsPage({
     rows: ((data ?? []) as unknown as RawRow[]).map((r) => headerFromRaw(kind, r)),
     total: count ?? 0,
   }
+}
+
+/** One saved document by id (any page), for links such as global search; null when not found or not visible. */
+export async function fetchSaleDocumentById(kind: SaleDocumentKind, id: string): Promise<QuotationRow | null> {
+  const { rows } = await fetchSaleDocumentsPage({ kind, search: '', page: 1, pageSize: 1, ids: [id] })
+  return rows[0] ?? null
 }
 
 export async function fetchNextSaleDocumentNumber(
