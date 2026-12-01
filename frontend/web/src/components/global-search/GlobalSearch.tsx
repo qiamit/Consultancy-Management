@@ -231,7 +231,7 @@ export function GlobalSearch({ compact = false }: { compact?: boolean }) {
       ) : (
         <button
           type="button"
-          className="inline-flex h-8 shrink-0 items-center gap-2 rounded-none border border-stone-500 bg-stone-800/80 px-2.5 text-xs text-stone-300 shadow-sm transition-colors hover:border-amber-500/50 hover:bg-stone-700 hover:text-white lg:w-56"
+          className="inline-flex h-8 shrink-0 items-center gap-2 rounded-none border border-stone-500 bg-stone-800/80 px-2.5 text-xs text-stone-300 shadow-sm transition-colors hover:border-amber-500/50 hover:bg-stone-700 hover:text-white md:w-48 lg:w-[17rem] min-[1120px]:w-[22rem] xl:w-[24rem] 2xl:w-[28rem]"
           onClick={() => changeOpen(true)}
           aria-label="Search (Ctrl/⌘ K)"
           title="Search (Ctrl/⌘ K)"

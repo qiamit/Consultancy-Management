@@ -575,7 +575,7 @@ export default function GlobalLayout() {
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="relative sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-stone-700 bg-gradient-to-br from-stone-800 via-stone-900 to-stone-950 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] text-white shadow-md sm:pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1rem,env(safe-area-inset-right))] md:pl-[max(1.5rem,env(safe-area-inset-left))] md:pr-[max(1.5rem,env(safe-area-inset-right))]">
+        <header className="relative sticky top-0 z-30 grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] items-center gap-2 overflow-hidden border-b border-stone-700 bg-gradient-to-br from-stone-800 via-stone-900 to-stone-950 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] text-white shadow-md sm:pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1rem,env(safe-area-inset-right))] md:pl-[max(1.5rem,env(safe-area-inset-left))] md:pr-[max(1.5rem,env(safe-area-inset-right))]">
           <div
             className="pointer-events-none absolute inset-0 opacity-[0.16]"
             style={{
@@ -609,9 +609,14 @@ export default function GlobalLayout() {
             </div>
           </div>
 
-          <div className="relative flex shrink-0 items-center gap-2 sm:gap-3">
-            {/* Staff search (Ctrl/⌘ K). Customer-portal logins never get it. */}
-            {profileReady && role && role !== 'customer' ? <GlobalSearch compact={narrowScreen} /> : null}
+          {/* Staff search (Ctrl/⌘ K), in the middle of the bar (owner, 1 Dec 2026); on a phone it stays an icon on the
+              right. Customer-portal logins never get it. */}
+          <div className="relative flex min-w-0 justify-center">
+            {!narrowScreen && profileReady && role && role !== 'customer' ? <GlobalSearch compact={false} /> : null}
+          </div>
+
+          <div className="relative flex shrink-0 items-center justify-self-end gap-2 sm:gap-3">
+            {narrowScreen && profileReady && role && role !== 'customer' ? <GlobalSearch compact /> : null}
             {hideGlobalAssistant ? null : (
               // One instance on every screen size, so its chat and notifications are never doubled.
               <QiAssistant
