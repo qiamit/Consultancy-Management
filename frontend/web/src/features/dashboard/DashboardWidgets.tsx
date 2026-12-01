@@ -16,7 +16,7 @@ const TONE_ICON: Record<Tone, string> = {
 }
 
 /** Tiny trend line (pure SVG, no chart library) — decorative; the tile text carries the value. */
-export function Sparkline({ values, className }: { values: number[]; className?: string }) {
+export function Sparkline({ values, className, color }: { values: number[]; className?: string; color?: string }) {
   if (values.length < 2 || values.every((v) => v === 0)) return null
   const w = 84
   const h = 28
@@ -35,21 +35,22 @@ export function Sparkline({ values, className }: { values: number[]; className?:
       aria-hidden="true"
       focusable="false"
     >
-      <polygon points={area} fill="var(--dash-accent-soft)" />
+      <polygon points={area} fill={color ? `color-mix(in srgb, ${color} 18%, transparent)` : 'var(--dash-accent-soft)'} />
       <polyline
         points={line}
         fill="none"
-        stroke="var(--dash-accent)"
+        stroke={color ?? 'var(--dash-accent)'}
         strokeWidth={2}
         strokeLinejoin="round"
         strokeLinecap="round"
       />
-      <circle cx={lx} cy={ly} r={2.5} fill="var(--dash-accent)" />
+      <circle cx={lx} cy={ly} r={2.5} fill={color ?? 'var(--dash-accent)'} />
     </svg>
   )
 }
 
 export type KpiTileProps = {
+  /** Full name (screen readers, tooltip). */
   label: string
   value: string
   icon: ElementType
@@ -59,50 +60,66 @@ export type KpiTileProps = {
   ariaLabel?: string
   /** Slimmer tile for the fit-to-screen dashboard. */
   compact?: boolean
+  /** The tile's own colour (Apple system colours): icon square, light wash and trend line. */
+  color?: string
+  /** Short plain-language line under the number (defaults to the label). */
+  caption?: string
 }
 
-export function KpiTile({ label, value, icon: Icon, tone = 'neutral', href, spark, ariaLabel, compact = false }: KpiTileProps) {
+/**
+ * Figure tile in the style of an iPhone widget (owner, 1 Dec 2026: each tile recognisable at a glance, no
+ * all-caps heading): a coloured icon square, the number large, a short caption under it, and a light wash and
+ * trend line in the tile's own colour.
+ */
+export function KpiTile({ label, value, icon: Icon, tone = 'neutral', href, spark, ariaLabel, compact = false, color, caption }: KpiTileProps) {
+  const accent = color ?? 'var(--dash-accent)'
   const body = (
     <>
-      <div className="flex min-w-0 items-start justify-between gap-2">
-        <p className="min-w-0 text-[11px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground">
-          {label}
-        </p>
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${accent} 16%, transparent), transparent 70%)` }}
+      />
+      <div className={cn('relative flex min-w-0 items-center', compact ? 'gap-2.5' : 'gap-3')}>
         <span
           aria-hidden="true"
-          className={cn('shrink-0 border border-stone-700 bg-stone-900 p-1.5', TONE_ICON[tone])}
+          className={cn('dash-kpi-icon flex shrink-0 items-center justify-center rounded-[10px] text-white shadow-sm', compact ? 'h-9 w-9' : 'h-11 w-11', !color && TONE_ICON[tone])}
+          style={{ background: accent }}
         >
-          <Icon className="h-4 w-4" />
+          <Icon className={compact ? 'h-[18px] w-[18px]' : 'h-5 w-5'} strokeWidth={2.25} />
         </span>
-      </div>
-      <div className="mt-0.5 flex min-w-0 items-end justify-between gap-2">
-        <p
-          className={cn(
-            'min-w-0 truncate font-jakarta font-bold tabular-nums text-foreground',
-            compact ? 'text-xl' : 'text-2xl sm:text-[1.7rem]',
-          )}
-        >
-          {value}
-        </p>
-        {spark ? <Sparkline values={spark} className={compact ? 'mb-0.5 h-6 w-16' : 'mb-1'} /> : null}
+        <div className="min-w-0 flex-1">
+          <p
+            className={cn(
+              'truncate font-jakarta font-bold leading-none tabular-nums tracking-tight text-foreground',
+              compact ? 'text-[1.6rem]' : 'text-[1.9rem]',
+            )}
+          >
+            {value}
+          </p>
+          <p className="mt-1 line-clamp-2 text-xs font-medium leading-tight text-muted-foreground" title={label}>
+            {caption ?? label}
+          </p>
+        </div>
+        {spark ? <Sparkline values={spark} color={accent} className={cn('self-end', compact ? 'h-7 w-16' : 'h-8 w-20')} /> : null}
       </div>
     </>
   )
   const cls = cn(
     limsPanelClass,
-    'relative block pl-3 pr-3 transition',
-    compact ? 'py-1.5' : 'py-2',
-    href && 'hover:border-amber-600/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600',
+    'dash-kpi relative block overflow-hidden transition',
+    compact ? 'px-2.5 py-2' : 'px-3 py-3',
+    href && 'hover:-translate-y-px hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600',
   )
   if (href) {
     return (
-      <NavLink to={href} className={cls} aria-label={ariaLabel ?? `${label}: ${value}. Open list`}>
+      <NavLink to={href} className={cls} aria-label={ariaLabel ?? `${label}: ${value}. Open list`} title={label}>
         {body}
       </NavLink>
     )
   }
   return (
-    <div className={cls} aria-label={ariaLabel}>
+    <div className={cls} aria-label={ariaLabel ?? `${label}: ${value}`} title={label}>
       {body}
     </div>
   )

@@ -154,7 +154,7 @@ export function BisProjectsHeaderBar({
         />
         <div className="absolute bottom-0 left-0 h-[2px] w-full bg-gradient-to-r from-amber-500 via-amber-300 to-transparent" />
 
-        {/* lg+ (~10″): one row. Below lg: filters wrap to a second line. */}
+        {/* Tablet and up: one row (title, search, filters, rows per page, Add — order set in index.css). Phones stack. */}
         <div className="bis-projects-toolbar relative flex min-w-0 flex-col gap-1.5 lg:flex-row lg:items-center lg:gap-2.5">
           <div className="lims-title-row bis-projects-toolbar-main flex min-w-0 flex-nowrap items-center gap-1 sm:gap-1.5 md:gap-2.5 lg:min-w-0 lg:flex-1">
             <h1
@@ -183,7 +183,7 @@ export function BisProjectsHeaderBar({
               <SelectTrigger
                 className={cn(
                   limsDarkBarFieldClass,
-                  'h-8 w-[3.5rem] shrink-0 px-1 text-[11px] tabular-nums sm:w-[4.25rem] sm:px-2 sm:text-xs',
+                  'bis-projects-size h-8 w-[3.5rem] shrink-0 px-1 text-[11px] tabular-nums sm:w-[4.25rem] sm:px-2 sm:text-xs',
                 )}
                 aria-label="Rows per Page"
                 title={`${pageSize} per page`}
@@ -202,7 +202,7 @@ export function BisProjectsHeaderBar({
             {onNew ? (
               <Button
                 type="button"
-                className={cn('h-8 shrink-0 gap-1 px-2 sm:gap-1.5 sm:px-3', limsPrimaryBtnClass)}
+                className={cn('bis-projects-add h-8 shrink-0 gap-1 px-2 sm:gap-1.5 sm:px-3', limsPrimaryBtnClass)}
                 size="sm"
                 onClick={onNew}
                 aria-label={addLabel}

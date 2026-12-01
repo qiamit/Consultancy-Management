@@ -169,7 +169,8 @@ function RowActions({
         size="sm"
         variant="outline"
         className={cn(
-          'h-8 gap-1 rounded-none px-1.5 text-[11px] lg:hidden',
+          // Cards only (below xl); the table has its own Files & Charges column.
+          'h-8 gap-1 rounded-none px-1.5 text-[11px] xl:hidden',
           viewFilesBtnClass(hasFiles),
         )}
         aria-label={`View files for ${formatIsCodeLabel(row)}`}
@@ -293,12 +294,13 @@ export function IsCodesTable({
                             PM: {dash(r.product_manual_number)} · {dash(r.unit_of_is)}
                           </p>
                         </div>
+                        {/* Phones: Files here and the other actions in the footer line. */}
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
                           className={cn(
-                            'h-8 shrink-0 gap-1 rounded-none px-2 text-[11px]',
+                            'h-8 shrink-0 gap-1 rounded-none px-2 text-[11px] sm:hidden',
                             viewFilesBtnClass(hasFiles),
                           )}
                           onClick={() => onViewFiles(r)}
@@ -308,6 +310,21 @@ export function IsCodesTable({
                           <FolderOpen size={13} />
                           Files
                         </Button>
+                        {/* Tablet / laptop cards: RA · Amd and every action sit in this one line (owner, 1 Dec 2026). */}
+                        <div className="hidden shrink-0 flex-col items-end gap-1 sm:flex">
+                          <RowActions
+                            row={r}
+                            hasFiles={hasFiles}
+                            onEdit={onEdit}
+                            onViewFiles={onViewFiles}
+                            onRequiredTests={onRequiredTests}
+                            standardRevised={revisedIds?.has(r.id) ?? false}
+                            onAssistantDataChanged={onAssistantDataChanged}
+                          />
+                          <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-stone-500">
+                            RA {formatReaffirmation(r)} · Amd {formatAmendment(r)}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-px border-b border-[#e7e0d4] bg-[#e7e0d4] sm:grid-cols-3">
@@ -346,7 +363,7 @@ export function IsCodesTable({
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 bg-[#f7f3eb]/80 px-2.5 py-1.5">
+                      <div className="flex items-center justify-between gap-2 bg-[#f7f3eb]/80 px-2.5 py-1.5 sm:hidden">
                         <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-stone-500">
                           RA {formatReaffirmation(r)} · Amd {formatAmendment(r)}
                         </span>

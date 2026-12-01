@@ -75,7 +75,11 @@ export type ApplicationSummary = {
   byStage: StageCount[]
   /** Applications filed with BIS per month (application_date), last 12 months. */
   filed: MonthCount[]
+  /** Open applications by days since they were last worked on (updated_at), newest first. */
+  idle: IdleBucket[]
 }
+
+export type IdleBucket = { key: 'week' | 'month' | 'quarter' | 'older'; label: string; count: number }
 
 export type IsCodeJoin = {
   is_number: string | null
@@ -84,23 +88,6 @@ export type IsCodeJoin = {
   section_no: string | null
   standard_prefix: string | null
 } | null
-
-export type DueRow = {
-  id: string
-  cmL: string
-  client: string
-  isCode: string
-  validity: string
-}
-
-export type RecentApplicationRow = {
-  id: string
-  title: string
-  client: string
-  isCode: string
-  stage: string
-  updatedAt: string | null
-}
 
 export type NonConformityRow = {
   id: string
@@ -137,9 +124,7 @@ export type DashboardData = {
   loadedAt: number
   /** Undefined = hidden for this user (no Module Access). */
   licences?: Section<LicenceSummary>
-  dueSoon?: Section<{ total: number; rows: DueRow[] }>
   applications?: Section<ApplicationSummary>
-  recentApplications?: Section<RecentApplicationRow[]>
   inclusionsInProgress?: Section<number>
   nonConformity?: Section<{ total: number; overdue: number; rows: NonConformityRow[] }>
   finance?: Section<FinanceSummary>
@@ -152,7 +137,6 @@ const ROW_CAP = 10_000
 const APPLICATION_KINDS_OR = 'project_kind.eq.Application,project_kind.eq.application'
 const INCLUSION_OR = 'inclusion_in_progress.eq.true,project_kind.eq.Inclusion,project_kind.eq.inclusion'
 const CLOSED_APPLICATION_STATUSES = new Set(['completed', 'cancelled'])
-const IS_CODE_JOIN = 'is_code:is_codes(is_number, revision_year, part_no, section_no, standard_prefix)'
 
 function errorText(err: unknown): string {
   if (!err) return 'Unknown error'
@@ -188,11 +172,6 @@ function one<T>(value: T | T[] | null | undefined): T | null {
 function cmL(digits: string | null | undefined): string {
   const d = String(digits ?? '').replace(/\D/g, '')
   return d ? `CM/L-${d}` : '—'
-}
-
-function isCodeText(join: unknown): string {
-  const row = one(join as IsCodeJoin | IsCodeJoin[])
-  return row ? formatIsCodeLabel(row) || '—' : '—'
 }
 
 function companyName(join: unknown): string {
@@ -335,30 +314,6 @@ async function loadLicences(today: string): Promise<LicenceSummary> {
   }
 }
 
-async function loadDueSoon(today: string): Promise<{ total: number; rows: DueRow[] }> {
-  const { data, error, count } = await supabase
-    .from('bis_projects')
-    .select(`id, cm_l_digits, license_validity_date, client:clients(company_name), ${IS_CODE_JOIN}`, {
-      count: 'exact',
-    })
-    .in('project_kind', LICENCE_KINDS)
-    .eq('is_qe_managed', true)
-    .gte('license_validity_date', today)
-    .lte('license_validity_date', dueSoonEndIsoDate(today, 30))
-    .order('license_validity_date', { ascending: true })
-    .order('id', { ascending: true })
-    .limit(8)
-  if (error) throw error
-  const rows = (data ?? []).map((row) => ({
-    id: String(row.id),
-    cmL: cmL(row.cm_l_digits as string | null),
-    client: companyName(row.client),
-    isCode: isCodeText(row.is_code),
-    validity: String(row.license_validity_date ?? ''),
-  }))
-  return { total: count ?? rows.length, rows }
-}
-
 type ApplicationLightRow = {
   id: string
   status: string | null
@@ -385,7 +340,20 @@ async function loadApplications(today: string): Promise<ApplicationSummary> {
     stageCounts.set(stage, (stageCounts.get(stage) ?? 0) + 1)
   }
   const weekAgo = Date.now() - 7 * 86_400_000
+  // Application Follow-Up (owner, 1 Dec 2026): how long each open application has gone without any update.
+  const idleDays = (iso: string | null | undefined) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000) : Infinity)
+  const idle: IdleBucket[] = [
+    { key: 'week', label: 'Updated This Week', count: 0 },
+    { key: 'month', label: 'Idle 8–30 Days', count: 0 },
+    { key: 'quarter', label: 'Idle 31–90 Days', count: 0 },
+    { key: 'older', label: 'Idle Over 90 Days', count: 0 },
+  ]
+  for (const row of open) {
+    const d = idleDays(row.updated_at)
+    idle[d <= 7 ? 0 : d <= 30 ? 1 : d <= 90 ? 2 : 3].count += 1
+  }
   return {
+    idle,
     total: rows.length,
     inProgress: open.length,
     updatedLast7Days: open.filter((r) => r.updated_at && new Date(r.updated_at).getTime() >= weekAgo).length,
@@ -397,25 +365,6 @@ async function loadApplications(today: string): Promise<ApplicationSummary> {
       monthKeys(today, -11, 12),
     ),
   }
-}
-
-async function loadRecentApplications(): Promise<RecentApplicationRow[]> {
-  const { data, error } = await supabase
-    .from('bis_projects')
-    .select(`id, title, application_stage, updated_at, client:clients(company_name), ${IS_CODE_JOIN}`)
-    .or(APPLICATION_KINDS_OR)
-    .order('updated_at', { ascending: false, nullsFirst: false })
-    .order('id', { ascending: true })
-    .limit(6)
-  if (error) throw error
-  return (data ?? []).map((row) => ({
-    id: String(row.id),
-    title: String(row.title ?? '').trim(),
-    client: companyName(row.client),
-    isCode: isCodeText(row.is_code),
-    stage: String(row.application_stage ?? '').trim() || 'Not Set',
-    updatedAt: (row.updated_at as string | null) ?? null,
-  }))
 }
 
 async function loadNonConformity(today: string) {
@@ -533,19 +482,17 @@ export async function loadDashboardData(access: DashboardAccess): Promise<Dashbo
 
   const [
     licences,
-    dueSoon,
     applications,
-    recentApplications,
     inclusionsInProgress,
     nonConformity,
     finance,
     clientsCount,
     isCodesCount,
   ] = await Promise.all([
+    // "Due in Next 30 Days" and "Recently Edited Applications" were taken off the dashboard (owner, 1 Dec 2026),
+    // so their lists are no longer loaded.
     maybe(access.licences, () => loadLicences(today)),
-    maybe(access.licences, () => loadDueSoon(today)),
     maybe(access.applications, () => loadApplications(today)),
-    maybe(access.applications, () => loadRecentApplications()),
     maybe(access.inclusions, () =>
       headCount(() =>
         supabase.from('bis_projects').select('id', { count: 'exact', head: true }).or(INCLUSION_OR),
@@ -565,9 +512,7 @@ export async function loadDashboardData(access: DashboardAccess): Promise<Dashbo
     today,
     loadedAt: Date.now(),
     licences,
-    dueSoon,
     applications,
-    recentApplications,
     inclusionsInProgress,
     nonConformity,
     finance,
@@ -580,9 +525,7 @@ export async function loadDashboardData(access: DashboardAccess): Promise<Dashbo
 export function allSectionsFailed(data: DashboardData): boolean {
   const sections = [
     data.licences,
-    data.dueSoon,
     data.applications,
-    data.recentApplications,
     data.inclusionsInProgress,
     data.nonConformity,
     data.finance,
