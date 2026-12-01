@@ -230,11 +230,15 @@ export function LibraryFileRow({
   )
 }
 
-/** The files table: a rounded, bordered card (iPhone grouped-list look) with one header row. */
+/**
+ * The files table: a rounded, bordered card (iPhone grouped-list look) with one header row. shrink-0: in a dialog's
+ * scrolling flex column the card keeps its full height and the dialog scrolls, instead of the card being squeezed
+ * and its rows cut off.
+ */
 export function LibraryTable({ children }: { children: ReactNode }) {
   const th = 'px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-stone-500'
   return (
-    <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
+    <div className="shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
       <div className="overflow-x-auto">
         <table className="w-full border-collapse">
           <thead className="border-b border-stone-200 bg-stone-50">
