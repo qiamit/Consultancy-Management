@@ -120,6 +120,7 @@ export const AiGeneralPanel = forwardRef<AiGeneralPanelHandle, AiGeneralPanelPro
   const [systemPromptPrefix, setSystemPromptPrefix] = useState('')
   const [logRequests, setLogRequests] = useState(false)
   const [agentCrudEnabled, setAgentCrudEnabled] = useState(true)
+  const [openToCustomers, setOpenToCustomers] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -149,6 +150,7 @@ export const AiGeneralPanel = forwardRef<AiGeneralPanelHandle, AiGeneralPanelPro
         setSystemPromptPrefix(settings.system_prompt_prefix ?? '')
         setLogRequests(settings.log_requests)
         setAgentCrudEnabled(settings.agent_crud_enabled ?? true)
+        setOpenToCustomers(settings.assistant_open_to_customers ?? false)
       }
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Failed to load settings')
@@ -191,6 +193,7 @@ export const AiGeneralPanel = forwardRef<AiGeneralPanelHandle, AiGeneralPanelPro
           system_prompt_prefix: systemPromptPrefix.trim() || null,
           log_requests: logRequests,
           agent_crud_enabled: agentCrudEnabled,
+          assistant_open_to_customers: openToCustomers,
         })
 
         await queryClient.invalidateQueries({ queryKey: AI_ASSISTANT_VISIBLE_QUERY_KEY })
@@ -208,6 +211,7 @@ export const AiGeneralPanel = forwardRef<AiGeneralPanelHandle, AiGeneralPanelPro
     documentModelId,
     logRequests,
     maxTokens,
+    openToCustomers,
     queryClient,
     systemPromptPrefix,
     temperature,
@@ -255,7 +259,7 @@ export const AiGeneralPanel = forwardRef<AiGeneralPanelHandle, AiGeneralPanelPro
           </p>
         )}
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
           <ToggleRow
             id="ai-enabled"
             checked={showAiAssistant}
@@ -274,6 +278,12 @@ export const AiGeneralPanel = forwardRef<AiGeneralPanelHandle, AiGeneralPanelPro
             checked={logRequests}
             onChange={setLogRequests}
             label="Log AI Request"
+          />
+          <ToggleRow
+            id="ai-open-to-customers"
+            checked={openToCustomers}
+            onChange={setOpenToCustomers}
+            label="Open QE Assistant for Customer Portal"
           />
         </div>
 

@@ -85,6 +85,8 @@ export type AiSettingsRow = {
   system_prompt_prefix: string | null
   log_requests: boolean
   agent_crud_enabled: boolean
+  /** Customer Portal logins may use QE Assistant (plain chat only). Off by default. */
+  assistant_open_to_customers?: boolean
   updated_at?: string
 }
 
