@@ -316,7 +316,7 @@ export default function StopMarkingMasterPage() {
                 setPage(1)
               }}
             >
-              <SelectTrigger className={cn(limsDarkBarFieldClass, 'h-8 w-[min(100%,13rem)] shrink-0 px-2 text-[11px] sm:w-[14rem] sm:text-xs')} aria-label="Filter by notice type" title="All Notices / a Notice Type">
+              <SelectTrigger className={cn(limsDarkBarFieldClass, 'bis-projects-filter-trigger h-8 w-[min(100%,13rem)] shrink-0 px-2 text-[11px] sm:w-[14rem] sm:text-xs')} aria-label="Filter by notice type" title="All Notices / a Notice Type">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end" className={selectFitTriggerClass}>
@@ -335,7 +335,7 @@ export default function StopMarkingMasterPage() {
               setPage(1)
             }}
           >
-            <SelectTrigger className={cn(limsDarkBarFieldClass, 'h-8 w-[min(100%,11.5rem)] shrink-0 px-2 text-[11px] sm:w-[12.5rem] sm:text-xs')} aria-label="Filter by case status" title="Open cases / All cases / Closed cases">
+            <SelectTrigger className={cn(limsDarkBarFieldClass, 'bis-projects-filter-trigger h-8 w-[min(100%,11.5rem)] shrink-0 px-2 text-[11px] sm:w-[12.5rem] sm:text-xs')} aria-label="Filter by case status" title="Open cases / All cases / Closed cases">
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end" className={selectFitTriggerClass}>

@@ -305,33 +305,6 @@ th * {
   }
 }
 
-@container bis-projects (max-width: 1440px) {
-  /* The five filters alone need ~900px, so below ~1440px of panel width the title, search and buttons get
-     squeezed under them (search shrank to nothing and Add New License slid beneath the filters at 1158px).
-     Keep the search controls and the filters on separate rows. */
-  .bis-projects-toolbar {
-    flex-direction: column !important;
-    align-items: stretch !important;
-  }
-
-  .bis-projects-toolbar-main {
-    width: 100%;
-  }
-
-  .bis-projects-toolbar-filters {
-    width: 100%;
-  }
-
-  .bis-projects-toolbar-filters .bis-projects-filter-trigger {
-    flex: 1 1 8rem;
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: none !important;
-    padding-inline: 0.375rem !important;
-    font-size: 0.75rem !important;
-  }
-}
-
 @container bis-projects (max-width: 1120px) {
   .bis-projects-add-label,
   .bis-projects-footer-track button > span:not(.sr-only) { display: none !important; }
@@ -398,6 +371,66 @@ th * {
     max-width: none !important;
     color: inherit !important;
   }
+}
+
+/* BIS list toolbars (New Application, Licences, Renewals, Stop Marking, Surveillance): from tablet width up,
+   title, search, filters, rows per page and Add stay in one row (owner, 1 Dec 2026); only phones stack them.
+   The search takes the free width; filters and the title give up width before anything wraps. */
+@media (min-width: 768px) {
+  .bis-projects-toolbar {
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 0.5rem !important;
+  }
+  .bis-projects-toolbar-main { display: contents !important; }
+  .bis-projects-toolbar-main > .lims-page-title {
+    order: 0;
+    flex: 0 1 auto !important;
+    min-width: 5rem;
+    max-width: 15rem !important;
+  }
+  .bis-projects-search {
+    order: 1;
+    flex: 1 1 9rem !important;
+    min-width: 7rem;
+  }
+  .bis-projects-toolbar-filters {
+    order: 2;
+    flex: 0 1 auto !important;
+    flex-wrap: nowrap !important;
+    width: auto !important;
+    min-width: 0;
+  }
+  /* A set width (not flex-basis alone): the filter row is sized from it, so a filter is never narrower than its text
+     when there is room; when there is not, filters shrink down to their minimum. */
+  .bis-projects-toolbar-filters .bis-projects-filter-trigger {
+    flex: 0 1 auto !important;
+    width: 11rem !important;
+    min-width: 4.5rem !important;
+    max-width: 12.5rem !important;
+  }
+  .bis-projects-size { order: 3; }
+  .bis-projects-add { order: 4; }
+}
+
+/* Laptop and up: the page title stays whole; filters and search give up width first. */
+@media (min-width: 1024px) {
+  .bis-projects-toolbar-main > .lims-page-title { flex: 0 0 auto !important; }
+}
+@media (min-width: 1280px) {
+  .bis-projects-search { min-width: 14rem; }
+}
+
+/* Tablet width with many filters (All BIS Licenses has five): the filters keep readable text in the one row —
+   their arrows go, and the page title (also in the menu) gives way when there are four or more filters. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .bis-projects-toolbar-filters .bis-projects-filter-trigger > svg { display: none; }
+  .bis-projects-toolbar-filters .bis-projects-filter-trigger {
+    min-width: 5.25rem !important;
+    padding-inline: 0.4rem !important;
+  }
+  .bis-projects-toolbar:has(.bis-projects-toolbar-filters > button:nth-of-type(4)) .lims-page-title { display: none !important; }
 }
 
 /* Keep the license table through the app's 1024px sidebar breakpoint.
