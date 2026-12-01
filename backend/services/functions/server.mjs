@@ -1320,7 +1320,9 @@ async function handleRenewalRemindersPreview(req, res) {
     json(res, 403, { error: 'You need access to BIS License Renewals.' })
     return
   }
-  json(res, 200, await renewalReminders.plan(renewalReminders.istNow().date))
+  const plan = await renewalReminders.plan(renewalReminders.istNow().date)
+  // True when this server's automatic run is switched off by RENEWAL_REMINDERS_DISABLED, whatever the setting says.
+  json(res, 200, { ...plan, schedulerDisabledByServer: renewalReminders.schedulerDisabledByServer() })
 }
 
 /** Send the renewal reminder for one licence now (to the client, or to the given address). */
