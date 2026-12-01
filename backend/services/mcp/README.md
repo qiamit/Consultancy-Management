@@ -65,8 +65,9 @@ Secret-looking keys (`password`, `secret`, `api_key`, `token`, …) are stripped
 - **Who can change what:**
   - The table's Module Access path must be **edit** for the user, and every write runs with the user's JWT (RLS).
   - Columns come from PostgREST's OpenAPI description (`lib/tableSchema.mjs`), checked by type. Unknown columns, ids, created / updated stamps and secret-looking columns are refused, and `created_by` is set to the user.
-- **Never changed from Claude (`NO_WRITE` in `lib/writeTools.mjs`):** users, Module Access, AI settings / models / skills, email and audit logs, the Standards Library index, Customer Portal logins and their licence access, file rows, document number series and prefixes.
-- **Update only:** lab / company / website / renewal-reminder settings and sale document signature defaults.
+- **Never changed from Claude (`NO_WRITE` in `lib/writeTools.mjs`), since 1 Dec 2026 only:** users, Module Access, Customer Portal logins and their licence access (who can sign in and what they may open); AI models (they hold the API keys); email, ledger-audit and renewal-reminder logs; the Standards Library index (the database gives users read access only).
+- **Update only:** lab / company / website / renewal-reminder / AI settings and sale document signature defaults.
+- **Update and delete, no create:** file rows (project files, client certificate files, IS Code files, company documents, letterheads): a new one needs its file, which is uploaded in the app.
 - **History:** every automatic save is also written to `mcp_pending_changes` (kind `create_record` / `update_record`, already used) with its before / after values. With `mcp_audit_log`, that shows who changed what, and the old values to put back.
 - **Limits:** `create_record`, `update_record` and `apply_change` together are limited to 30 per minute per user.
 

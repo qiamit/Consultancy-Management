@@ -235,29 +235,36 @@ async function previewUpdate(ctx, target, id, fields, title) {
 }
 
 /**
- * Tables Claude may change: every app table it can read, except these (owner, 22 Nov 2026).
+ * Tables Claude may change: every app table it can read and the signed-in user may edit in the app (owner, 22 Nov and
+ * 1 Dec 2026). Each write runs with the user's own JWT, so Module Access and row-level security still decide. Left out
+ * are only sign-in / access stores, the AI key store, logs, and tables the database lets no user write.
  */
 const NO_WRITE = new Set([
-  // Users, permissions and AI keys
-  'user_profiles', 'module_access_rules', 'ai_settings', 'ai_models', 'ai_skills',
-  // Logs and audit trails
-  'email_send_log', 'finance_transaction_audit',
-  // The Standards Library index (written by the indexer from the owner's folder)
+  // Who can sign in and what they may open: users, Module Access, Customer Portal logins and their licences
+  'user_profiles', 'module_access_rules', 'portal_customers', 'portal_licence_access',
+  // AI models hold the provider API keys (and the address those keys are sent to)
+  'ai_models',
+  // Logs and audit trails (append-only, written by the app itself)
+  'email_send_log', 'finance_transaction_audit', 'bis_renewal_reminders',
+  // The Standards Library index: written by the indexer only; the database gives users read access alone
   'standard_docs', 'standard_pages', 'standard_list', 'standard_refs_status', 'standard_index_runs', 'standard_sync_requests',
-  // Customer Portal logins and what each login sees
-  'portal_customers', 'portal_licence_access',
-  // File rows (files are uploaded in the app) and document numbering
-  'bis_project_files', 'client_certificate_files', 'is_code_files', 'lab_documents', 'lab_letterheads', 'document_series', 'lab_prefixes',
 ])
 /** Settings: changed only, never created or deleted from here. */
-const UPDATE_ONLY = new Set(['lab_settings', 'company_settings', 'website_settings', 'bis_renewal_reminder_settings', 'sale_document_signature_defaults'])
+const UPDATE_ONLY = new Set(['lab_settings', 'company_settings', 'website_settings', 'bis_renewal_reminder_settings', 'sale_document_signature_defaults', 'ai_settings'])
+/** File rows: renamed, re-labelled or removed here; a new one needs its file, which is uploaded in the app. */
+const NO_CREATE = new Set(['bis_project_files', 'client_certificate_files', 'is_code_files', 'lab_documents', 'lab_letterheads'])
 /** Masters are deleted only through the app's own safe delete: admins only, and a row still used elsewhere is kept. */
 const MASTER_DELETE = new Set(['clients', 'is_codes', 'test_parameters', 'products_services_master'])
+
+function opsFor(name) {
+  if (UPDATE_ONLY.has(name)) return ['update']
+  return NO_CREATE.has(name) ? ['update', 'delete'] : ['create', 'update', 'delete']
+}
 
 export const RECORD_TABLES = Object.fromEntries(
   Object.entries(READ_TABLES)
     .filter(([name]) => !NO_WRITE.has(name))
-    .map(([name, spec]) => [name, { ...spec, ops: UPDATE_ONLY.has(name) ? ['update'] : ['create', 'update', 'delete'] }]),
+    .map(([name, spec]) => [name, { ...spec, ops: opsFor(name) }]),
 )
 const RECORD_NAMES = Object.keys(RECORD_TABLES)
 export const RECORD_PATHS = [...new Set(Object.values(RECORD_TABLES).map((t) => t.path))]
@@ -270,7 +277,7 @@ const valuesSchema = z
 async function recordTable(ctx, table, op) {
   const spec = RECORD_TABLES[table]
   if (!spec) throw new Error(`${table} cannot be changed from Claude.`)
-  if (!spec.ops.includes(op)) throw new Error(`${table} can only be ${spec.ops.join(' / ')}d from Claude.`)
+  if (!spec.ops.includes(op)) throw new Error(`${table} can only be ${spec.ops.map((o) => `${o}d`).join(' or ')} from Claude.`)
   const level = (await moduleLevels(ctx.jwt, [spec.path]))[spec.path] || 'none'
   if (level !== 'edit') {
     const err = new Error(`Your Module Access for ${spec.path} is ${level}: edit is needed to change ${table}.`)
