@@ -20,6 +20,7 @@ import {
 import {
   computeQuotationTotals,
   emptyQuotationForm,
+  emptyQuotationLine,
   lineAmount,
   nextQuotationNumber,
   parseMoney,
@@ -33,7 +34,7 @@ import {
 import { fetchQuotationPrefix } from './quotationNumberPrefix'
 import { allocateDocumentNumber } from '../shared/documentSeriesApi'
 import { fetchAllRows } from '@/lib/fetchAllRows'
-import { formForDocumentKind } from '../shared/financeRules'
+import { defaultLineGstForKind, formForDocumentKind } from '../shared/financeRules'
 import { fetchDefaultQuotationTerm } from './quotationTermsApi'
 import { fetchDefaultQuotationNote } from './quotationNotesApi'
 import {
@@ -434,6 +435,7 @@ export default function QuotationMasterPage() {
     ])
     setForm({
       ...emptyQuotationForm(next),
+      lines: [emptyQuotationLine(defaultLineGstForKind('quotation'))],
       paymentTerms: defaultTerm,
       notes: defaultNote,
       signatureText: defaultSign.signatureText,

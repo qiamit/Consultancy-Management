@@ -14,23 +14,39 @@ export function gstSupplyMode(supplierGstin: string, recipientGstin: string): Gs
 export const DEFAULT_CONSULTANCY_SAC = '998393'
 export const DEFAULT_CONSULTANCY_GST = '18'
 
-/**
- * Sale documents that charge GST default missing line rates to 18% (consultancy SAC).
- * Payment receipts and purchase orders stay without GST on the lines.
- */
-export function linesForDocumentKind(kind: string, lines: QuotationLineForm[]): QuotationLineForm[] {
-  if (
+/** Sale documents whose lines charge GST. */
+export function chargesLineGst(kind: string): boolean {
+  return (
     kind === 'invoice' ||
     kind === 'quotation' ||
     kind === 'proformaInvoice' ||
     kind === 'creditNote' ||
     kind === 'salesDebitNote'
-  ) {
-    return lines.map((line) => ({
-      ...line,
-      hsnSac: line.hsnSac.trim() || DEFAULT_CONSULTANCY_SAC,
-      gstPercent: Number(line.gstPercent) > 0 ? line.gstPercent : DEFAULT_CONSULTANCY_GST,
-    }))
+  )
+}
+
+/** GST rate a new line starts with on this document kind. */
+export function defaultLineGstForKind(kind: string): string {
+  return chargesLineGst(kind) ? DEFAULT_CONSULTANCY_GST : '0'
+}
+
+/**
+ * Sale documents that charge GST default a line with NO rate to 18% (consultancy SAC).
+ * A rate that was entered stands, including 0 (a nil-rated or exempt line, or a reimbursement at cost).
+ * Payment receipts and purchase orders stay without GST on the lines.
+ */
+export function linesForDocumentKind(kind: string, lines: QuotationLineForm[]): QuotationLineForm[] {
+  if (chargesLineGst(kind)) {
+    return lines.map((line) => {
+      const typed = String(line.gstPercent ?? '').trim()
+      const rate = Number(typed)
+      const entered = typed !== '' && Number.isFinite(rate) && rate >= 0
+      return {
+        ...line,
+        hsnSac: line.hsnSac.trim() || DEFAULT_CONSULTANCY_SAC,
+        gstPercent: entered ? line.gstPercent : DEFAULT_CONSULTANCY_GST,
+      }
+    })
   }
   if (kind === 'purchase' || kind === 'debitNote') return lines
   if (kind === 'paymentReceipt' || kind === 'purchaseOrder') {

@@ -20,13 +20,14 @@ import {
 import {
   computeQuotationTotals,
   emptyQuotationForm,
+  emptyQuotationLine,
   parseMoney,
   rowToForm,
   type QuotationForm as QuotationFormType,
   type QuotationRow,
   type QuotationStatus,
 } from '../quotation/types'
-import { DEFAULT_CONSULTANCY_GST, DEFAULT_CONSULTANCY_SAC, formForDocumentKind } from './financeRules'
+import { DEFAULT_CONSULTANCY_GST, DEFAULT_CONSULTANCY_SAC, defaultLineGstForKind, formForDocumentKind } from './financeRules'
 import { InvoiceAgeingStrip } from './InvoiceAgeingStrip'
 import {
   emptyInvoiceAgeing,
@@ -497,6 +498,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
       })),
     ])
     const draft = emptyQuotationForm(next)
+    draft.lines = [emptyQuotationLine(defaultLineGstForKind(config.documentKind))]
     if (config.documentKind === 'invoice') {
       draft.gstPercent = DEFAULT_CONSULTANCY_GST
       draft.lines = draft.lines.map((line) => ({
