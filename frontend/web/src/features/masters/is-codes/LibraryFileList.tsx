@@ -33,6 +33,7 @@ const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : String
 const pill = 'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium'
 const btn = 'h-8 gap-1 rounded-lg px-2.5 text-xs max-sm:w-8 max-sm:justify-center max-sm:px-0'
 const cell = 'px-2 py-2.5 align-middle'
+const iconBtn = 'h-8 w-9 justify-center rounded-lg px-0'
 
 function TypePill({ type }: { type: string }) {
   return <span className={cn(pill, TYPE_TONE[type] ?? 'bg-stone-100 text-stone-700')}>{type}</span>
@@ -80,19 +81,17 @@ function Tick({ file, checked, onToggle, disabled, title, loading }: { file: Lib
   )
 }
 
-/** Action column: View (new tab) and Download, side by side. */
+/** Action column: View (new tab) and Download, side by side, icons only (owner, 1 Dec 2026); the name is the tooltip. */
 function Actions({ file, onView, onDownload }: { file: LibraryFile; onView?: () => Promise<void>; onDownload?: () => Promise<void> }) {
   const view = onView ?? (() => openLibraryFile(file.relpath))
   const download = onDownload ?? (() => openLibraryFile(file.relpath, true))
   return (
     <div className="flex justify-end gap-1.5">
-      <Button type="button" variant="outline" size="sm" className={btn} onClick={() => void view().catch(fail)} aria-label={`View ${file.name}`} title="View">
-        <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-        <span className="max-sm:hidden">View</span>
+      <Button type="button" variant="outline" size="sm" className={iconBtn} onClick={() => void view().catch(fail)} aria-label={`View ${file.name}`} title="View">
+        <ExternalLink className="h-4 w-4" aria-hidden />
       </Button>
-      <Button type="button" variant="outline" size="sm" className={btn} onClick={() => void download().catch(fail)} aria-label={`Download ${file.name}`} title="Download">
-        <Download className="h-3.5 w-3.5" aria-hidden />
-        <span className="max-sm:hidden">Download</span>
+      <Button type="button" variant="outline" size="sm" className={iconBtn} onClick={() => void download().catch(fail)} aria-label={`Download ${file.name}`} title="Download">
+        <Download className="h-4 w-4" aria-hidden />
       </Button>
     </div>
   )
