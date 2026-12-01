@@ -350,13 +350,18 @@ export function createLibraryApi({ rest, readBody, json, standardsFiles, publicF
       refDocs.push(...(Array.isArray(rows) ? rows : []).filter((d) => !String(d.relpath).includes('::')))
     }
     const title = await titlesFor([...merged.values()])
+    // A withdrawn standard is never a reference (owner, 1 Dec 2026): a reference the library holds only withdrawn
+    // editions of is left out, so no AI reads it.
     return [...merged.entries()]
       .map(([k, m]) => {
-        const candidates = refDocs
+        const all = refDocs
           .filter((d) => d.folder === m.folder && (m.part ? editionOf(d.relpath).part === m.part : !editionOf(d.relpath).part))
           .sort((a, b) => (Number(b.pages ?? 0) > 0 ? 1 : 0) - (Number(a.pages ?? 0) > 0 ? 1 : 0) || byYearDesc(a, b))
+        const candidates = all.filter((d) => d.version_status !== 'Withdrawn')
+        if (all.length && !candidates.length) return null
         return { key: k, base: m.base, part: m.part || null, cites: m.cites, manual: m.manual, title: title(m.base, m.part), file: candidates[0] ? docOut(candidates[0]) : null }
       })
+      .filter(Boolean)
       .sort(
         (a, b) =>
           Number(b.manual) - Number(a.manual) ||

@@ -83,7 +83,8 @@ export function standardNumberOf(file: Pick<LibraryFile, 'base' | 'name'>): { pr
 /** The nature of a standard from the Standards List type or its title. */
 export function natureOf(type: string | null | undefined, title: string | null | undefined): string {
   const t = (type ?? '').trim()
-  if (t && !/^(is|standard|indian standard)$/i.test(t)) return t
+  // "Other (see title)" and the like say nothing: the title decides then.
+  if (t && !/^(is|standard|indian standard)$/i.test(t) && !/^other\b|see title/i.test(t)) return t
   const x = (title ?? '').toLowerCase()
   if (!x) return ''
   if (/code of (safe )?practice/.test(x)) return 'Code of Practice'
@@ -218,9 +219,11 @@ export async function loadIsLibraryFiles(isCodeId: string): Promise<IsLibraryFil
         .eq('kind', 'Standard')
       refDocs.push(...(((rd ?? []) as DocRow[]).filter((d) => !d.relpath.includes('::'))))
     }
+    // A withdrawn standard is never a reference (owner, 1 Dec 2026): not listed, so Ask AI never reads it either.
+    const withdrawn = (f: LibraryFile) => f.status === 'Withdrawn'
     references = [...merged.entries()]
       .map(([key, m]) => {
-        const candidates = refDocs
+        const all = refDocs
           .filter((d) => d.folder === m.base)
           .filter((d) => {
             const e = editionOf(d.relpath)
@@ -228,8 +231,11 @@ export async function loadIsLibraryFiles(isCodeId: string): Promise<IsLibraryFil
           })
           .map(toFile)
           .sort((a, b) => (Number(b.pages ?? 0) > 0 ? 1 : 0) - (Number(a.pages ?? 0) > 0 ? 1 : 0) || byYearDesc(a, b))
-        return { key, cites: m.cites, file: candidates[0] ?? null, manual: m.manual }
+        const candidates = all.filter((f) => !withdrawn(f))
+        return { key, cites: m.cites, file: candidates[0] ?? null, manual: m.manual, onlyWithdrawn: all.length > 0 && !candidates.length }
       })
+      .filter((r) => !r.onlyWithdrawn)
+      .map((r) => ({ key: r.key, cites: r.cites, file: r.file, manual: r.manual }))
       .sort(
         (a, b) =>
           Number(b.manual) - Number(a.manual) ||
