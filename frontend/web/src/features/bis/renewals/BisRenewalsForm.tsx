@@ -4,8 +4,8 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { BisQuickTools } from '../shared/BisQuickTools'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
-  DropdownMenuSubTrigger, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+  DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -17,12 +17,14 @@ import { RenewalCurrencyInput } from './RenewalCurrencyInput'
 import { RenewalSlabRatesPanel } from './RenewalSlabRatesPanel'
 import { formatDisplayDate, generateMonthlyRenewalRows, renewalMarkingFeeSummary, type BisRenewalForm } from './types'
 import {
-  createRenewalCalculationPdfFile,
   createRenewalClientWorkbookFile,
-  downloadRenewalCalculationPdf,
+  createRenewalReportFiles,
   downloadRenewalClientWorkbook,
-  emailRenewalCalculationPdfToClient,
+  downloadRenewalReports,
+  emailRenewalReportsToClient,
   emailRenewalWorkbookToClient,
+  RENEWAL_REPORT_LABELS,
+  type RenewalReportKind,
   importRenewalClientWorkbook,
   resolveClientWhatsAppNumber,
   normalizeWhatsAppNumber,
@@ -58,15 +60,19 @@ export function BisRenewalsForm({
   const [recipientDialog, setRecipientDialog] = useState<'email' | 'whatsapp' | null>(null)
   const [recipientPurpose, setRecipientPurpose] = useState<'workbook' | 'report'>('workbook')
   const [recipientValue, setRecipientValue] = useState('')
-  const [pendingWhatsAppShare, setPendingWhatsAppShare] = useState<{ file: File; phone: string; message: string } | null>(null)
+  const [pendingWhatsAppShare, setPendingWhatsAppShare] = useState<{ files: File[]; phone: string; message: string } | null>(null)
+  // Which report Send Report prepares (owner, 3 Dec 2026): some CAs attest production only, others the full calculation.
+  const [reportChoice, setReportChoice] = useState<'full' | 'production' | 'both'>('full')
+  const reportKinds: RenewalReportKind[] = reportChoice === 'both' ? ['full', 'production'] : [reportChoice]
+  const reportName = reportChoice === 'both' ? 'Both reports' : RENEWAL_REPORT_LABELS[reportChoice]
   const [certificateFile, setCertificateFile] = useState<{ name: string; url?: string } | null>(null)
   const hasPeriods = Boolean(form.renewalPeriodFrom && form.renewalPeriodTo && form.productionRows.length)
-  const hasClientData = Boolean(form.basicUnitRate.trim())
-    && form.productionRows.some((row) => row.productionUnit.trim() && row.coveredUnit.trim())
+  // The Production Only report needs no Basic Unit Rate; the Full Calculation Report asks for it when chosen.
+  const hasClientData = form.productionRows.some((row) => row.productionUnit.trim() && row.coveredUnit.trim())
   const canSharePendingFile = (() => {
     if (!pendingWhatsAppShare || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return false
     try {
-      return navigator.canShare({ files: [pendingWhatsAppShare.file] })
+      return navigator.canShare({ files: pendingWhatsAppShare.files })
     } catch {
       return false
     }
@@ -107,7 +113,7 @@ export function BisRenewalsForm({
       const phone = normalizeWhatsAppNumber(recipient?.trim() || await resolveClientWhatsAppNumber(form.clientId))
       const file = await createRenewalClientWorkbookFile(form)
       setPendingWhatsAppShare({
-        file,
+        files: [file],
         phone,
         message: `Please find the blank BIS renewal production sheet for ${form.clientLabel || 'your company'} (${form.isCodeLabel || 'BIS license renewal'}). Please complete the highlighted fields and return the same workbook.`,
       })
@@ -139,13 +145,13 @@ export function BisRenewalsForm({
     setWorkflowBusy('whatsapp')
     try {
       const phone = normalizeWhatsAppNumber(recipient?.trim() || await resolveClientWhatsAppNumber(form.clientId))
-      const file = await createRenewalCalculationPdfFile(form)
+      const files = await createRenewalReportFiles(form, reportKinds)
       setPendingWhatsAppShare({
-        file,
+        files,
         phone,
-        message: `Please find the calculated BIS renewal production report for ${form.clientLabel || 'your company'} (${form.isCodeLabel || 'BIS license renewal'}). Please review and arrange CA attestation.`,
+        message: `Please find the BIS renewal production ${files.length > 1 ? 'reports' : 'report'} for ${form.clientLabel || 'your company'} (${form.isCodeLabel || 'BIS license renewal'}). Please review and arrange CA attestation.`,
       })
-      toast.success('PDF report is ready. Choose Share File to attach it through your device share sheet.')
+      toast.success(`${reportName} ready. Choose Share File to attach through your device share sheet.`)
       return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not prepare the WhatsApp report.')
@@ -158,8 +164,8 @@ export function BisRenewalsForm({
   const emailCalculationReport = async (recipient?: string): Promise<boolean> => {
     setWorkflowBusy('email')
     try {
-      const email = await emailRenewalCalculationPdfToClient(form, recipient)
-      toast.success(`Calculated renewal report emailed to ${email}.`)
+      const email = await emailRenewalReportsToClient(form, reportKinds, recipient)
+      toast.success(`${reportName} emailed to ${email}.`)
       return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not email the renewal report.')
@@ -178,12 +184,12 @@ export function BisRenewalsForm({
   const sharePreparedFile = async () => {
     if (!pendingWhatsAppShare) return
     if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function'
-      || !navigator.canShare({ files: [pendingWhatsAppShare.file] })) {
+      || !navigator.canShare({ files: pendingWhatsAppShare.files })) {
       toast.error('This browser cannot share files directly. Use Download & Open WhatsApp, then attach the downloaded file.')
       return
     }
     try {
-      await navigator.share({ files: [pendingWhatsAppShare.file], text: pendingWhatsAppShare.message })
+      await navigator.share({ files: pendingWhatsAppShare.files, text: pendingWhatsAppShare.message })
       setPendingWhatsAppShare(null)
       toast.success('The File Was Shared from Your Device Share Sheet.')
     } catch (error) {
@@ -195,13 +201,15 @@ export function BisRenewalsForm({
 
   const downloadAndOpenWhatsApp = () => {
     if (!pendingWhatsAppShare) return
-    const { file, phone, message } = pendingWhatsAppShare
-    const fileUrl = URL.createObjectURL(file)
-    const anchor = document.createElement('a')
-    anchor.href = fileUrl
-    anchor.download = file.name
-    anchor.click()
-    window.setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000)
+    const { files, phone, message } = pendingWhatsAppShare
+    for (const file of files) {
+      const fileUrl = URL.createObjectURL(file)
+      const anchor = document.createElement('a')
+      anchor.href = fileUrl
+      anchor.download = file.name
+      anchor.click()
+      window.setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000)
+    }
     window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer')
     setPendingWhatsAppShare(null)
   }
@@ -242,8 +250,8 @@ export function BisRenewalsForm({
   const downloadCalculationPdf = async () => {
     setWorkflowBusy('pdf')
     try {
-      await downloadRenewalCalculationPdf(form)
-      toast.success('Calculated Production Report Downloaded as PDF.')
+      await downloadRenewalReports(form, reportKinds)
+      toast.success(`${reportName} downloaded as PDF.`)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not create the calculation PDF.')
     } finally {
@@ -425,8 +433,20 @@ export function BisRenewalsForm({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className={menuContentClass}>
-              <DropdownMenuLabel className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Calculated Renewal Report</DropdownMenuLabel>
-              <DropdownMenuItem className={menuItemClass} onSelect={() => void downloadCalculationPdf()}><Download className="size-4 shrink-0 text-stone-500" /> <span>Download PDF Report</span></DropdownMenuItem>
+              <DropdownMenuLabel className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Report for CA Attestation</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={reportChoice} onValueChange={(value) => setReportChoice(value as typeof reportChoice)}>
+                <DropdownMenuRadioItem value="full" className={menuItemClass} onSelect={(event) => event.preventDefault()}>
+                  <span className="flex flex-col"><span>{RENEWAL_REPORT_LABELS.full}</span><span className="text-xs text-stone-500">Production value, marking fee and fees payable</span></span>
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="production" className={menuItemClass} onSelect={(event) => event.preventDefault()}>
+                  <span className="flex flex-col"><span>{RENEWAL_REPORT_LABELS.production}</span><span className="text-xs text-stone-500">Covering letter, Production, Rejection, Balance Qty</span></span>
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="both" className={menuItemClass} onSelect={(event) => event.preventDefault()}>
+                  <span className="flex flex-col"><span>Both Reports</span><span className="text-xs text-stone-500">Send the two PDFs together</span></span>
+                </DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+              <DropdownMenuSeparator className="my-1 bg-stone-200" />
+              <DropdownMenuItem className={menuItemClass} onSelect={() => void downloadCalculationPdf()}><Download className="size-4 shrink-0 text-stone-500" /> <span>Download {reportChoice === 'both' ? 'Both PDFs' : 'PDF'}</span></DropdownMenuItem>
               <DropdownMenuSeparator className="my-1 bg-stone-200" />
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger className={menuSubTriggerClass}><MessageCircle className="size-4 shrink-0 text-emerald-700" /> <span>WhatsApp</span> <ChevronRight className="ml-auto size-4 text-stone-400" /></DropdownMenuSubTrigger>
@@ -508,7 +528,7 @@ export function BisRenewalsForm({
             <DialogTitle>Share File with WhatsApp</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 text-sm text-stone-700">
-            <p><strong>{pendingWhatsAppShare?.file.name}</strong> Is Ready. WhatsApp Chat Links Cannot Attach a File Automatically.</p>
+            <p><strong>{pendingWhatsAppShare?.files.map((file) => file.name).join(', ')}</strong> {pendingWhatsAppShare && pendingWhatsAppShare.files.length > 1 ? 'Are' : 'Is'} Ready. WhatsApp Chat Links Cannot Attach a File Automatically.</p>
             {canSharePendingFile ? (
               <p className="rounded border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-900">This browser supports file sharing. Choose Share File, then select WhatsApp and the recipient in the device share sheet.</p>
             ) : (
