@@ -161,7 +161,8 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
   setMergedPair(7, 'Standard Title', standardTitle)
   setMergedPair(8, 'CM/L Number', form.cmLDigits || '')
   setMergedPair(9, 'Renewal Period', `${formatDisplayDate(form.renewalPeriodFrom)} to ${formatDisplayDate(form.renewalPeriodTo)}`)
-  setMergedPair(10, 'Renewal Term', `${form.renewalTermYears || '5'} year(s)`)
+  // Firm Scale in place of Renewal Term (owner, 3 Dec 2026): the client's scale sets the minimum marking fee below.
+  setMergedPair(10, 'Firm Scale', renewalMarkingFeeSummary([], form).scale || (form.firmScale ?? '').trim() || 'Not Set in Client Master')
   sheet.mergeCells('A11:B11')
   sheet.mergeCells(`C11:${LAST}11`)
   sheet.getCell('A11').value = 'Basic Unit Rate Approx (₹ per unit)'
@@ -191,16 +192,9 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
     showErrorMessage: true, errorTitle: 'Invalid rate', error: 'Enter zero or a positive rate.',
   }
 
-  sheet.mergeCells(`A12:${LAST}12`)
-  sheet.getCell('A12').value =
-    'Enter only the highlighted cells: Basic Unit Rate Approx (your selling / production rate per unit — not the BIS marking fee rate), ' +
-    'Total Production and Rejection for each period. Covered Production, Production Value ' +
-    'and the marking fee payable below are calculated automatically. Keep period dates unchanged and send this same file back for import.'
-  sheet.getCell('A12').font = { name: 'Aptos', size: 9, italic: true, color: { argb: 'FF57534E' } }
-  sheet.getCell('A12').alignment = { vertical: 'middle', wrapText: true }
-  sheet.getCell('A12').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAFAF9' } }
-  sheet.getCell('A12').border = allBorders
-  sheet.getRow(12).height = 40
+  // The instruction line that stood in row 12 was removed (owner, 3 Dec 2026); the row stays as a thin gap so the
+  // table keeps its place (header row 14).
+  sheet.getRow(12).height = 8
   sheet.getRow(13).height = 8
 
   const headerRow = 14
