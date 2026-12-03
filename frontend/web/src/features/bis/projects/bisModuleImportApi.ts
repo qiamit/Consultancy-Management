@@ -1,6 +1,7 @@
 import { formatIsCodeLabel } from '@/features/masters/is-codes/formatIsCodeLabel'
 import { isCodeDisplayLabel } from './types'
 import { supabase } from '@/lib/supabaseClient'
+import { fetchAllRows } from '@/lib/fetchAllRows'
 import {
   ALL_BIS_PRINT_KINDS,
   BIS_PRINT_DOCUMENT_LABEL,
@@ -25,6 +26,7 @@ import {
   rowToBisApplicationDetailsForm,
   type BisProjectRow,
 } from './types'
+import { matchesWords } from '@/components/global-search/searchFilter'
 
 export type BisImportLookupOption = { id: string; label: string }
 
@@ -234,15 +236,19 @@ export function formatImportDataLabel(row: BisProjectRow): string {
 export async function fetchImportClientOptions(
   search = '',
 ): Promise<BisImportLookupOption[]> {
-  const { data, error } = await supabase
-    .from('bis_projects')
-    .select('client_id, client:clients(company_name)')
-    .not('client_id', 'is', null)
-    .limit(800)
-  if (error) throw error
+  // Every row, not just the first page: with more Applications / Licenses than one page holds, clients whose rows
+  // came later were missing from the list (Maa Tarini Steels LLP).
+  const data = await fetchAllRows((from, to) =>
+    supabase
+      .from('bis_projects')
+      .select('id, client_id, client:clients(company_name)')
+      .not('client_id', 'is', null)
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
 
   const byId = new Map<string, BisImportLookupOption>()
-  for (const raw of Array.isArray(data) ? data : []) {
+  for (const raw of data) {
     const row = raw as {
       client_id?: string | null
       client?: { company_name?: string | null } | null
@@ -253,12 +259,10 @@ export async function fetchImportClientOptions(
     byId.set(id, { id, label })
   }
 
-  const q = search.trim().toLowerCase()
   const rows = [...byId.values()].sort((a, b) =>
     a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }),
   )
-  if (!q) return rows
-  return rows.filter((r) => r.label.toLowerCase().includes(q))
+  return rows.filter((r) => matchesWords(r.label, search))
 }
 
 /** IS codes that the selected client already has Applications / Licenses for. */
@@ -296,12 +300,10 @@ export async function fetchImportIsCodeOptions(
     byId.set(id, { id, label })
   }
 
-  const q = search.trim().toLowerCase()
   const rows = [...byId.values()].sort((a, b) =>
     a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }),
   )
-  if (!q) return rows
-  return rows.filter((r) => r.label.toLowerCase().includes(q))
+  return rows.filter((r) => matchesWords(r.label, search))
 }
 
 /** Applications / Licenses for selected Client + IS (import sources). */

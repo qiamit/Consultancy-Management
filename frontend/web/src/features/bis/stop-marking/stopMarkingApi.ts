@@ -9,6 +9,7 @@ const HOLDING_TYPES = NOTICE_TYPE_OPTIONS.filter((o) => o.holdsMarking).map((o) 
 
 import { formatBisApiError } from '../projects/bisProjectsApi'
 import { openFileInNewTab } from '@/lib/fileViewer'
+import { wordsLikePattern } from '@/components/global-search/searchFilter'
 
 export { formatBisApiError }
 
@@ -38,7 +39,7 @@ export async function fetchStopMarkingPage({
     const digits = term.replace(/\D/g, '')
     if (digits.length >= 3 && digits !== term) parts.push(`cm_l_digits.ilike.*${digits}*`)
     const [clients, isCodes] = await Promise.all([
-      supabase.from('clients').select('id').ilike('company_name', `%${term}%`).limit(100),
+      supabase.from('clients').select('id').ilike('company_name', wordsLikePattern(term)).limit(100),
       supabase.from('is_codes').select('id').or(`is_number.ilike.*${term}*,title.ilike.*${term}*`).limit(100),
     ])
     if (clients.error) throw clients.error
