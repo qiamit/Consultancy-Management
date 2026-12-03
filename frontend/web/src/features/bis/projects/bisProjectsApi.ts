@@ -35,6 +35,7 @@ import {
   type BisProjectRow,
   type BisProjectsListMode,
 } from './types'
+import { wordsLikePattern } from '@/components/global-search/searchFilter'
 
 const SELECT_WITH_JOINS =
   '*, client:clients(company_name, email, manak_user_id, manak_password_set), is_code:is_codes(is_number, title, revision_year, part_no, section_no, standard_prefix, unit_of_is), scheme:certification_schemes(code, name)'
@@ -100,7 +101,7 @@ async function matchingClientIds(term: string): Promise<string[]> {
   const { data, error } = await supabase
     .from('clients')
     .select('id')
-    .ilike('company_name', `%${term}%`)
+    .ilike('company_name', wordsLikePattern(term))
     .limit(LOOKUP_ID_LIMIT)
   if (error) throw error
   return (data ?? []).map((r) => String((r as { id: string }).id))
@@ -389,7 +390,7 @@ export async function searchTestingLaboratoryClientOptions(
     .eq('company_type', 'Testing Laboratory')
     .is('archived_at', null)
     .order('company_name', { ascending: true })
-  if (clean) query = query.ilike('company_name', `%${clean}%`)
+  if (clean) query = query.ilike('company_name', wordsLikePattern(clean))
   const { data, error } = await query.limit(LOOKUP_OPTION_LIMIT)
   if (error) throw error
   return (data ?? []).map((r) => {

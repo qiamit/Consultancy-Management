@@ -3,6 +3,7 @@ import {
   FilterCombobox,
   type FilterComboboxOption,
 } from '@/features/sample-handling/receiving/FilterCombobox'
+import { matchesWords } from '@/components/global-search/searchFilter'
 
 interface Option {
   id: string
@@ -48,7 +49,7 @@ export function ClientSearchSelect({
   const filteredOptions = useMemo((): FilterComboboxOption[] => {
     const q = query.trim().toLowerCase()
     const list = q
-      ? options.filter((opt) => opt.company_name.toLowerCase().includes(q))
+      ? options.filter((opt) => matchesWords(opt.company_name, q))
       : options
     return list.map((opt) => ({ id: opt.id, label: opt.company_name }))
   }, [options, query])

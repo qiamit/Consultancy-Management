@@ -14,6 +14,7 @@ import {
   type BisRenewalForm,
   type BisRenewalRow,
 } from './types'
+import { wordsLikePattern } from '@/components/global-search/searchFilter'
 
 export { formatBisApiError }
 
@@ -33,7 +34,7 @@ async function matchingClientIds(term: string): Promise<string[]> {
     .from('clients')
     .select('id')
     .is('archived_at', null)
-    .ilike('company_name', `%${term}%`)
+    .ilike('company_name', wordsLikePattern(term))
     .limit(LOOKUP_ID_LIMIT)
   if (error) throw error
   return (data ?? []).map((r) => String((r as { id: string }).id))

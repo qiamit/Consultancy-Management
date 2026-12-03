@@ -17,6 +17,7 @@ import { refreshClientBalances, setSaleDocumentCache } from './clientSaleBalance
 import { allocateDocumentNumber } from './documentSeriesApi'
 import { formForDocumentKind, gstSupplyMode, type GstSupplyMode } from './financeRules'
 import { todayLocalIso } from '@/lib/localDate'
+import { wordsLikePattern } from '@/components/global-search/searchFilter'
 
 /** Sale modules persisted in Postgres through the finance_* tables / transactions. */
 export type SaleDocumentKind =
@@ -167,7 +168,7 @@ async function matchingClientIds(term: string): Promise<string[]> {
   const { data, error } = await supabase
     .from('clients')
     .select('id')
-    .ilike('company_name', `%${term}%`)
+    .ilike('company_name', wordsLikePattern(term))
     .limit(LOOKUP_ID_LIMIT)
   if (error) throw error
   return (data ?? []).map((r) => String((r as { id: string }).id))

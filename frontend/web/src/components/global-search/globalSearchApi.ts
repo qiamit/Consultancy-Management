@@ -1,6 +1,6 @@
 import { supabase } from '@/lib/supabaseClient'
 import { formatIsCodeLabel } from '@/features/masters/is-codes/formatIsCodeLabel'
-import { likeContains, orIlikeParts } from './searchFilter'
+import { likeContains, orIlikeParts, orIlikeWordsPart } from './searchFilter'
 
 /** Rows asked for per group. Every query is one small server-side search. */
 export const GROUP_LIMIT = 6
@@ -81,7 +81,12 @@ async function searchClients(term: string, signal: AbortSignal): Promise<SearchH
     .from('clients')
     .select('id, company_name, gst_number, contact_person_name, mobile, email')
     .is('archived_at', null)
-    .or(orIlikeParts(['company_name', 'gst_number', 'contact_person_name', 'mobile', 'email'], term).join(','))
+    .or(
+      [
+        orIlikeWordsPart('company_name', term),
+        ...orIlikeParts(['gst_number', 'contact_person_name', 'mobile', 'email'], term),
+      ].join(','),
+    )
     .order('company_name', { ascending: true })
     .limit(GROUP_LIMIT)
     .abortSignal(signal)
@@ -158,7 +163,7 @@ async function searchLicences(term: string, signal: AbortSignal, canOpen: CanOpe
   if (!licencePath && !applicationPath) throw new GroupSkipped()
 
   const [clientIds, isCodeIds] = await Promise.all([
-    lookupIds('clients', orIlikeParts(['company_name'], term), signal),
+    lookupIds('clients', [orIlikeWordsPart('company_name', term)], signal),
     lookupIds('is_codes', isCodeFilterParts(term), signal),
   ])
   const parts = orIlikeParts(['license_number', 'cm_l_digits', 'application_number', 'title'], term)

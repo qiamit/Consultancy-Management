@@ -76,7 +76,7 @@ async function searchClientsForEmail(term: string): Promise<FilterComboboxOption
     .order('company_name', { ascending: true })
     .limit(40)
   if (clean) {
-    query = query.or(`company_name.ilike.*${clean}*,email.ilike.*${clean}*`)
+    query = query.or(`company_name.ilike.*${clean.split(' ').join('*')}*,email.ilike.*${clean}*`)
   }
   const { data, error } = await query
   if (error) throw error
