@@ -122,10 +122,13 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
   // the sheet as the client types (the same rules as the Renewal Sheet); only the highlighted input cells open.
   sheet.columns = [
     { key: 'start', width: 13 }, { key: 'end', width: 13 }, { key: 'total', width: 17 }, { key: 'rejection', width: 14 },
-    { key: 'covered', width: 17 }, { key: 'pvalue', width: 18 }, { key: 'cvalue', width: 18 }, { key: 'cpercent', width: 11 },
-    { key: 'slab', width: 15 }, { key: 'fee', width: 17 },
+    { key: 'covered', width: 19 }, { key: 'pvalue', width: 22 },
   ]
-  const LAST = 'J'
+  // Covered Value, Covered (%), Slab Rate and Marking Fee are not columns of the client's sheet (owner, 3 Dec 2026);
+  // the marking fee is still worked out below, from each period's covered production and the IS Code slab rate.
+  const LAST = 'F'
+  // The client types the Basic Unit Rate here; every Production Value formula reads it.
+  const RATE_ROW = 10
   const dark = '292524'
   const amber = 'B45309'
   const border = { style: 'thin' as const, color: { argb: 'FFD6D3D1' } }
@@ -152,22 +155,23 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
   sheet.getCell('A2').alignment = { vertical: 'middle', horizontal: 'center' }
   sheet.getRow(2).height = 25
   sheet.getRow(3).height = 8
+  // No Project row (owner, 3 Dec 2026): Client, IS Code, Standard Title, CM/L Number, Renewal Period, Firm Scale.
   setMergedPair(4, 'Client', form.clientLabel || '')
-  setMergedPair(5, 'Project', form.projectLabel || '')
-  setMergedPair(6, 'IS Code', form.isCodeLabel || '')
+  setMergedPair(5, 'IS Code', form.isCodeLabel || '')
   // The standard's title (IS Code Master) on its own row (owner, 23 Nov 2026).
   const standardTitle = await standardTitleOf(form)
-  setMergedPair(7, 'Standard Title', standardTitle)
-  setMergedPair(8, 'CM/L Number', form.cmLDigits || '')
-  setMergedPair(9, 'Renewal Period', `${formatDisplayDate(form.renewalPeriodFrom)} to ${formatDisplayDate(form.renewalPeriodTo)}`)
-  setMergedPair(10, 'Renewal Term', `${form.renewalTermYears || '5'} year(s)`)
-  sheet.mergeCells('A11:B11')
-  sheet.mergeCells(`C11:${LAST}11`)
-  sheet.getCell('A11').value = 'Basic Unit Rate Approx (₹ per unit)'
+  setMergedPair(6, 'Standard Title', standardTitle)
+  setMergedPair(7, 'CM/L Number', form.cmLDigits || '')
+  setMergedPair(8, 'Renewal Period', `${formatDisplayDate(form.renewalPeriodFrom)} to ${formatDisplayDate(form.renewalPeriodTo)}`)
+  // Firm Scale in place of Renewal Term (owner, 3 Dec 2026): the client's scale sets the minimum marking fee below.
+  setMergedPair(9, 'Firm Scale', renewalMarkingFeeSummary([], form).scale || (form.firmScale ?? '').trim() || 'Not Set in Client Master')
+  sheet.mergeCells(`A${RATE_ROW}:B${RATE_ROW}`)
+  sheet.mergeCells(`C${RATE_ROW}:${LAST}${RATE_ROW}`)
+  sheet.getCell(`A${RATE_ROW}`).value = `Basic Unit Rate Approx (₹ per ${unit})`
   // Blank for the manufacturer unless already entered: production value rate, not the IS Code marking-fee slab rate.
   const knownRate = entered(form.basicUnitRate)
-  sheet.getCell('C11').value = knownRate ?? ''
-  for (let row = 4; row <= 11; row += 1) {
+  sheet.getCell(`C${RATE_ROW}`).value = knownRate ?? ''
+  for (let row = 4; row <= RATE_ROW; row += 1) {
     const label = sheet.getCell(`A${row}`)
     const value = sheet.getCell(`C${row}`)
     label.font = { name: 'Aptos', size: 10, bold: true, color: { argb: `FF${dark}` } }
@@ -175,37 +179,31 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
     label.alignment = { vertical: 'middle' }
     value.font = { name: 'Aptos', size: 10, color: { argb: `FF${dark}` } }
     value.alignment = { vertical: 'middle', horizontal: 'left' }
-    for (let column = 1; column <= 10; column += 1) sheet.getCell(row, column).border = allBorders
+    for (let column = 1; column <= 6; column += 1) sheet.getCell(row, column).border = allBorders
   }
   // A long title wraps onto a second line.
-  sheet.getCell('C7').alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
-  if (standardTitle.length > 90) sheet.getRow(7).height = 34
-  sheet.getRow(11).height = 27
-  sheet.getCell('C11').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF7D6' } }
-  sheet.getCell('C11').font = { name: 'Aptos', size: 11, bold: true, color: { argb: 'FF92400E' } }
-  sheet.getCell('C11').protection = { locked: false }
-  sheet.getCell('C11').numFmt = '₹ #,##0.00'
-  sheet.getCell('C11').dataValidation = {
+  sheet.getCell('C6').alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+  if (standardTitle.length > 90) sheet.getRow(6).height = 34
+  // The rate's label wraps onto two lines instead of being cut off.
+  sheet.getRow(RATE_ROW).height = 32
+  sheet.getCell(`A${RATE_ROW}`).alignment = { vertical: 'middle', wrapText: true }
+  sheet.getCell(`C${RATE_ROW}`).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF7D6' } }
+  sheet.getCell(`C${RATE_ROW}`).font = { name: 'Aptos', size: 11, bold: true, color: { argb: 'FF92400E' } }
+  sheet.getCell(`C${RATE_ROW}`).protection = { locked: false }
+  sheet.getCell(`C${RATE_ROW}`).numFmt = '₹ #,##0.00'
+  sheet.getCell(`C${RATE_ROW}`).dataValidation = {
     type: 'decimal', operator: 'greaterThanOrEqual', formulae: [0],
     showErrorMessage: true, errorTitle: 'Invalid rate', error: 'Enter zero or a positive rate.',
   }
 
-  sheet.mergeCells(`A12:${LAST}12`)
-  sheet.getCell('A12').value =
-    'Enter only the highlighted cells: Basic Unit Rate Approx (your selling / production rate per unit — not the BIS marking fee rate), ' +
-    'Total Production and Rejection for each period. Covered Production, values, the IS Code slab rate, the marking fee of each period ' +
-    'and the fee payable below are calculated automatically. Keep period dates unchanged and send this same file back for import.'
-  sheet.getCell('A12').font = { name: 'Aptos', size: 9, italic: true, color: { argb: 'FF57534E' } }
-  sheet.getCell('A12').alignment = { vertical: 'middle', wrapText: true }
-  sheet.getCell('A12').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAFAF9' } }
-  sheet.getCell('A12').border = allBorders
-  sheet.getRow(12).height = 40
-  sheet.getRow(13).height = 8
+  // The Project row and the instruction line were removed (owner, 3 Dec 2026); rows 11-13 stay as thin gaps so the
+  // table keeps its place (header row 14).
+  for (const gap of [11, 12, 13]) sheet.getRow(gap).height = 8
 
   const headerRow = 14
   const headers = [
     'Period Start', 'Period End', `Total Production (${unit})`, `Rejection (${unit})`, `Covered Production (${unit})`,
-    'Production Value (₹)', 'Covered Value (₹)', 'Covered (%)', `Slab Rate (₹ per ${unit})`, 'Marking Fee (₹)',
+    'Production Value (₹)',
   ]
   sheet.addRow(headers)
   const header = sheet.getRow(headerRow)
@@ -229,7 +227,7 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
     }
     return formula
   }
-  const rate = '$C$11'
+  const rate = `$C$${RATE_ROW}`
 
   // Values already entered in the Renewal Sheet go into the workbook (rejection = total − covered).
   form.productionRows.forEach((row, index) => {
@@ -244,10 +242,6 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
       total !== null && covered !== null ? Math.max(0, total - covered) : '',
       { formula: `IF(C${r}="","",MAX(0,C${r}-IF(D${r}="",0,D${r})))`, result: '' },
       { formula: `IF(OR(C${r}="",${rate}=""),"",ROUND(C${r}*${rate},2))`, result: '' },
-      { formula: `IF(OR(E${r}="",${rate}=""),"",ROUND(E${r}*${rate},2))`, result: '' },
-      { formula: `IF(OR(E${r}="",N(C${r})<=0),"",ROUND(E${r}/C${r}*100,2))`, result: '' },
-      { formula: `IF(E${r}="","",${slabFormula(`E${r}`)})`, result: '' },
-      { formula: `IF(OR(E${r}="",I${r}=""),"",ROUND(E${r}*I${r},2))`, result: '' },
     ])
     excelRow.height = 25
     excelRow.eachCell({ includeEmpty: true }, (cell, column) => {
@@ -259,9 +253,7 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
     excelRow.getCell(1).numFmt = 'dd/mm/yyyy'
     excelRow.getCell(2).numFmt = 'dd/mm/yyyy'
     for (const column of [3, 4, 5]) excelRow.getCell(column).numFmt = qty
-    for (const column of [6, 7, 10]) excelRow.getCell(column).numFmt = rupees
-    excelRow.getCell(8).numFmt = '0.00"%";;"–"'
-    excelRow.getCell(9).numFmt = rupees
+    excelRow.getCell(6).numFmt = rupees
     // Stock-marking break rows take quantities like any other period (owner, 14 Nov 2026).
     for (const column of [3, 4]) {
       const cell = excelRow.getCell(column)
@@ -276,9 +268,9 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
       type: 'decimal', operator: 'lessThanOrEqual', formulae: [`C${excelRow.number}`], allowBlank: true,
       showErrorMessage: true, errorTitle: 'Rejection exceeds production', error: 'Rejection must be equal to or less than Total Production.',
     }
-    for (const column of [5, 6, 7, 8, 9, 10]) {
-      excelRow.getCell(column).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: column === 10 ? 'FFECFDF5' : 'FFEFF6FF' } }
-      excelRow.getCell(column).font = { name: 'Aptos', size: 10, italic: column !== 10, bold: column === 10, color: { argb: 'FF44403C' } }
+    for (const column of [5, 6]) {
+      excelRow.getCell(column).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } }
+      excelRow.getCell(column).font = { name: 'Aptos', size: 10, italic: true, color: { argb: 'FF44403C' } }
     }
   })
   // Total row under the periods (Import skips it).
@@ -287,15 +279,13 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
   const totalRow = sheet.getRow(lastDataRow + 1)
   sheet.mergeCells(`A${totalRow.number}:B${totalRow.number}`)
   totalRow.getCell(1).value = 'Total'
-  for (const column of [3, 4, 5, 6, 7, 10]) {
+  for (const column of [3, 4, 5, 6]) {
     const letter = String.fromCharCode(64 + column)
     totalRow.getCell(column).value = { formula: `SUM(${letter}${firstDataRow}:${letter}${lastDataRow})`, result: 0 }
     totalRow.getCell(column).numFmt = column <= 5 ? qty : rupees
   }
-  totalRow.getCell(8).value = { formula: `IF(N(C${totalRow.number})<=0,"",ROUND(E${totalRow.number}/C${totalRow.number}*100,2))`, result: '' }
-  totalRow.getCell(8).numFmt = '0.00"%";;"–"'
   totalRow.height = 27
-  for (let column = 1; column <= 10; column += 1) {
+  for (let column = 1; column <= 6; column += 1) {
     const cell = totalRow.getCell(column)
     cell.font = { name: 'Aptos', size: 11, bold: true, color: { argb: `FF${dark}` } }
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } }
@@ -317,15 +307,15 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
   const at: Record<string, string> = {}
   const line = (keyName: string, label: string, value: number | { formula: string }, opts: { bold?: boolean; grand?: boolean } = {}) => {
     summaryRow += 1
-    sheet.mergeCells(`A${summaryRow}:G${summaryRow}`)
-    sheet.mergeCells(`H${summaryRow}:${LAST}${summaryRow}`)
+    sheet.mergeCells(`A${summaryRow}:D${summaryRow}`)
+    sheet.mergeCells(`E${summaryRow}:${LAST}${summaryRow}`)
     const labelCell = sheet.getCell(`A${summaryRow}`)
-    const valueCell = sheet.getCell(`H${summaryRow}`)
+    const valueCell = sheet.getCell(`E${summaryRow}`)
     labelCell.value = label
     valueCell.value = typeof value === 'number' ? value : { formula: value.formula, result: 0 }
     valueCell.numFmt = '₹ #,##0.00'
     const fill = opts.grand ? 'FFFEF3C7' : opts.bold ? 'FFF5F5F4' : 'FFFFFFFF'
-    for (let column = 1; column <= 10; column += 1) {
+    for (let column = 1; column <= 6; column += 1) {
       const cell = sheet.getCell(summaryRow, column)
       cell.border = allBorders
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fill } }
@@ -335,9 +325,14 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
     valueCell.font = { name: 'Aptos', size: opts.grand ? 12 : 10, bold: opts.bold || opts.grand, color: { argb: opts.grand ? 'FF92400E' : `FF${dark}` } }
     valueCell.alignment = { vertical: 'middle', horizontal: 'right' }
     sheet.getRow(summaryRow).height = opts.grand ? 26 : 22
-    at[keyName] = `H${summaryRow}`
+    at[keyName] = `E${summaryRow}`
   }
-  line('calculated', '1. Calculated Marking Fee — Σ (each period\'s covered production × IS Code slab rate)', { formula: `J${totalRow.number}` })
+  // Each period's covered production × its slab rate, summed here now that the sheet has no Marking Fee column.
+  const periodFees = form.productionRows.map((_, index) => {
+    const e = `E${firstDataRow + index}`
+    return `IF(${e}="",0,ROUND(${e}*N(${slabFormula(e)}),2))`
+  })
+  line('calculated', '1. Calculated Marking Fee — Σ (each period\'s covered production × IS Code slab rate)', { formula: periodFees.length ? periodFees.join('+') : '0' })
   const minimumLabel = !fee.scale
     ? '2. Minimum Marking Fee — firm scale not set in Client Master, minimum not applied'
     : fee.minimumPerYear === null
@@ -353,7 +348,7 @@ export async function createRenewalClientWorkbook(form: BisRenewalForm): Promise
   line('gst', `GST @ ${fee.gstRate}%`, { formula: `ROUND(${at.subtotal}*${fee.gstRate},0)/100` })
   line('total', 'Total Fee Payable (incl. GST)', { formula: `${at.subtotal}+${at.gst}` }, { grand: true })
 
-  sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: lastDataRow, column: 10 } }
+  sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: lastDataRow, column: 6 } }
   sheet.pageSetup.printArea = `A1:${LAST}${summaryRow}`
   sheet.pageSetup.printTitlesRow = '14:14'
   await sheet.protect('QE-Renewal-Client-Input', {
@@ -464,7 +459,7 @@ export async function importRenewalClientWorkbook(
     rejection: headers.findIndex((value) => value.startsWith('rejection')),
     covered: headers.findIndex((value) => value.startsWith('coveredproduction')),
   }
-  const basicUnitRateIndex = matrix.findIndex((row) => ['basicunitrateperunit', 'basicunitrateapproxperunit'].includes(normalize(row[0])))
+  const basicUnitRateIndex = matrix.findIndex((row) => normalize(row[0]).startsWith('basicunitrate'))
   if (basicUnitRateIndex < 0) throw new Error('Basic Unit Rate field is missing. Please use the downloaded renewal workbook.')
   // Merged label/value cells may leave blank columns in the parsed row. Read the first populated cell after the label.
   const rateColumn = matrix[basicUnitRateIndex].findIndex((value, i) => i > 0 && String(value ?? '').trim() !== '')
