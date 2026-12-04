@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Mail } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useIsLaboratoryDirector } from '@/components/lims/LaboratoryDirectorOnly'
+import { useModuleAccessOptional } from '@/features/settings/module-access/ModuleAccessProvider'
 import { cn } from '@/lib/utils'
 import { fetchMessages, fetchUnread } from './mailApi'
 import { displayName } from './mailFormat'
@@ -15,9 +15,11 @@ const TOAST_MS = 8000
 /**
  * The header's Email Assistant button (owner, 4 Dec 2026): mail has its own place, apart from QE Assistant.
  * The badge is the INBOX's unread count, straight from the mailbox; a new mail also shows as a short popup.
+ * It shows for whoever the admin gave Email Assistant to in Settings → Module Access (an admin always has it).
  */
 export function MailHeaderButton({ variant, className }: { variant: 'default' | 'icon'; className?: string }) {
-  const isAdmin = useIsLaboratoryDirector()
+  const moduleAccess = useModuleAccessOptional()
+  const allowed = Boolean(moduleAccess && !moduleAccess.loading && moduleAccess.canAccessPath('/mail'))
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const onMail = pathname === '/mail' || pathname.startsWith('/mail/')
@@ -29,7 +31,7 @@ export function MailHeaderButton({ variant, className }: { variant: 'default' | 
 
   useEffect(() => {
     // The mail screen keeps the count itself while it is open.
-    if (!isAdmin || onMail) return
+    if (!allowed || onMail) return
     let stopped = false
     const check = async () => {
       if (document.visibilityState !== 'visible') return
@@ -68,9 +70,9 @@ export function MailHeaderButton({ variant, className }: { variant: 'default' | 
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [isAdmin, onMail])
+  }, [allowed, onMail])
 
-  if (!isAdmin) return null
+  if (!allowed) return null
   const count = unread && unread > 0 ? (unread > 999 ? '999+' : String(unread)) : ''
   const label = `Email Assistant${count ? ` (${count} Unread)` : ''}`
 

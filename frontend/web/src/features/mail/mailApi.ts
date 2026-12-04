@@ -93,6 +93,17 @@ export type MailAccount = {
   last_error: string | null
 }
 
+/** What the mail screen needs to know of the mailbox it works in (no host, user name or password). */
+export type MailIdentity = Pick<MailAccount, 'email' | 'display_name' | 'signature' | 'enabled' | 'password_set'>
+
+export type MailAccess = {
+  /** The caller's Module Access level for Email Assistant: View reads, Edit also writes and sends. */
+  level: 'view' | 'edit'
+  /** True when the mailbox is one the caller connected themself. */
+  own: boolean
+  mailbox: MailIdentity | null
+}
+
 export type MailAccountFields = Pick<
   MailAccount,
   'email' | 'username' | 'imap_host' | 'imap_port' | 'smtp_host' | 'smtp_port' | 'enabled' | 'display_name' | 'signature'
@@ -126,6 +137,11 @@ async function post(path: string, body: unknown): Promise<Response> {
 
 async function call<T>(path: string, body: unknown = {}): Promise<T> {
   return (await (await post(path, body)).json()) as T
+}
+
+/** The mailbox this login works in. Someone the admin let in (Module Access) works in the company mailbox. */
+export function fetchMailAccess(): Promise<MailAccess> {
+  return call('account')
 }
 
 export function fetchFolders(): Promise<{ email: string; folders: MailFolder[] }> {

@@ -1372,8 +1372,31 @@ async function handleAssistantMailSend(req, res) {
   json(res, 200, { ok: true, ...result })
 }
 
-// Email Assistant: the admin's own mailbox, live over IMAP / SMTP (folders, reading, drafts, sending).
-const mailApi = createMailApi({ rest, requireFullAccess, readBody, json })
+/**
+ * Email Assistant's own gate (owner, 4 Dec 2026): an active user whose Module Access to /mail is View or Edit.
+ * An admin has Edit on every module (with Two-Step Login, same rule as every other module).
+ */
+async function mailAccessOf(req) {
+  const caller = await requireActiveUser(req)
+  const userId = String(caller?.id ?? '')
+  const level = await callerModuleLevel(req, '/mail')
+  if (level !== 'view' && level !== 'edit') {
+    const err = new Error('Email Assistant is not open for your login. Ask an admin to give access in Settings → Module Access. (An admin needs Two-Step Login.)')
+    err.statusCode = 403
+    throw err
+  }
+  let admin = false
+  try {
+    const rows = await rest(`/user_profiles?id=eq.${encodeURIComponent(userId)}&select=role`)
+    admin = isAdminRole(Array.isArray(rows) ? rows[0]?.role : '')
+  } catch {
+    admin = false
+  }
+  return { userId, level, admin }
+}
+
+// Email Assistant: the connected mailbox, live over IMAP / SMTP (folders, reading, drafts, sending).
+const mailApi = createMailApi({ rest, mailAccessOf, logEmail, readBody, json })
 
 // Standards Library PDFs (read-only mount of the synced "Oracle Database" folder): open in a tab or download.
 const standardsFiles = createStandardsFiles({

@@ -192,7 +192,7 @@ function folderPath(value) {
   return path
 }
 
-export function createMailApi({ rest, requireFullAccess, readBody, json }) {
+export function createMailApi({ rest, mailAccessOf, logEmail, readBody, json }) {
   /** accountId -> { key, client, ready, timer } */
   const pool = new Map()
   const folderCache = new Map()
@@ -212,14 +212,38 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
     return password
   }
 
-  async function accountOf(req) {
-    const caller = await requireFullAccess(req)
-    const userId = String(caller?.id ?? '')
-    const rows = await rest(`/assistant_mail_accounts?user_id=eq.${encodeURIComponent(userId)}&select=*`)
-    const account = Array.isArray(rows) && rows[0] ? rows[0] : null
-    if (!account || !account.password_set) throw httpError(400, 'Connect your mailbox first (Email Assistant → Settings).')
+  /**
+   * The mailbox a caller works in (owner, 4 Dec 2026: the admin decides in Module Access who sees Email Assistant).
+   * Their own connected mailbox when they have one (only an admin can connect one); anyone else the admin let in
+   * works in the company mailbox, which is the oldest one an active admin has connected and switched on.
+   */
+  async function mailboxFor(userId) {
+    const own = await rest(`/assistant_mail_accounts?user_id=eq.${encodeURIComponent(userId)}&select=*`)
+    if (Array.isArray(own) && own[0]) return { account: own[0], own: true }
+    const rows = await rest('/assistant_mail_accounts?enabled=is.true&password_set=is.true&select=*&order=created_at.asc')
+    if (!Array.isArray(rows) || !rows.length) return { account: null, own: false }
+    const ids = rows.map((r) => String(r.user_id)).filter((id) => /^[0-9a-f-]{36}$/i.test(id))
+    const owners = ids.length ? await rest(`/user_profiles?id=in.(${ids.join(',')})&select=id,role,status`) : []
+    const admins = new Set(
+      (Array.isArray(owners) ? owners : [])
+        .filter((p) => String(p.role ?? '').trim().toLowerCase() === 'admin' && ['', 'active'].includes(String(p.status ?? '').trim().toLowerCase()))
+        .map((p) => String(p.id)),
+    )
+    return { account: rows.find((r) => admins.has(String(r.user_id))) ?? null, own: false }
+  }
+
+  /** `need`: 'view' to read mail, 'edit' for anything that changes the mailbox or sends from it. */
+  async function accountOf(req, need = 'view') {
+    const access = await mailAccessOf(req)
+    if (need === 'edit' && access.level !== 'edit') {
+      throw httpError(403, 'Your Email Assistant access is view only. Ask an admin for Edit access in Settings → Module Access.')
+    }
+    const { account, own } = await mailboxFor(access.userId)
+    if (!account || !account.password_set) {
+      throw httpError(400, own || access.admin ? 'Connect your mailbox first (Email Assistant → Settings).' : 'The company mailbox is not connected yet. Ask an admin to connect it in Email Assistant.')
+    }
     if (account.enabled === false) throw httpError(400, 'This mailbox is switched off. Turn it on in Email Assistant settings.')
-    return account
+    return { ...account, caller_id: access.userId, caller_level: access.level }
   }
 
   function dropClient(accountId) {
@@ -405,6 +429,27 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
 
   // ── Handlers ────────────────────────────────────────────────────────────────────────────────
 
+  /** Who the caller is to Email Assistant: their level, and the mailbox they work in (no host, user name or password). */
+  async function handleAccount(req, res) {
+    const access = await mailAccessOf(req)
+    await readBody(req, BODY_LIMIT_SMALL)
+    const { account, own } = await mailboxFor(access.userId)
+    json(res, 200, {
+      ok: true,
+      level: access.level,
+      own,
+      mailbox: account
+        ? {
+            email: String(account.email ?? ''),
+            display_name: account.display_name ?? null,
+            signature: account.signature ?? null,
+            enabled: account.enabled !== false,
+            password_set: Boolean(account.password_set),
+          }
+        : null,
+    })
+  }
+
   async function handleFolders(req, res) {
     const account = await accountOf(req)
     await readBody(req, BODY_LIMIT_SMALL)
@@ -522,7 +567,8 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
     const body = await readBody(req, BODY_LIMIT_SMALL)
     const path = folderPath(body.folder)
     const uid = uidList(body.uid)[0]
-    const markRead = body.markRead !== false
+    // Opening a mail marks it read for everyone on the mailbox, so a view-only reader never does.
+    const markRead = body.markRead !== false && account.caller_level === 'edit'
 
     const message = await withFolder(account, path, async (client) => {
       const { source } = await sourceOf(account, client, path, uid)
@@ -605,7 +651,7 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
   }
 
   async function handleFlags(req, res) {
-    const account = await accountOf(req)
+    const account = await accountOf(req, 'edit')
     const body = await readBody(req, BODY_LIMIT_SMALL)
     const path = folderPath(body.folder)
     const uids = uidList(body.uids)
@@ -624,7 +670,7 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
   }
 
   async function handleMove(req, res) {
-    const account = await accountOf(req)
+    const account = await accountOf(req, 'edit')
     const body = await readBody(req, BODY_LIMIT_SMALL)
     const path = folderPath(body.folder)
     const uids = uidList(body.uids)
@@ -643,7 +689,7 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
 
   /** Trash, Junk and Drafts delete for good; every other folder moves to Trash. */
   async function handleDelete(req, res) {
-    const account = await accountOf(req)
+    const account = await accountOf(req, 'edit')
     const body = await readBody(req, BODY_LIMIT_SMALL)
     const path = folderPath(body.folder)
     const uids = uidList(body.uids)
@@ -792,7 +838,7 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
   }
 
   async function handleDraft(req, res) {
-    const account = await accountOf(req)
+    const account = await accountOf(req, 'edit')
     const body = await readBody(req, BODY_LIMIT_COMPOSE)
     const { options, text, quote } = await buildMail(account, body, { forSend: false })
     const headers = {}
@@ -817,7 +863,7 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
   }
 
   async function handleSend(req, res) {
-    const account = await accountOf(req)
+    const account = await accountOf(req, 'edit')
     const body = await readBody(req, BODY_LIMIT_COMPOSE)
     const now = Date.now()
     const recent = (sendLog.get(account.user_id) || []).filter((t) => now - t < 3_600_000)
@@ -825,6 +871,17 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
 
     const { options, text, quote, recipients } = await buildMail(account, body, { forSend: true })
     const full = { ...options, text: `${text}${quote ? quote.text : ''}` }
+    // Email Log (Settings): who sent what from the mailbox, now that more than one person can work in it.
+    const logBase = {
+      userId: account.caller_id,
+      sourcePath: '/mail',
+      to: [].concat(full.to || []),
+      cc: [].concat(full.cc || []),
+      bcc: [].concat(full.bcc || []),
+      subject: full.subject,
+      attachmentCount: full.attachments.length,
+      attachmentBytes: full.attachments.reduce((sum, a) => sum + (a.content?.length || 0), 0),
+    }
     const transport = nodemailer.createTransport({
       host: account.smtp_host,
       port: Number(account.smtp_port) || 465,
@@ -834,12 +891,14 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
     try {
       await transport.sendMail(full)
     } catch (err) {
+      await logEmail({ ...logBase, status: 'failed', error: safeError(err) })
       throw httpError(400, `Not sent: ${safeError(err)}`)
     } finally {
       transport.close?.()
     }
     recent.push(now)
     sendLog.set(account.user_id, recent)
+    await logEmail({ ...logBase, status: 'sent' })
 
     // After the mail has gone: the Sent copy, the draft, and the "replied" mark. None of these can undo the send,
     // so a failure here is only reported.
@@ -883,12 +942,13 @@ export function createMailApi({ rest, requireFullAccess, readBody, json }) {
     }).catch((err) => {
       notes.push(`The mail was sent, but the mailbox could not be updated afterwards: ${err?.message || 'unknown error'}`)
     })
-    console.log(`[mail] sent user=${account.user_id} recipients=${recipients.length} attachments=${full.attachments.length}`)
+    console.log(`[mail] sent user=${account.caller_id} mailbox=${account.id} recipients=${recipients.length} attachments=${full.attachments.length}`)
     json(res, 200, { ok: true, sent: true, from: account.email, to: recipients, notes })
   }
 
   return {
     routes: {
+      'POST /mail/account': handleAccount,
       'POST /mail/folders': handleFolders,
       'POST /mail/unread': handleUnread,
       'POST /mail/list': handleList,
