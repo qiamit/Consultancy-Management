@@ -1,15 +1,20 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react'
 import { toast } from 'sonner'
 import {
   Archive,
+  CheckCheck,
   ChevronLeft,
+  Circle,
+  CircleCheck,
   FileText,
   Flag,
   Folder,
+  FolderInput,
   Inbox,
   ListFilter,
   Loader2,
   Mail,
+  MailOpen,
   Paperclip,
   Reply,
   RotateCw,
@@ -22,7 +27,16 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { useConfirmDialog } from '@/components/ui/useConfirmDialog'
 import { useIsLaboratoryDirector } from '@/components/lims/LaboratoryDirectorOnly'
 import { useModuleAccessOptional } from '@/features/settings/module-access/ModuleAccessProvider'
@@ -33,7 +47,9 @@ import {
   fetchMailAccess,
   fetchMessage,
   fetchMessages,
+  fetchThread,
   getMailAccount,
+  markAllRead,
   moveMessages,
   setFlags,
   type MailAccount,
@@ -44,10 +60,14 @@ import {
   type MailMessage,
   type MailRole,
   type MailSummary,
+  type MailThreadItem,
 } from './mailApi'
 import { addressLine, displayName, EMAIL_PATTERN, folderLabel, formatListDate, fullAddress, withPrefix } from './mailFormat'
 import { MailCompose, type ComposeInit } from './MailCompose'
 import { MailMessageView, type ReaderAction } from './MailMessageView'
+import { draftBodyHtml, signatureHtml } from './mailHtml'
+import { setLoadPictures, useLoadPictures } from './mailPrefs'
+import { MailRowMenu, type RowAction } from './MailRowMenu'
 import { MailSettingsDialog } from './MailSettingsDialog'
 import { setMailUnread } from './mailUnreadStore'
 import './mail.css'
@@ -55,6 +75,8 @@ import './mail.css'
 const PAGE = 50
 const REFRESH_MS = 60 * 1000
 const SEARCH_DELAY_MS = 350
+// The mail service takes at most 500 mails in one call.
+const BULK_CHUNK = 400
 const COMPACT = '(max-width: 1023px)'
 
 const ROLE_ICON: Record<MailRole, LucideIcon> = { inbox: Inbox, drafts: FileText, sent: Send, archive: Archive, junk: ShieldAlert, trash: Trash2 }
@@ -72,6 +94,18 @@ const paneBtn =
   'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-stone-600 hover:bg-stone-100 hover:text-foreground disabled:opacity-35 disabled:hover:bg-transparent'
 
 type ListResult = { key: string; messages: MailSummary[]; total: number }
+/** A mail an action is for: the open one, or a row of the list (always of the open folder). */
+type Target = { folder: string; uid: number }
+
+/** What can be done to several chosen mails at once. */
+type BulkAction = 'read' | 'unread' | 'flag' | 'archive' | 'junk' | 'notJunk' | 'trash'
+
+const inChunks = async (uids: number[], call: (part: number[]) => Promise<unknown>) => {
+  for (let at = 0; at < uids.length; at += BULK_CHUNK) await call(uids.slice(at, at + BULK_CHUNK))
+}
+
+const rowBtn =
+  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-stone-600 hover:bg-stone-200 hover:text-foreground disabled:opacity-35 disabled:hover:bg-transparent'
 
 /**
  * Email Assistant (owner, 4 Dec 2026): the admin's mailbox as a mail app of its own, laid out like Apple Mail:
@@ -107,6 +141,15 @@ export default function MailPage() {
   const [messageError, setMessageError] = useState('')
   const [compose, setCompose] = useState<{ key: number; init: ComposeInit; contacts: string[] } | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // The chain of replies of the open mail; it arrives a moment after the mail itself.
+  const [thread, setThread] = useState<{ key: string; items: MailThreadItem[] }>({ key: '', items: [] })
+  const [rowMenu, setRowMenu] = useState<{ at: { x: number; y: number }; row: MailSummary; uids: number[] } | null>(null)
+  // Several mails chosen at once (owner, 4 Dec 2026): by the Select button, or Ctrl / Cmd / Shift + click. It
+  // belongs to the list it was made in, so another folder, search or filter starts with nothing chosen.
+  const [picked, setPicked] = useState<{ key: string; on: boolean; uids: number[] }>({ key: '', on: false, uids: [] })
+  const pickAnchor = useRef<number | null>(null)
+  const autoPictures = useLoadPictures()
+  const closeRowMenu = useCallback(() => setRowMenu(null), [])
   const [pane, setPane] = useState<'folders' | 'list' | 'reader'>('list')
 
   const listSeq = useRef(0)
@@ -127,6 +170,9 @@ export default function MailPage() {
   const folder = folders.find((f) => f.path === folderPath) ?? null
   const role: MailRole | '' = folder?.role ?? (folderPath.toUpperCase() === 'INBOX' ? 'inbox' : '')
   const selfEmail = (identity?.email ?? '').toLowerCase()
+  const chosen = picked.key === listKey ? picked.uids.filter((uid) => messages.some((m) => m.uid === uid)) : []
+  const selecting = canEdit && picked.key === listKey && (picked.on || chosen.length > 0)
+  const chosenRows = messages.filter((m) => chosen.includes(m.uid))
 
   const rememberContacts = (list: MailAddress[]) => {
     for (const a of list) {
@@ -267,10 +313,10 @@ export default function MailPage() {
     setCompose({ key: composeSeq.current, init, contacts: [...contacts.current.values()].sort((a, b) => a.localeCompare(b)) })
   }
 
-  const signatureText = () => (identity?.signature ? `\n\n${identity.signature}` : '')
+  const startHtml = () => signatureHtml(identity?.signature)
 
   const composeNew = (to: string[] = []) =>
-    openCompose({ title: 'New Message', to, cc: [], bcc: [], subject: '', text: signatureText() })
+    openCompose({ title: 'New Message', to, cc: [], bcc: [], subject: '', html: startHtml() })
 
   const composeFromDraft = (draft: MailMessage) =>
     openCompose({
@@ -279,11 +325,12 @@ export default function MailPage() {
       cc: draft.cc.map((a) => a.address.toLowerCase()),
       bcc: draft.bcc.map((a) => a.address.toLowerCase()),
       subject: draft.subject === '(No Subject)' ? '' : draft.subject,
-      text: draft.text.replace(/\n+$/, ''),
+      html: draftBodyHtml(draft),
       quote: draft.quote ?? undefined,
       quoteLabel: draft.quote ? 'Saved With This Draft' : undefined,
       kept: draft.attachments.length ? { folder: draft.folder, uid: draft.uid, attachments: draft.attachments } : undefined,
       draftUid: draft.uid,
+      draftFolder: draft.folder,
     })
 
   const composeReply = (mail: MailMessage, mode: 'reply' | 'replyAll' | 'forward') => {
@@ -295,7 +342,7 @@ export default function MailPage() {
         cc: [],
         bcc: [],
         subject: withPrefix('Fwd', mail.subject),
-        text: signatureText(),
+        html: startHtml(),
         quote: { folder: mail.folder, uid: mail.uid, mode: 'forward' },
         quoteLabel,
         kept: mail.attachments.length ? { folder: mail.folder, uid: mail.uid, attachments: mail.attachments } : undefined,
@@ -314,7 +361,7 @@ export default function MailPage() {
       cc,
       bcc: [],
       subject: withPrefix('Re', mail.subject),
-      text: signatureText(),
+      html: startHtml(),
       quote: { folder: mail.folder, uid: mail.uid, mode: 'reply' },
       quoteLabel,
     })
@@ -347,6 +394,12 @@ export default function MailPage() {
       rememberContacts([...opened.from, ...opened.to, ...opened.cc])
       setMessage(opened)
       setMessageState('idle')
+      // The rest of the conversation (earlier mails, my own replies in Sent) follows; the mail does not wait for it.
+      fetchThread(path, row.uid)
+        .then((items) => {
+          if (seq === messageSeq.current) setThread({ key: `${path}|${row.uid}`, items })
+        })
+        .catch(() => undefined)
       // A view-only reader leaves the mail unread for the people who answer it.
       if (!row.seen && canEdit) {
         patchRow(row.uid, { seen: true })
@@ -359,23 +412,29 @@ export default function MailPage() {
     }
   }
 
-  /** Takes the open mail out of the list (it was moved or deleted) and shows the next one. */
-  const removeAndAdvance = (uid: number) => {
-    const index = messages.findIndex((m) => m.uid === uid)
-    const next = index >= 0 ? (messages[index + 1] ?? messages[index - 1] ?? null) : null
-    setResults((prev) => ({ ...prev, messages: prev.messages.filter((m) => m.uid !== uid), total: Math.max(0, prev.total - 1) }))
-    if (next && !compact) void openMessage(next)
+  /** Takes mails out of the list (they were moved or deleted); when one was the open mail, the next one opens. */
+  const removeFromList = (uids: number[]) => {
+    const gone = new Set(uids)
+    const index = selectedUid === null ? -1 : messages.findIndex((m) => m.uid === selectedUid)
+    const next = index >= 0 ? (messages.slice(index + 1).find((m) => !gone.has(m.uid)) ?? messages.slice(0, index).reverse().find((m) => !gone.has(m.uid)) ?? null) : null
+    setResults((prev) => {
+      const left = prev.messages.filter((m) => !gone.has(m.uid))
+      return { ...prev, messages: left, total: Math.max(0, prev.total - (prev.messages.length - left.length)) }
+    })
+    if (selectedUid === null || !gone.has(selectedUid)) return
+    // After one mail the next opens by itself; after a group nothing is opened (and so nothing marked read).
+    if (next && !compact && uids.length === 1) void openMessage(next)
     else {
       closeMessage()
       setPane('list')
     }
   }
 
-  const runRemoval = async (mail: MailMessage, call: () => Promise<unknown>, failed: string) => {
-    const row = messages.find((m) => m.uid === mail.uid)
+  const runRemoval = async (folderOf: string, uids: number[], call: () => Promise<unknown>, failed: string) => {
+    const unread = messages.filter((m) => uids.includes(m.uid) && !m.seen).length
     mutating.current += 1
-    if (row && !row.seen) bumpUnread(mail.folder, -1)
-    removeAndAdvance(mail.uid)
+    if (unread) bumpUnread(folderOf, -unread)
+    removeFromList(uids)
     try {
       await call()
     } catch (err) {
@@ -387,53 +446,191 @@ export default function MailPage() {
     }
   }
 
-  const moveTo = (target: MailFolder) => {
-    if (!message) return
-    const mail = message
-    void runRemoval(mail, () => moveMessages(mail.folder, [mail.uid], { toPath: target.path }), 'The Mail Was Not Moved.')
+  const moveTo = (target: Target, to: MailFolder) => {
+    void runRemoval(target.folder, [target.uid], () => moveMessages(target.folder, [target.uid], { toPath: to.path }), 'The Mail Was Not Moved.')
   }
 
-  const act = async (action: ReaderAction) => {
-    if (!message) return
-    const mail = message
-    if (action === 'reply' || action === 'replyAll' || action === 'forward') {
-      composeReply(mail, action)
-      return
+  const isOpen = (target: Target) => Boolean(message && message.uid === target.uid && message.folder === target.folder)
+
+  const setSeen = async (target: Target, seen: boolean) => {
+    const row = messages.find((m) => m.uid === target.uid)
+    try {
+      await setFlags(target.folder, [target.uid], { seen })
+      patchRow(target.uid, { seen })
+      if (row ? row.seen !== seen : !seen) bumpUnread(target.folder, seen ? -1 : 1)
+      // An open mail that is marked unread closes, or it would be read again at once.
+      if (!seen && isOpen(target)) {
+        closeMessage()
+        setPane('list')
+      }
+    } catch (err) {
+      toast.error(errorText(err, seen ? 'Could Not Mark the Mail as Read.' : 'Could Not Mark the Mail as Unread.'))
     }
-    if (action === 'flag') {
-      const flagged = !mail.flagged
-      setMessage({ ...mail, flagged })
-      patchRow(mail.uid, { flagged })
+  }
+
+  const setFlagged = async (target: Target, flagged: boolean) => {
+    const apply = (value: boolean) => {
+      patchRow(target.uid, { flagged: value })
+      setMessage((prev) => (prev && prev.uid === target.uid && prev.folder === target.folder ? { ...prev, flagged: value } : prev))
+    }
+    apply(flagged)
+    try {
+      await setFlags(target.folder, [target.uid], { flagged })
+    } catch (err) {
+      toast.error(errorText(err, 'The Flag Was Not Changed.'))
+      apply(!flagged)
+    }
+  }
+
+  /** One action on one mail: the reader's toolbar, a row's quick buttons, or its right-click menu. */
+  const actOn = async (target: Target & { flagged: boolean }, action: RowAction) => {
+    if (action === 'reply' || action === 'replyAll' || action === 'forward') {
+      if (message && isOpen(target)) {
+        composeReply(message, action)
+        return
+      }
       try {
-        await setFlags(mail.folder, [mail.uid], { flagged })
+        // Not opened for reading, so it stays unread until it is.
+        composeReply(await fetchMessage(target.folder, target.uid, false), action)
       } catch (err) {
-        toast.error(errorText(err, 'The Flag Was Not Changed.'))
-        patchRow(mail.uid, { flagged: !flagged })
-        setMessage((prev) => (prev && prev.uid === mail.uid ? { ...prev, flagged: !flagged } : prev))
+        toast.error(errorText(err, 'Could Not Open the Mail.'))
       }
       return
     }
-    if (action === 'unread') {
-      const row = messages.find((m) => m.uid === mail.uid)
+    if (action === 'flag') return setFlagged(target, !target.flagged)
+    if (action === 'unread' || action === 'read') return setSeen(target, action === 'read')
+    if (action === 'trash') {
+      const permanent = role === 'trash' || role === 'junk'
+      if (permanent && !(await confirm('Delete this mail for good? It cannot be brought back.', { title: 'Delete Mail', confirmLabel: 'Delete' }))) return
+      void runRemoval(target.folder, [target.uid], () => deleteMessages(target.folder, [target.uid]), 'The Mail Was Not Deleted.')
+      return
+    }
+    const toRole: MailRole = action === 'archive' ? 'archive' : action === 'junk' ? 'junk' : 'inbox'
+    void runRemoval(target.folder, [target.uid], () => moveMessages(target.folder, [target.uid], { toRole }), 'The Mail Was Not Moved.')
+  }
+
+  const act = (action: ReaderAction) => {
+    if (message) void actOn({ folder: message.folder, uid: message.uid, flagged: message.flagged }, action)
+  }
+
+  const actOnRow = (row: MailSummary, action: RowAction) => void actOn({ folder: folderPath, uid: row.uid, flagged: row.flagged }, action)
+
+  const setChosen = (uids: number[], on = true) => setPicked({ key: listKey, on, uids })
+
+  const stopSelecting = () => {
+    pickAnchor.current = null
+    setPicked({ key: '', on: false, uids: [] })
+  }
+
+  const toggleChosen = (uid: number) => {
+    pickAnchor.current = uid
+    setChosen(chosen.includes(uid) ? chosen.filter((u) => u !== uid) : [...chosen, uid], picked.key === listKey && picked.on)
+  }
+
+  /** A click on a mail: it opens, or (with Ctrl / Cmd / Shift, or while selecting) it is chosen. */
+  const onRowClick = (event: MouseEvent, row: MailSummary) => {
+    if (!canEdit) {
+      void openMessage(row)
+      return
+    }
+    const from = pickAnchor.current ?? (role === 'drafts' ? null : selectedUid)
+    if (event.shiftKey && from !== null && from !== row.uid) {
+      const a = messages.findIndex((m) => m.uid === from)
+      const b = messages.findIndex((m) => m.uid === row.uid)
+      if (a >= 0 && b >= 0) {
+        const range = messages.slice(Math.min(a, b), Math.max(a, b) + 1).map((m) => m.uid)
+        setChosen([...new Set([...chosen, ...range])], picked.key === listKey && picked.on)
+        return
+      }
+    }
+    if (event.metaKey || event.ctrlKey) {
+      // The first Ctrl / Cmd click keeps the open mail in the group, as Apple Mail does.
+      if (!chosen.length && selectedUid !== null && selectedUid !== row.uid && role !== 'drafts') {
+        pickAnchor.current = row.uid
+        setChosen([selectedUid, row.uid], false)
+      } else toggleChosen(row.uid)
+      return
+    }
+    if (selecting) {
+      toggleChosen(row.uid)
+      return
+    }
+    pickAnchor.current = row.uid
+    void openMessage(row)
+  }
+
+  /** One action on every chosen mail. Marks and flags keep the group chosen; a move or a delete ends it. */
+  const actOnMany = async (uids: number[], action: BulkAction | { moveTo: MailFolder }) => {
+    if (!uids.length) return
+    const path = folderPath
+    const rows = messages.filter((m) => uids.includes(m.uid))
+    const many = uids.length > 1
+    if (action === 'read' || action === 'unread') {
+      const seen = action === 'read'
       try {
-        await setFlags(mail.folder, [mail.uid], { seen: false })
-        patchRow(mail.uid, { seen: false })
-        if (!row || row.seen) bumpUnread(mail.folder, 1)
-        closeMessage()
-        setPane('list')
+        await inChunks(uids, (part) => setFlags(path, part, { seen }))
+        const changed = rows.filter((m) => m.seen !== seen).length
+        setResults((prev) => ({ ...prev, messages: prev.messages.map((m) => (uids.includes(m.uid) ? { ...m, seen } : m)) }))
+        if (changed) bumpUnread(path, seen ? -changed : changed)
+        if (!seen && message && message.folder === path && uids.includes(message.uid)) {
+          closeMessage()
+          setPane('list')
+        }
       } catch (err) {
-        toast.error(errorText(err, 'Could Not Mark the Mail as Unread.'))
+        toast.error(errorText(err, seen ? 'Could Not Mark the Mails as Read.' : 'Could Not Mark the Mails as Unread.'))
+        void loadList({ folder: path, search, filter }, true)
+      }
+      return
+    }
+    if (action === 'flag') {
+      // A group that is flagged all through loses its flags; otherwise every mail of it gets one.
+      const flagged = !rows.every((m) => m.flagged)
+      try {
+        await inChunks(uids, (part) => setFlags(path, part, { flagged }))
+        setResults((prev) => ({ ...prev, messages: prev.messages.map((m) => (uids.includes(m.uid) ? { ...m, flagged } : m)) }))
+        setMessage((prev) => (prev && prev.folder === path && uids.includes(prev.uid) ? { ...prev, flagged } : prev))
+      } catch (err) {
+        toast.error(errorText(err, 'The Flags Were Not Changed.'))
+        void loadList({ folder: path, search, filter }, true)
       }
       return
     }
     if (action === 'trash') {
-      const permanent = role === 'trash' || role === 'junk'
-      if (permanent && !(await confirm('Delete this mail for good? It cannot be brought back.', { title: 'Delete Mail', confirmLabel: 'Delete' }))) return
-      void runRemoval(mail, () => deleteMessages(mail.folder, [mail.uid]), 'The Mail Was Not Deleted.')
+      const permanent = role === 'trash' || role === 'junk' || role === 'drafts'
+      const what = role === 'drafts' ? (many ? `these ${uids.length} drafts` : 'this draft') : many ? `these ${uids.length} mails` : 'this mail'
+      if (permanent && !(await confirm(`Delete ${what} for good? ${many ? 'They' : 'It'} cannot be brought back.`, { title: many ? 'Delete Mails' : 'Delete Mail', confirmLabel: 'Delete' }))) return
+      stopSelecting()
+      void runRemoval(path, uids, () => inChunks(uids, (part) => deleteMessages(path, part)), many ? 'The Mails Were Not Deleted.' : 'The Mail Was Not Deleted.')
       return
     }
-    const toRole: MailRole = action === 'archive' ? 'archive' : action === 'junk' ? 'junk' : 'inbox'
-    void runRemoval(mail, () => moveMessages(mail.folder, [mail.uid], { toRole }), 'The Mail Was Not Moved.')
+    const target = typeof action === 'object' ? { toPath: action.moveTo.path } : { toRole: (action === 'archive' ? 'archive' : action === 'junk' ? 'junk' : 'inbox') as MailRole }
+    stopSelecting()
+    void runRemoval(path, uids, () => inChunks(uids, (part) => moveMessages(path, part, target)), many ? 'The Mails Were Not Moved.' : 'The Mail Was Not Moved.')
+  }
+
+  const openRowMenu = (event: MouseEvent, row: MailSummary) => {
+    if (!canEdit || role === 'drafts') return
+    event.preventDefault()
+    // On one of several chosen mails the menu is for all of them; on any other mail it is for that mail alone.
+    const group = chosen.length > 1 && chosen.includes(row.uid) ? chosen : [row.uid]
+    if (group.length === 1 && chosen.length) stopSelecting()
+    setRowMenu({ at: { x: event.clientX, y: event.clientY }, row, uids: group })
+  }
+
+  const markFolderRead = async () => {
+    const path = folderPath
+    if (!(await confirm(`Mark every mail in ${folder ? folderLabel(folder) : 'this mailbox'} as read?`, { title: 'Mark All as Read', confirmLabel: 'Mark All as Read' }))) return
+    mutating.current += 1
+    try {
+      await markAllRead(path)
+      setResults((prev) => ({ ...prev, messages: prev.messages.map((m) => ({ ...m, seen: true })) }))
+      setFolders((prev) => prev.map((f) => (f.path === path ? { ...f, unread: 0 } : f)))
+    } catch (err) {
+      toast.error(errorText(err, 'The Mails Were Not Marked as Read.'))
+    } finally {
+      mutating.current -= 1
+      void loadFolders()
+    }
   }
 
   const deleteDraft = async (row: MailSummary) => {
@@ -496,6 +693,26 @@ export default function MailPage() {
   }
 
   const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape' && selecting) {
+      event.preventDefault()
+      stopSelecting()
+      return
+    }
+    if ((event.key === 'a' || event.key === 'A') && (event.metaKey || event.ctrlKey) && canEdit && messages.length) {
+      event.preventDefault()
+      setChosen(messages.map((m) => m.uid))
+      return
+    }
+    if ((event.key === 'Delete' || event.key === 'Backspace') && chosen.length) {
+      event.preventDefault()
+      void actOnMany(chosen, 'trash')
+      return
+    }
+    if ((event.key === 'Delete' || event.key === 'Backspace') && canEdit && message && role !== 'drafts') {
+      event.preventDefault()
+      act('trash')
+      return
+    }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     const index = messages.findIndex((m) => m.uid === selectedUid)
     const next = messages[event.key === 'ArrowDown' ? index + 1 : index - 1]
@@ -647,7 +864,7 @@ export default function MailPage() {
               </div>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button type="button" className={cn(paneBtn, filter !== 'all' && 'bg-amber-600 text-white hover:bg-amber-600 hover:text-white')} title={`Filter: ${FILTER_LABEL[filter]}`} aria-label="Filter">
+                  <button type="button" className={cn(paneBtn, filter !== 'all' && 'bg-amber-600 text-white hover:bg-amber-600 hover:text-white')} title={`Filter and Options (Showing: ${FILTER_LABEL[filter]})`} aria-label="Filter and Options">
                     <ListFilter size={16} aria-hidden />
                   </button>
                 </DropdownMenuTrigger>
@@ -659,8 +876,30 @@ export default function MailPage() {
                       </DropdownMenuRadioItem>
                     ))}
                   </DropdownMenuRadioGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuCheckboxItem checked={autoPictures} onCheckedChange={(checked) => setLoadPictures(Boolean(checked))}>
+                    Load Pictures in Mails
+                  </DropdownMenuCheckboxItem>
+                  {canEdit && role !== 'drafts' ? (
+                    <DropdownMenuItem inset disabled={!folder || folder.unread === 0} onSelect={() => void markFolderRead()}>
+                      Mark All as Read
+                    </DropdownMenuItem>
+                  ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
+              {canEdit ? (
+                <button
+                  type="button"
+                  className={cn(paneBtn, selecting && 'bg-amber-600 text-white hover:bg-amber-600 hover:text-white')}
+                  title={selecting ? 'Stop Selecting' : 'Select Mails'}
+                  aria-label={selecting ? 'Stop Selecting' : 'Select Mails'}
+                  aria-pressed={selecting}
+                  disabled={!messages.length}
+                  onClick={() => (selecting ? stopSelecting() : setChosen([]))}
+                >
+                  <CircleCheck size={16} aria-hidden />
+                </button>
+              ) : null}
               <button type="button" className={paneBtn} title="Get New Mail" aria-label="Get New Mail" disabled={refreshing} onClick={() => void refreshNow()}>
                 <RotateCw size={16} className={refreshing ? 'animate-spin' : undefined} aria-hidden />
               </button>
@@ -670,21 +909,87 @@ export default function MailPage() {
                 </button>
               ) : null}
             </div>
-            <div className="relative mt-1.5 text-muted-foreground">
-              <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2" aria-hidden />
-              <input
-                value={searchText}
-                aria-label="Search This Mailbox"
-                placeholder="Search"
-                className="h-8 w-full rounded-lg border-0 bg-stone-100 pl-8 pr-8 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-amber-500"
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-              {searchText ? (
-                <button type="button" className="absolute right-2 top-1/2 z-10 -translate-y-1/2 hover:text-foreground" aria-label="Clear Search" onClick={() => setSearchText('')}>
-                  <X size={14} />
+            {selecting ? (
+              <div className="mt-1.5 flex h-8 items-center gap-0.5 rounded-lg bg-stone-100 pl-2.5 pr-1">
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{chosen.length} Selected</span>
+                <button
+                  type="button"
+                  className={rowBtn}
+                  title={chosen.length === messages.length ? 'Select None' : 'Select All'}
+                  aria-label={chosen.length === messages.length ? 'Select None' : 'Select All'}
+                  onClick={() => setChosen(chosen.length === messages.length ? [] : messages.map((m) => m.uid))}
+                >
+                  <CheckCheck size={15} aria-hidden />
                 </button>
-              ) : null}
-            </div>
+                {role === 'drafts' ? null : (
+                  <>
+                    <button
+                      type="button"
+                      className={rowBtn}
+                      disabled={!chosen.length}
+                      title={chosenRows.some((m) => !m.seen) ? 'Mark as Read' : 'Mark as Unread'}
+                      aria-label={chosenRows.some((m) => !m.seen) ? 'Mark as Read' : 'Mark as Unread'}
+                      onClick={() => void actOnMany(chosen, chosenRows.some((m) => !m.seen) ? 'read' : 'unread')}
+                    >
+                      {chosenRows.some((m) => !m.seen) ? <MailOpen size={15} aria-hidden /> : <Mail size={15} aria-hidden />}
+                    </button>
+                    <button type="button" className={rowBtn} disabled={!chosen.length} title="Flag" aria-label="Flag" onClick={() => void actOnMany(chosen, 'flag')}>
+                      <Flag size={15} aria-hidden />
+                    </button>
+                    {role === 'archive' ? null : (
+                      <button type="button" className={rowBtn} disabled={!chosen.length} title="Archive" aria-label="Archive" onClick={() => void actOnMany(chosen, 'archive')}>
+                        <Archive size={15} aria-hidden />
+                      </button>
+                    )}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button type="button" className={rowBtn} disabled={!chosen.length} title="Move to a Folder" aria-label="Move to a Folder">
+                          <FolderInput size={15} aria-hidden />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="max-h-72 overflow-y-auto">
+                        {folders
+                          .filter((f) => f.path !== folderPath && f.role !== 'drafts' && f.role !== 'trash')
+                          .map((f) => (
+                            <DropdownMenuItem key={f.path} data-keep-case={f.role ? undefined : true} onSelect={() => void actOnMany(chosen, { moveTo: f })}>
+                              <span style={{ paddingLeft: `${(f.role ? 0 : f.depth) * 0.9}rem` }}>{folderLabel(f)}</span>
+                            </DropdownMenuItem>
+                          ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className={cn(rowBtn, 'hover:bg-red-100 hover:text-red-700')}
+                  disabled={!chosen.length}
+                  title={role === 'trash' || role === 'junk' || role === 'drafts' ? 'Delete for Good' : 'Move to Trash'}
+                  aria-label="Delete"
+                  onClick={() => void actOnMany(chosen, 'trash')}
+                >
+                  <Trash2 size={15} aria-hidden />
+                </button>
+                <button type="button" className="ml-1 h-6 shrink-0 rounded px-1.5 text-sm font-semibold text-amber-700 hover:bg-stone-200" onClick={stopSelecting}>
+                  Done
+                </button>
+              </div>
+            ) : (
+              <div className="relative mt-1.5 text-muted-foreground">
+                <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2" aria-hidden />
+                <input
+                  value={searchText}
+                  aria-label="Search This Mailbox"
+                  placeholder="Search"
+                  className="h-8 w-full rounded-lg border-0 bg-stone-100 pl-8 pr-8 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-amber-500"
+                  onChange={(e) => setSearchText(e.target.value)}
+                />
+                {searchText ? (
+                  <button type="button" className="absolute right-2 top-1/2 z-10 -translate-y-1/2 hover:text-foreground" aria-label="Clear Search" onClick={() => setSearchText('')}>
+                    <X size={14} />
+                  </button>
+                ) : null}
+              </div>
+            )}
           </div>
 
           <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto" onKeyDown={onListKeyDown}>
@@ -711,11 +1016,25 @@ export default function MailPage() {
             ) : (
               <>
                 {messages.map((row) => {
-                  const active = row.uid === selectedUid
+                  const isChosen = chosen.includes(row.uid)
+                  // While mails are being chosen, the chosen ones stand out, not the open one.
+                  const active = row.uid === selectedUid && !selecting
                   const who = fromSelf ? addressLine(row.to) || '(No Recipient)' : displayName(row.from)
                   return (
-                    <div key={row.uid} className={cn('group relative border-b border-stone-200', active ? 'bg-amber-600 text-white' : 'hover:bg-stone-50')}>
-                      <button type="button" data-uid={row.uid} data-keep-case className="flex w-full gap-1.5 py-2 pl-2 pr-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-500" onClick={() => void openMessage(row)}>
+                    <div key={row.uid} className={cn('group relative border-b border-stone-200', active ? 'bg-amber-600 text-white' : isChosen ? 'bg-amber-100' : 'hover:bg-stone-50')} onContextMenu={(e) => openRowMenu(e, row)}>
+                      <button
+                        type="button"
+                        data-uid={row.uid}
+                        data-keep-case
+                        aria-pressed={selecting ? isChosen : undefined}
+                        className="flex w-full gap-1.5 py-2 pl-2 pr-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-500"
+                        onClick={(e) => onRowClick(e, row)}
+                      >
+                        {selecting ? (
+                          <span className="flex shrink-0 pt-0.5" aria-hidden>
+                            {isChosen ? <CircleCheck size={18} className="fill-amber-600 text-white" /> : <Circle size={18} className="text-stone-400" />}
+                          </span>
+                        ) : null}
                         <span className="flex w-3.5 shrink-0 justify-center pt-1.5" aria-hidden>
                           {!row.seen && !row.draft ? (
                             <span className={cn('h-2.5 w-2.5 rounded-full', active ? 'bg-white' : 'bg-amber-600')} />
@@ -736,7 +1055,29 @@ export default function MailPage() {
                           <span className={cn('line-clamp-2 text-[13px] leading-snug', active ? 'text-white/85' : 'text-muted-foreground')}>{row.preview || ' '}</span>
                         </span>
                       </button>
-                      {role === 'drafts' && canEdit ? (
+                      {canEdit && role !== 'drafts' && !selecting ? (
+                        // Quick actions, over the date while the pointer is on the mail.
+                        <div className="absolute right-1.5 top-1 hidden items-center gap-0.5 rounded-md border border-stone-200 bg-card p-0.5 shadow-sm group-hover:flex">
+                          <button type="button" className={rowBtn} title="Reply" aria-label="Reply" onClick={() => actOnRow(row, 'reply')}>
+                            <Reply size={14} aria-hidden />
+                          </button>
+                          {role === 'archive' ? null : (
+                            <button type="button" className={rowBtn} title="Archive" aria-label="Archive" onClick={() => actOnRow(row, 'archive')}>
+                              <Archive size={14} aria-hidden />
+                            </button>
+                          )}
+                          <button type="button" className={rowBtn} title={row.flagged ? 'Remove Flag' : 'Flag'} aria-label={row.flagged ? 'Remove Flag' : 'Flag'} onClick={() => actOnRow(row, 'flag')}>
+                            <Flag size={14} className={row.flagged ? 'fill-orange-500 text-orange-500' : undefined} aria-hidden />
+                          </button>
+                          <button type="button" className={rowBtn} title={row.seen ? 'Mark as Unread' : 'Mark as Read'} aria-label={row.seen ? 'Mark as Unread' : 'Mark as Read'} onClick={() => actOnRow(row, row.seen ? 'unread' : 'read')}>
+                            {row.seen ? <Mail size={14} aria-hidden /> : <MailOpen size={14} aria-hidden />}
+                          </button>
+                          <button type="button" className={cn(rowBtn, 'hover:bg-red-100 hover:text-red-700')} title={role === 'trash' || role === 'junk' ? 'Delete for Good' : 'Move to Trash'} aria-label="Delete" onClick={() => actOnRow(row, 'trash')}>
+                            <Trash2 size={14} aria-hidden />
+                          </button>
+                        </div>
+                      ) : null}
+                      {role === 'drafts' && canEdit && !selecting ? (
                         <button
                           type="button"
                           className="absolute bottom-1.5 right-2 hidden h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-red-50 hover:text-red-700 group-hover:flex"
@@ -764,6 +1105,7 @@ export default function MailPage() {
       {showReader ? (
         <MailMessageView
           message={message}
+          thread={message && thread.key === `${message.folder}|${message.uid}` ? thread.items : []}
           loading={messageState === 'loading'}
           error={messageState === 'error' ? messageError : ''}
           folderRole={role}
@@ -775,10 +1117,39 @@ export default function MailPage() {
             setPane('list')
           }}
           onAction={(action) => void act(action)}
-          onMove={moveTo}
+          onMove={(to) => {
+            if (message) moveTo({ folder: message.folder, uid: message.uid }, to)
+          }}
+          onReplyTo={(mail, mode) => composeReply(mail, mode)}
+          onThreadSeen={(item) => {
+            // A view-only reader does not mark mail read (the mail service leaves it unread too).
+            if (!canEdit) return
+            setThread((prev) => ({ ...prev, items: prev.items.map((t) => (t.folder === item.folder && t.uid === item.uid ? { ...t, seen: true } : t)) }))
+            if (item.folder === folderPath) patchRow(item.uid, { seen: true })
+            bumpUnread(item.folder, -1)
+          }}
           onComposeTo={(address) => {
             if (canEdit) composeNew([address.toLowerCase()])
           }}
+        />
+      ) : null}
+      {rowMenu ? (
+        <MailRowMenu
+          at={rowMenu.at}
+          row={messages.find((m) => m.uid === rowMenu.row.uid) ?? rowMenu.row}
+          group={rowMenu.uids.length > 1 ? messages.filter((m) => rowMenu.uids.includes(m.uid)) : undefined}
+          folderRole={role}
+          folderPath={folderPath}
+          folders={folders}
+          onAction={(action) => {
+            if (rowMenu.uids.length === 1) actOnRow(rowMenu.row, action)
+            else if (action !== 'reply' && action !== 'replyAll' && action !== 'forward') void actOnMany(rowMenu.uids, action)
+          }}
+          onMove={(to) => {
+            if (rowMenu.uids.length === 1) moveTo({ folder: folderPath, uid: rowMenu.row.uid }, to)
+            else void actOnMany(rowMenu.uids, { moveTo: to })
+          }}
+          onClose={closeRowMenu}
         />
       ) : null}
       {dialogs}

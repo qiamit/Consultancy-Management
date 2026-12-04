@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   Archive,
   ChevronLeft,
+  ChevronUp,
   Download,
   FileText,
   Flag,
@@ -23,11 +24,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { FileViewer } from '@/features/file-view/FileViewPage'
 import { cn } from '@/lib/utils'
-import { fetchAttachment, type MailAttachment, type MailFolder, type MailMessage, type MailRole } from './mailApi'
-import { addressLine, avatarColour, canPreview, displayName, folderLabel, formatFullDate, formatSize, fullAddress, hasRemoteContent, initials, linkParts, viewerName } from './mailFormat'
+import { fetchAttachment, fetchMessage, type MailAttachment, type MailFolder, type MailMessage, type MailRole, type MailThreadItem } from './mailApi'
+import { addressLine, avatarColour, canPreview, displayName, folderLabel, formatFullDate, formatListDate, formatSize, fullAddress, hasRemoteContent, initials, linkParts, ROLE_LABEL, viewerName } from './mailFormat'
 import { MailHtmlFrame } from './MailHtmlFrame'
+import { setLoadPictures, useLoadPictures } from './mailPrefs'
 
 export type ReaderAction = 'reply' | 'replyAll' | 'forward' | 'archive' | 'trash' | 'junk' | 'notJunk' | 'flag' | 'unread'
+
+const smallBtn = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-stone-600 hover:bg-stone-100 hover:text-foreground'
 
 const iconBtn =
   'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-stone-600 hover:bg-stone-100 hover:text-foreground disabled:opacity-35 disabled:hover:bg-transparent'
@@ -103,8 +107,240 @@ function AttachmentChip({ message, attachment }: { message: MailMessage; attachm
   )
 }
 
+type ReplyMode = 'reply' | 'replyAll' | 'forward'
+
+/** One mail, read: who and when, its files, and its content (the mail's own HTML only inside the safe frame). */
+function MailContent({
+  mail,
+  onComposeTo,
+  tools,
+}: {
+  mail: MailMessage
+  onComposeTo: (address: string) => void
+  /** Buttons at the right of the sender's line (a conversation's own reply buttons). */
+  tools?: React.ReactNode
+}) {
+  // Pictures from the internet show by themselves unless this browser was told to ask (the list's options).
+  const autoPictures = useLoadPictures()
+  const [remote, setRemote] = useState(false)
+  const [showDetails, setShowDetails] = useState(false)
+  const loadRemote = autoPictures || remote
+  const sender = mail.from[0]
+
+  return (
+    <>
+      <header className="border-b border-stone-200 px-4 py-3">
+        <div className="flex items-start gap-3">
+          <span
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white"
+            style={{ backgroundColor: avatarColour(sender) }}
+            aria-hidden
+          >
+            {initials(sender)}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <p className="min-w-0 flex-1 truncate text-[15px] font-semibold text-foreground" title={sender ? fullAddress(sender) : undefined}>
+                {displayName(sender)}
+              </p>
+              <time className="shrink-0 text-xs text-muted-foreground">{formatFullDate(mail.date)}</time>
+              {tools}
+            </div>
+            <p className="break-words text-sm font-medium text-foreground">{mail.subject}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              <span className="mr-1">To:</span>
+              <span className="text-foreground/80">{addressLine(mail.to) || '—'}</span>
+              {mail.cc.length ? (
+                <>
+                  <span className="mx-1">Cc:</span>
+                  <span className="text-foreground/80">{addressLine(mail.cc)}</span>
+                </>
+              ) : null}
+              <button type="button" className="ml-2 text-amber-700 hover:underline" onClick={() => setShowDetails((v) => !v)}>
+                {showDetails ? 'Hide Details' : 'Details'}
+              </button>
+            </p>
+            {showDetails ? (
+              <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs text-foreground/80">
+                <dt className="text-muted-foreground">From:</dt>
+                <dd className="break-all">{mail.from.map(fullAddress).join(', ') || '—'}</dd>
+                <dt className="text-muted-foreground">To:</dt>
+                <dd className="break-all">{mail.to.map(fullAddress).join(', ') || '—'}</dd>
+                {mail.cc.length ? (
+                  <>
+                    <dt className="text-muted-foreground">Cc:</dt>
+                    <dd className="break-all">{mail.cc.map(fullAddress).join(', ')}</dd>
+                  </>
+                ) : null}
+                {mail.bcc.length ? (
+                  <>
+                    <dt className="text-muted-foreground">Bcc:</dt>
+                    <dd className="break-all">{mail.bcc.map(fullAddress).join(', ')}</dd>
+                  </>
+                ) : null}
+                {mail.replyTo.length ? (
+                  <>
+                    <dt className="text-muted-foreground">Reply-To:</dt>
+                    <dd className="break-all">{mail.replyTo.map(fullAddress).join(', ')}</dd>
+                  </>
+                ) : null}
+              </dl>
+            ) : null}
+          </div>
+        </div>
+        {mail.attachments.length ? (
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {mail.attachments.map((a) => (
+              <AttachmentChip key={a.index} message={mail} attachment={a} />
+            ))}
+          </div>
+        ) : null}
+      </header>
+
+      {mail.html && !loadRemote && hasRemoteContent(mail.html) ? (
+        <div className="flex items-center gap-3 border-b border-stone-200 bg-stone-50 px-4 py-1.5 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1">Pictures From the Internet Are Not Shown.</span>
+          <button type="button" className="shrink-0 font-medium text-amber-700 hover:underline" onClick={() => setRemote(true)}>
+            Load Pictures
+          </button>
+          <button type="button" className="shrink-0 font-medium text-amber-700 hover:underline" onClick={() => setLoadPictures(true)}>
+            Always Load
+          </button>
+        </div>
+      ) : null}
+      {mail.htmlDropped ? (
+        <p className="border-b border-stone-200 bg-stone-50 px-4 py-1.5 text-xs text-muted-foreground">This Mail Is Very Large; Its Plain Text Is Shown.</p>
+      ) : null}
+
+      {mail.html ? (
+        <MailHtmlFrame html={mail.html} loadRemote={loadRemote} onMailto={onComposeTo} />
+      ) : (
+        <div className="whitespace-pre-wrap break-words px-4 py-3.5 text-sm leading-relaxed text-foreground">
+          {linkParts(mail.text || '').map((part, index) =>
+            part.href ? (
+              <a
+                key={index}
+                href={part.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-amber-700 underline"
+                onClick={(e) => {
+                  if (!part.href?.startsWith('mailto:')) return
+                  e.preventDefault()
+                  onComposeTo(part.text)
+                }}
+              >
+                {part.text}
+              </a>
+            ) : (
+              part.text
+            ),
+          )}
+          {!mail.text ? <span className="text-muted-foreground">This Mail Has No Text.</span> : null}
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
+ * One mail of a conversation. The mail opened from the list is always shown in full; the others are one line each
+ * until they are clicked, and are only then asked from the mailbox.
+ */
+function ConversationCard({
+  item,
+  opened,
+  canEdit,
+  onComposeTo,
+  onReplyTo,
+  onSeen,
+}: {
+  item: MailThreadItem
+  /** Set for the mail that was opened from the list. */
+  opened: MailMessage | null
+  canEdit: boolean
+  onComposeTo: (address: string) => void
+  onReplyTo: (mail: MailMessage, mode: ReplyMode) => void
+  onSeen: (item: MailThreadItem) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [loaded, setLoaded] = useState<MailMessage | null>(null)
+  const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle')
+  const [failure, setFailure] = useState('')
+  const mail = opened ?? loaded
+  const shown = Boolean(opened) || open
+
+  const expand = async () => {
+    setOpen(true)
+    if (mail || state === 'loading') return
+    setState('loading')
+    try {
+      const found = await fetchMessage(item.folder, item.uid)
+      setLoaded(found)
+      setState('idle')
+      if (!item.seen) onSeen(item)
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : 'Could Not Open the Mail.')
+      setState('error')
+    }
+  }
+
+  if (!shown || !mail) {
+    const fromMe = item.folderRole === 'sent'
+    return (
+      <div className="border-b border-stone-200">
+        <button type="button" data-keep-case className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-stone-50" onClick={() => void expand()}>
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white" style={{ backgroundColor: avatarColour(item.from) }} aria-hidden>
+            {initials(item.from)}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-baseline gap-2">
+              <span className={cn('min-w-0 truncate text-sm', item.seen ? 'font-medium' : 'font-bold')}>{displayName(item.from)}</span>
+              {fromMe ? <span className="shrink-0 rounded bg-stone-100 px-1.5 text-[10px] font-medium text-muted-foreground">{ROLE_LABEL.sent}</span> : null}
+              {item.hasAttachments ? <Paperclip size={12} className="shrink-0 text-muted-foreground" aria-label="Has Attachments" /> : null}
+              <span className="ml-auto shrink-0 text-xs text-muted-foreground">{formatListDate(item.date)}</span>
+            </span>
+            <span className="block truncate text-[13px] text-muted-foreground">{state === 'error' ? failure : item.preview || ' '}</span>
+          </span>
+          {state === 'loading' ? <Loader2 size={15} className="shrink-0 animate-spin text-muted-foreground" aria-hidden /> : null}
+        </button>
+      </div>
+    )
+  }
+
+  const tools = (
+    <span className="flex shrink-0 items-center">
+      {canEdit ? (
+        <>
+          <button type="button" className={smallBtn} title="Reply to This Mail" aria-label="Reply to This Mail" onClick={() => onReplyTo(mail, 'reply')}>
+            <Reply size={15} aria-hidden />
+          </button>
+          <button type="button" className={smallBtn} title="Reply All to This Mail" aria-label="Reply All to This Mail" onClick={() => onReplyTo(mail, 'replyAll')}>
+            <ReplyAll size={15} aria-hidden />
+          </button>
+          <button type="button" className={smallBtn} title="Forward This Mail" aria-label="Forward This Mail" onClick={() => onReplyTo(mail, 'forward')}>
+            <Forward size={15} aria-hidden />
+          </button>
+        </>
+      ) : null}
+      {opened ? null : (
+        <button type="button" className={smallBtn} title="Collapse" aria-label="Collapse" onClick={() => setOpen(false)}>
+          <ChevronUp size={15} aria-hidden />
+        </button>
+      )}
+    </span>
+  )
+
+  return (
+    <article data-opened={opened ? 'true' : undefined} className={cn('border-b-4 border-stone-100', opened && 'border-l-2 border-l-amber-500')}>
+      <MailContent mail={mail} onComposeTo={onComposeTo} tools={tools} />
+    </article>
+  )
+}
+
 export function MailMessageView({
   message,
+  thread,
   loading,
   error,
   folderRole,
@@ -115,8 +351,12 @@ export function MailMessageView({
   onAction,
   onMove,
   onComposeTo,
+  onReplyTo,
+  onThreadSeen,
 }: {
   message: MailMessage | null
+  /** The conversation the open mail belongs to, oldest first; empty or one mail when it stands alone. */
+  thread: MailThreadItem[]
   loading: boolean
   error: string
   folderRole: MailRole | ''
@@ -128,14 +368,23 @@ export function MailMessageView({
   onAction: (action: ReaderAction) => void
   onMove: (folder: MailFolder) => void
   onComposeTo: (address: string) => void
+  onReplyTo: (mail: MailMessage, mode: ReplyMode) => void
+  onThreadSeen: (item: MailThreadItem) => void
 }) {
-  // Pictures from the internet are asked for mail by mail.
-  const [remoteFor, setRemoteFor] = useState<string | null>(null)
-  const [showDetails, setShowDetails] = useState(false)
-  const key = message ? `${message.folder}|${message.uid}` : ''
-  const loadRemote = remoteFor === key
   const has = Boolean(message)
-  const sender = message?.from[0]
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const key = message ? `${message.folder}|${message.uid}` : ''
+  // Newest on top, as Apple Mail shows a conversation.
+  const chain = useMemo(() => {
+    if (!message || thread.length < 2 || !thread.some((t) => t.folder === message.folder && t.uid === message.uid)) return []
+    return [...thread].reverse()
+  }, [message, thread])
+
+  // The chain arrives a moment after the mail itself; the mail that was opened stays in view.
+  useEffect(() => {
+    if (chain.length < 2) return
+    scrollRef.current?.querySelector('[data-opened="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [key, chain.length])
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-card" aria-label="Message">
@@ -214,112 +463,30 @@ export function MailMessageView({
           <p className="text-lg font-medium">No Message Selected</p>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <header className="border-b border-stone-200 px-4 py-3">
-            <div className="flex items-start gap-3">
-              <span
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white"
-                style={{ backgroundColor: avatarColour(sender) }}
-                aria-hidden
-              >
-                {initials(sender)}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
-                  <p className="min-w-0 flex-1 truncate text-[15px] font-semibold text-foreground" title={sender ? fullAddress(sender) : undefined}>
-                    {displayName(sender)}
-                  </p>
-                  <time className="shrink-0 text-xs text-muted-foreground">{formatFullDate(message.date)}</time>
-                </div>
-                <p className="break-words text-sm font-medium text-foreground">{message.subject}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  <span className="mr-1">To:</span>
-                  <span className="text-foreground/80">{addressLine(message.to) || '—'}</span>
-                  {message.cc.length ? (
-                    <>
-                      <span className="mx-1">Cc:</span>
-                      <span className="text-foreground/80">{addressLine(message.cc)}</span>
-                    </>
-                  ) : null}
-                  <button type="button" className="ml-2 text-amber-700 hover:underline" onClick={() => setShowDetails((v) => !v)}>
-                    {showDetails ? 'Hide Details' : 'Details'}
-                  </button>
-                </p>
-                {showDetails ? (
-                  <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs text-foreground/80">
-                    <dt className="text-muted-foreground">From:</dt>
-                    <dd className="break-all">{message.from.map(fullAddress).join(', ') || '—'}</dd>
-                    <dt className="text-muted-foreground">To:</dt>
-                    <dd className="break-all">{message.to.map(fullAddress).join(', ') || '—'}</dd>
-                    {message.cc.length ? (
-                      <>
-                        <dt className="text-muted-foreground">Cc:</dt>
-                        <dd className="break-all">{message.cc.map(fullAddress).join(', ')}</dd>
-                      </>
-                    ) : null}
-                    {message.bcc.length ? (
-                      <>
-                        <dt className="text-muted-foreground">Bcc:</dt>
-                        <dd className="break-all">{message.bcc.map(fullAddress).join(', ')}</dd>
-                      </>
-                    ) : null}
-                    {message.replyTo.length ? (
-                      <>
-                        <dt className="text-muted-foreground">Reply-To:</dt>
-                        <dd className="break-all">{message.replyTo.map(fullAddress).join(', ')}</dd>
-                      </>
-                    ) : null}
-                  </dl>
-                ) : null}
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+          {chain.length ? (
+            <>
+              <div className="flex items-baseline gap-2 border-b border-stone-200 bg-stone-50 px-4 py-2">
+                <p className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{message.subject}</p>
+                <p className="shrink-0 text-xs text-muted-foreground">{chain.length} Messages</p>
               </div>
-            </div>
-            {message.attachments.length ? (
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {message.attachments.map((a) => (
-                  <AttachmentChip key={a.index} message={message} attachment={a} />
-                ))}
-              </div>
-            ) : null}
-          </header>
-
-          {message.html && !loadRemote && hasRemoteContent(message.html) ? (
-            <div className="flex items-center gap-2 border-b border-stone-200 bg-stone-50 px-4 py-1.5 text-xs text-muted-foreground">
-              <span className="min-w-0 flex-1">Pictures From the Internet Are Not Shown, to Protect Your Privacy.</span>
-              <button type="button" className="shrink-0 font-medium text-amber-700 hover:underline" onClick={() => setRemoteFor(key)}>
-                Load Pictures
-              </button>
-            </div>
-          ) : null}
-          {message.htmlDropped ? (
-            <p className="border-b border-stone-200 bg-stone-50 px-4 py-1.5 text-xs text-muted-foreground">This Mail Is Very Large; Its Plain Text Is Shown.</p>
-          ) : null}
-
-          {message.html ? (
-            <MailHtmlFrame key={key} html={message.html} loadRemote={loadRemote} onMailto={onComposeTo} />
+              {chain.map((item) => {
+                const opened = item.folder === message.folder && item.uid === message.uid
+                return (
+                  <ConversationCard
+                    key={`${item.folder}|${item.uid}`}
+                    item={item}
+                    opened={opened ? message : null}
+                    canEdit={canEdit}
+                    onComposeTo={onComposeTo}
+                    onReplyTo={onReplyTo}
+                    onSeen={onThreadSeen}
+                  />
+                )
+              })}
+            </>
           ) : (
-            <div className="whitespace-pre-wrap break-words px-4 py-3.5 text-sm leading-relaxed text-foreground">
-              {linkParts(message.text || '').map((part, index) =>
-                part.href ? (
-                  <a
-                    key={index}
-                    href={part.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-amber-700 underline"
-                    onClick={(e) => {
-                      if (!part.href?.startsWith('mailto:')) return
-                      e.preventDefault()
-                      onComposeTo(part.text)
-                    }}
-                  >
-                    {part.text}
-                  </a>
-                ) : (
-                  part.text
-                ),
-              )}
-              {!message.text ? <span className="text-muted-foreground">This Mail Has No Text.</span> : null}
-            </div>
+            <MailContent key={key} mail={message} onComposeTo={onComposeTo} />
           )}
         </div>
       )}

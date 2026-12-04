@@ -32,6 +32,9 @@ export type MailSummary = {
   preview: string
 }
 
+/** One mail of a conversation: it can sit in another folder than the open one (my own reply is in Sent). */
+export type MailThreadItem = MailSummary & { folder: string; folderRole: MailRole | '' }
+
 export type MailAttachment = { index: number; filename: string; contentType: string; size: number }
 
 /** The mail a reply or a forward is built on; the server quotes it. */
@@ -68,7 +71,9 @@ export type MailDraftInput = {
   cc: string[]
   bcc: string[]
   subject: string
+  /** The message as plain text, and as the formatted text of the writing box. */
   text: string
+  html?: string
   attachments: Array<Omit<MailUpload, 'size'>>
   /** Attachments carried over from a mail already in the mailbox (a forward, or the draft being edited). */
   keep?: { folder: string; uid: number; indexes: number[] }
@@ -167,6 +172,12 @@ export async function fetchMessage(folder: string, uid: number, markRead = true)
   return message
 }
 
+/** The whole chain of replies the mail belongs to, oldest first (found in this folder, Inbox, Sent and Archive). */
+export async function fetchThread(folder: string, uid: number): Promise<MailThreadItem[]> {
+  const { messages } = await call<{ messages: MailThreadItem[] }>('thread', { folder, uid })
+  return messages
+}
+
 /** The attachment as a file of its own type (the service always sends it as a plain download). */
 export async function fetchAttachment(folder: string, uid: number, attachment: MailAttachment): Promise<Blob> {
   const res = await post('attachment', { folder, uid, index: attachment.index })
@@ -177,6 +188,11 @@ export function setFlags(folder: string, uids: number[], flags: { seen?: boolean
   return call('flags', { folder, uids, ...flags })
 }
 
+/** Every mail of the folder, also the ones the screen has not loaded yet. */
+export function markAllRead(folder: string): Promise<unknown> {
+  return call('flags', { folder, all: true, seen: true })
+}
+
 export function moveMessages(folder: string, uids: number[], target: { toRole: MailRole } | { toPath: string }): Promise<{ to: string }> {
   return call('move', { folder, uids, ...target })
 }
@@ -185,7 +201,8 @@ export function deleteMessages(folder: string, uids: number[]): Promise<{ perman
   return call('delete', { folder, uids })
 }
 
-export function saveDraft(input: MailDraftInput): Promise<{ folder: string; uid: number | null }> {
+/** Answers with where the draft now is, and its files as a mail lists them (to carry on from, not upload again). */
+export function saveDraft(input: MailDraftInput): Promise<{ folder: string; uid: number | null; attachments: MailAttachment[] }> {
   return call('draft', input)
 }
 
