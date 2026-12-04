@@ -6,6 +6,10 @@ name: qe
 
 x-service: &service
   restart: unless-stopped
+  # A process inside a container can never gain privileges (setuid binaries, capabilities) beyond what it started
+  # with. None of these images need that; it limits what a compromised service could do.
+  security_opt:
+    - no-new-privileges:true
   logging:
     driver: json-file
     options:
@@ -150,6 +154,9 @@ services:
     <<: *service
     build: ../../backend/services/functions
     depends_on: [rest, auth]
+    # Memory caps (the server has 12 GB; Postgres takes the most). A runaway service is restarted instead of
+    # starving the others.
+    mem_limit: 1g
     environment:
       PORT: 8080
       REST_URL: http://rest:3000
@@ -175,6 +182,7 @@ services:
     <<: *service
     build: ../../backend/services/mcp
     depends_on: [rest, auth, storage]
+    mem_limit: 512m
     environment:
       PORT: 8090
       MCP_ENABLED: ${MCP_ENABLED:-true}
@@ -199,6 +207,8 @@ services:
     depends_on: [auth]
     # Reaps Chromium's child processes (Playwright's recommendation for containers).
     init: true
+    # Two Chromium renders at once plus the browser itself (the preview copy uses 1536m).
+    mem_limit: 2g
     environment:
       PDF_SERVICE_HOST: 0.0.0.0
       PDF_SERVICE_PORT: 3847
