@@ -23,6 +23,7 @@ const MAX_ATTACH_BYTES = 20 * 1024 * 1024
 const MAX_ATTACH_FILES = 20
 const MAX_RECIPIENTS = 50
 const MAX_TEXT_CHARS = 200_000
+const MAX_BODY_HTML_CHARS = 600_000
 const SEND_LIMIT_HOUR = 60
 const IDLE_CLOSE_MS = 3 * 60 * 1000
 const FOLDER_CACHE_MS = 60 * 1000
@@ -86,6 +87,29 @@ function textToHtml(text) {
   return escapeHtml(text)
     .replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, '<a href="$1">$1</a>')
     .replace(/\r?\n/g, '<br>\n')
+}
+
+/**
+ * The formatted message from the new-message window (bold, colour, lists, links). The window already cleans it to a
+ * short list of formatting tags; this is the second check before it goes into a mail: nothing that runs or loads.
+ */
+function composeHtml(html) {
+  let out = String(html || '')
+  let before
+  do {
+    before = out
+    out = out
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<(script|style|iframe|object|embed|form|svg|math|template|noscript|title|head|textarea|select)\b[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/<\/?(script|style|iframe|object|embed|form|svg|math|template|noscript|title|head|html|body|meta|link|base|input|button|textarea|select|img|picture|source|video|audio)\b[^>]*>?/gi, '')
+      // Only inside a tag, so the same letters in the message's own words are left alone.
+      .replace(/<[a-z][^>]*>/gi, (tag) =>
+        tag
+          .replace(/\s(on[a-z]+|srcdoc|formaction|background)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+          .replace(/(href|src|action)\s*=\s*(["']?)\s*(javascript|vbscript|data)\s*:/gi, '$1=$2#blocked:'),
+      )
+  } while (out !== before)
+  return out
 }
 
 function decodeTransfer(buffer, encoding) {
@@ -180,6 +204,19 @@ function cleanList(value) {
   const list = (Array.isArray(value) ? value : String(value ?? '').split(/[,;\n]/)).map((s) => String(s ?? '').trim()).filter(Boolean)
   // "Name <a@b.in>" or a bare address; only the address is kept.
   return [...new Set(list.map((entry) => (entry.match(/<([^<>]+)>\s*$/)?.[1] ?? entry).trim().toLowerCase()))]
+}
+
+/** The files of a parsed mail the reader lists (pictures placed inside the mail's own text are left out). */
+function attachmentList(parsed) {
+  return (parsed.attachments || [])
+    .map((a, index) => ({
+      index,
+      filename: String(a.filename || `attachment-${index + 1}`),
+      contentType: String(a.contentType || 'application/octet-stream'),
+      size: Number(a.size ?? a.content?.length ?? 0),
+      inline: Boolean(a.related),
+    }))
+    .filter((a) => !a.inline)
 }
 
 function uidList(value) {
@@ -671,15 +708,7 @@ export function createMailApi({ rest, mailAccessOf, logEmail, readBody, json }) 
         html: html.length <= MAX_HTML_CHARS ? html : '',
         text: text.slice(0, MAX_TEXT_CHARS),
         htmlDropped: html.length > MAX_HTML_CHARS,
-        attachments: (parsed.attachments || [])
-          .map((a, index) => ({
-            index,
-            filename: String(a.filename || `attachment-${index + 1}`),
-            contentType: String(a.contentType || 'application/octet-stream'),
-            size: Number(a.size ?? a.content?.length ?? 0),
-            inline: Boolean(a.related),
-          }))
-          .filter((a) => !a.inline),
+        attachments: attachmentList(parsed),
         seen: flags.has('\\Seen'),
         flagged: flags.has('\\Flagged'),
         answered: flags.has('\\Answered'),
@@ -857,6 +886,8 @@ export function createMailApi({ rest, mailAccessOf, logEmail, readBody, json }) 
     const everyone = [...to, ...cc, ...bcc]
     const subject = String(body.subject ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 500)
     const text = String(body.text ?? '').slice(0, MAX_TEXT_CHARS)
+    const rich = typeof body.html === 'string' ? body.html : ''
+    if (rich.length > MAX_BODY_HTML_CHARS) throw httpError(413, 'The message is too long. Shorten it and try again.')
     if (everyone.length > MAX_RECIPIENTS) throw httpError(400, `A mail can have at most ${MAX_RECIPIENTS} recipients.`)
     // A draft may hold a half-typed address (it is left out of the saved copy); a mail that is sent may not.
     const bad = everyone.find((a) => !EMAIL.test(a))
@@ -888,7 +919,8 @@ export function createMailApi({ rest, mailAccessOf, logEmail, readBody, json }) 
       subject,
       messageId: `<${crypto.randomUUID()}@${domain}>`,
       date: new Date(),
-      html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5">${textToHtml(text)}</div>${quote ? quote.html : ''}`,
+      // The id marks the user's own part, so a saved draft opens again with its formatting (and without the quote).
+      html: `<div id="qe-compose-body" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5">${rich.trim() ? composeHtml(rich) : textToHtml(text)}</div>${quote ? quote.html : ''}`,
       attachments: [...attachments, ...(quote ? quote.inline : [])],
     }
     if (quote?.inReplyTo) {
@@ -916,17 +948,24 @@ export function createMailApi({ rest, mailAccessOf, logEmail, readBody, json }) 
     const saved = await withClient(account, async (client) => {
       const drafts = await rolePath(account, client, 'drafts')
       const appended = await client.append(drafts, raw, ['\\Draft', '\\Seen'])
-      if (oldUid) {
-        const lock = await client.getMailboxLock(drafts)
-        try {
-          await client.messageDelete(String(oldUid), { uid: true })
-        } finally {
-          lock.release()
+      let uid = appended?.uid ? Number(appended.uid) : null
+      const lock = await client.getMailboxLock(drafts)
+      try {
+        if (!uid) {
+          // A server that does not say where it put the draft: found again by its Message-ID.
+          const found = (await client.search({ header: { 'message-id': options.messageId } }, { uid: true }).catch(() => [])) || []
+          uid = found.length ? Math.max(...found) : null
         }
+        if (oldUid && oldUid !== uid) await client.messageDelete(String(oldUid), { uid: true })
+      } finally {
+        lock.release()
       }
-      return { folder: drafts, uid: appended?.uid ? Number(appended.uid) : null }
+      return { folder: drafts, uid }
     })
-    json(res, 200, { ok: true, ...saved })
+    // The draft's files as the reader would list them: the window that keeps saving carries them on from this draft
+    // instead of uploading them again.
+    const files = options.attachments.length ? attachmentList(await simpleParser(raw)) : []
+    json(res, 200, { ok: true, ...saved, attachments: files })
   }
 
   async function handleSend(req, res) {

@@ -42,6 +42,7 @@
     "buffer": "^5.7.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "dompurify": "^3.5.1",
     "exceljs": "^4.4.0",
     "jszip": "^3.10.2",
     "leaflet": "^1.9.4",

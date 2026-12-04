@@ -17,6 +17,7 @@ const WIDTH_PX = 232
 export function MailRowMenu({
   at,
   row,
+  group,
   folderRole,
   folderPath,
   folders,
@@ -26,6 +27,8 @@ export function MailRowMenu({
 }: {
   at: { x: number; y: number }
   row: MailSummary
+  /** Several chosen mails the menu is for (then there is no reply or forward). */
+  group?: MailSummary[]
   folderRole: MailRole | ''
   folderPath: string
   folders: MailFolder[]
@@ -58,23 +61,34 @@ export function MailRowMenu({
     }
   }, [onClose])
 
-  const actions: Array<{ action: RowAction; label: string; icon: LucideIcon; danger?: boolean } | null> = [
-    { action: 'reply', label: 'Reply', icon: Reply },
-    { action: 'replyAll', label: 'Reply All', icon: ReplyAll },
-    { action: 'forward', label: 'Forward', icon: Forward },
-    null,
-    row.seen ? { action: 'unread', label: 'Mark as Unread', icon: Mail } : { action: 'read', label: 'Mark as Read', icon: MailOpen },
-    { action: 'flag', label: row.flagged ? 'Remove Flag' : 'Flag', icon: Flag },
-    null,
-    folderRole === 'archive' ? null : { action: 'archive', label: 'Archive', icon: Archive },
-    folderRole === 'junk' ? { action: 'notJunk', label: 'Not Junk (Move to Inbox)', icon: Inbox } : folderRole === 'sent' ? null : { action: 'junk', label: 'Move to Junk', icon: ShieldAlert },
-    { action: 'trash', label: folderRole === 'trash' || folderRole === 'junk' ? 'Delete for Good' : 'Move to Trash', icon: Trash2, danger: true },
+  type Entry = { action: RowAction; label: string; icon: LucideIcon; danger?: boolean }
+  const many = Boolean(group && group.length > 1)
+  const seen = group ? group.every((m) => m.seen) : row.seen
+  const flagged = group ? group.every((m) => m.flagged) : row.flagged
+  const replies: Entry[] = many
+    ? []
+    : [
+        { action: 'reply', label: 'Reply', icon: Reply },
+        { action: 'replyAll', label: 'Reply All', icon: ReplyAll },
+        { action: 'forward', label: 'Forward', icon: Forward },
+      ]
+  const marks: Entry[] = [
+    seen ? { action: 'unread', label: 'Mark as Unread', icon: Mail } : { action: 'read', label: 'Mark as Read', icon: MailOpen },
+    { action: 'flag', label: flagged ? 'Remove Flag' : 'Flag', icon: Flag },
   ]
+  const places: Entry[] = []
+  if (folderRole !== 'archive') places.push({ action: 'archive', label: 'Archive', icon: Archive })
+  if (folderRole === 'junk') places.push({ action: 'notJunk', label: 'Not Junk (Move to Inbox)', icon: Inbox })
+  else if (folderRole !== 'sent') places.push({ action: 'junk', label: 'Move to Junk', icon: ShieldAlert })
+  places.push({ action: 'trash', label: folderRole === 'trash' || folderRole === 'junk' ? 'Delete for Good' : 'Move to Trash', icon: Trash2, danger: true })
+  // Groups of lines, with a rule between them.
+  const groups = [replies, marks, places].filter((entries) => entries.length)
+  const lines = groups.reduce((sum, entries) => sum + entries.length, 0) + (many ? 1 : 0)
   // Junk and Trash have their own lines above.
   const targets = folders.filter((f) => f.path !== folderPath && !['drafts', 'junk', 'trash'].includes(f.role))
 
   // Kept inside the window: the list scrolls when the mailbox has many folders.
-  const wanted = (actions.length + 1 + targets.length) * ITEM_PX
+  const wanted = (lines + groups.length + 1 + targets.length) * ITEM_PX
   const height = Math.min(wanted, window.innerHeight - 16)
   const left = Math.max(8, Math.min(at.x, window.innerWidth - WIDTH_PX - 8))
   const top = Math.max(8, Math.min(at.y, window.innerHeight - height - 8))
@@ -89,24 +103,25 @@ export function MailRowMenu({
       style={{ left, top, width: WIDTH_PX, maxHeight: height }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {actions.map((entry, index) =>
-        entry ? (
-          <button
-            key={entry.action}
-            type="button"
-            role="menuitem"
-            className={entry.danger ? `${item} text-red-700` : item}
-            onClick={() => {
-              onClose()
-              onAction(entry.action)
-            }}
-          >
-            <entry.icon size={15} className="shrink-0" aria-hidden /> {entry.label}
-          </button>
-        ) : index === 3 || index === 6 ? (
-          <div key={`sep-${index}`} className="my-1 border-t border-stone-200" />
-        ) : null,
-      )}
+      {many && group ? <p className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{group.length} Mails</p> : null}
+      {groups.map((entries, index) => (
+        <div key={entries[0].action} className={index ? 'mt-1 border-t border-stone-200 pt-1' : undefined}>
+          {entries.map((entry) => (
+            <button
+              key={entry.action}
+              type="button"
+              role="menuitem"
+              className={entry.danger ? `${item} text-red-700` : item}
+              onClick={() => {
+                onClose()
+                onAction(entry.action)
+              }}
+            >
+              <entry.icon size={15} className="shrink-0" aria-hidden /> {entry.label}
+            </button>
+          ))}
+        </div>
+      ))}
       {targets.length ? (
         <>
           <div className="my-1 border-t border-stone-200" />

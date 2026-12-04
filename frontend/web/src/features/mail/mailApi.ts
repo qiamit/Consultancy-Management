@@ -71,7 +71,9 @@ export type MailDraftInput = {
   cc: string[]
   bcc: string[]
   subject: string
+  /** The message as plain text, and as the formatted text of the writing box. */
   text: string
+  html?: string
   attachments: Array<Omit<MailUpload, 'size'>>
   /** Attachments carried over from a mail already in the mailbox (a forward, or the draft being edited). */
   keep?: { folder: string; uid: number; indexes: number[] }
@@ -199,7 +201,8 @@ export function deleteMessages(folder: string, uids: number[]): Promise<{ perman
   return call('delete', { folder, uids })
 }
 
-export function saveDraft(input: MailDraftInput): Promise<{ folder: string; uid: number | null }> {
+/** Answers with where the draft now is, and its files as a mail lists them (to carry on from, not upload again). */
+export function saveDraft(input: MailDraftInput): Promise<{ folder: string; uid: number | null; attachments: MailAttachment[] }> {
   return call('draft', input)
 }
 
