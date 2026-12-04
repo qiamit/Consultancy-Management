@@ -1,15 +1,13 @@
-import { Bell, CalendarClock, CircleAlert, HelpCircle, Mail, MessageSquare, ShieldCheck, X } from 'lucide-react'
+import { Bell, CalendarClock, CircleAlert, HelpCircle, MessageSquare, ShieldCheck, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { AssistantNotice, NoticeKind } from './assistantNotices'
 
 const KIND_STYLE: Record<NoticeKind, { icon: typeof Bell; cls: string }> = {
-  mail: { icon: Mail, cls: 'text-sky-700' },
   confirm: { icon: ShieldCheck, cls: 'text-amber-700' },
   question: { icon: HelpCircle, cls: 'text-amber-700' },
   reply: { icon: MessageSquare, cls: 'text-emerald-700' },
   failed: { icon: CircleAlert, cls: 'text-red-700' },
   task: { icon: CalendarClock, cls: 'text-emerald-700' },
-  mailbox: { icon: CircleAlert, cls: 'text-red-700' },
 }
 
 const formatAt = (at: string) =>
@@ -18,19 +16,17 @@ const formatAt = (at: string) =>
 /** The notification list in the QE Assistant panel. */
 export function QiNoticesPanel({
   notices,
-  busy,
   onAct,
   onDismiss,
   onClearAll,
 }: {
   notices: AssistantNotice[]
-  busy: boolean
   onAct: (notice: AssistantNotice) => void
   onDismiss: (notice: AssistantNotice) => void
   onClearAll: () => void
 }) {
   if (!notices.length) {
-    return <p className="text-sm text-stone-500">No New Notifications. New Emails and Anything the AI Needs From You Will Show Here.</p>
+    return <p className="text-sm text-stone-500">No New Notifications. Anything the AI Needs From You Will Show Here. New Emails Are in Email Assistant.</p>
   }
   return (
     <div className="space-y-2">
@@ -52,11 +48,10 @@ export function QiNoticesPanel({
             <div className="mt-1.5 flex justify-end">
               <button
                 type="button"
-                className="inline-flex h-6 items-center border border-amber-800 bg-amber-700 px-2 text-[11px] font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
-                disabled={busy && n.kind === 'mail'}
+                className="inline-flex h-6 items-center border border-amber-800 bg-amber-700 px-2 text-[11px] font-semibold text-white hover:bg-amber-800"
                 onClick={() => onAct(n)}
               >
-                {n.kind === 'mail' ? 'Ask AI to Read' : 'Open'}
+                Open
               </button>
             </div>
           </div>

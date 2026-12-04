@@ -10,7 +10,7 @@
     "preview": "npm run preview --prefix frontend/web",
     "pdf:dev": "npm run dev --prefix backend/services/pdf-service",
     "pdf:install": "npm install --prefix backend/services/pdf-service && npm run install-browser --prefix backend/services/pdf-service",
-    "functions:check": "node --check backend/services/functions/server.mjs && node --check backend/services/functions/qiAssistant.mjs",
+    "functions:check": "node --check backend/services/functions/server.mjs && node --check backend/services/functions/qiAssistant.mjs && node --check backend/services/functions/mailApi.mjs",
     "db:migrate": "node backend/scripts/apply-migrations.mjs",
     "db:push": "node backend/scripts/refuse-hosted-cloud.cjs",
     "db:dump-schema": "node backend/scripts/dump-schema.mjs",

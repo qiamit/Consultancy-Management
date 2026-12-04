@@ -1,0 +1,20 @@
+/* Email Assistant fills the main area exactly; its three panes scroll on their own (like the dashboard's dash-fit). */
+.app-shell-main:has(.mail-fit) {
+  overflow: hidden;
+}
+.app-shell-main:has(.mail-fit) > * {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex: 1 1 0%;
+  flex-direction: column;
+}
+
+/* The new-message window is a sheet of plain lines (To, Subject, the text), not a form of filled fields: the iOS
+   theme's gray field fill is taken off these. (Selector kept one step more specific than the theme's field rule.) */
+html[data-ui='ios'] :is(input, textarea).mail-plain-field:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='range']):not([type='color']):not([type='hidden']),
+html[data-ui='ios'] :is(input, textarea).mail-plain-field:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='range']):not([type='color']):not([type='hidden']):focus-visible {
+  background-color: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
