@@ -25,10 +25,12 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useConfirmDialog } from '@/components/ui/useConfirmDialog'
 import { useIsLaboratoryDirector } from '@/components/lims/LaboratoryDirectorOnly'
+import { useModuleAccessOptional } from '@/features/settings/module-access/ModuleAccessProvider'
 import { cn } from '@/lib/utils'
 import {
   deleteMessages,
   fetchFolders,
+  fetchMailAccess,
   fetchMessage,
   fetchMessages,
   getMailAccount,
@@ -37,6 +39,7 @@ import {
   type MailAccount,
   type MailAddress,
   type MailFolder,
+  type MailIdentity,
   type MailListFilter,
   type MailMessage,
   type MailRole,
@@ -77,10 +80,17 @@ type ListResult = { key: string; messages: MailSummary[]; total: number }
  */
 export default function MailPage() {
   const isAdmin = useIsLaboratoryDirector()
+  // Who may open this screen is the admin's choice in Settings → Module Access: View reads, Edit also writes and
+  // sends. The mail service checks the same level again on every call.
+  const moduleAccess = useModuleAccessOptional()
+  const canEdit = isAdmin || moduleAccess?.accessLevelFor('/mail') === 'edit'
   const compact = useSyncExternalStore(subscribeCompact, () => window.matchMedia(COMPACT).matches)
   const [confirm, confirmDialog] = useConfirmDialog()
 
+  // An admin works in the mailbox they connected (and can change its settings); anyone else the admin let in works
+  // in the company mailbox and only learns its address, name and signature.
   const [account, setAccount] = useState<MailAccount | null | undefined>(undefined)
+  const [shared, setShared] = useState<MailIdentity | null | undefined>(undefined)
   const [folders, setFolders] = useState<MailFolder[]>([])
   const [mailboxError, setMailboxError] = useState('')
   const [folderPath, setFolderPath] = useState('INBOX')
@@ -106,7 +116,8 @@ export default function MailPage() {
   const contacts = useRef(new Map<string, string>())
   const listRef = useRef<HTMLDivElement | null>(null)
 
-  const ready = Boolean(account?.password_set && account.enabled)
+  const identity: MailIdentity | null | undefined = isAdmin ? account : shared
+  const ready = Boolean(identity?.password_set && identity.enabled)
   const listKey = `${folderPath}\n${search}\n${filter}`
   const current = results.key === listKey ? results : null
   const messages = current?.messages ?? []
@@ -115,7 +126,7 @@ export default function MailPage() {
   const listLoading = ready && !current && !listFailed
   const folder = folders.find((f) => f.path === folderPath) ?? null
   const role: MailRole | '' = folder?.role ?? (folderPath.toUpperCase() === 'INBOX' ? 'inbox' : '')
-  const selfEmail = (account?.email ?? '').toLowerCase()
+  const selfEmail = (identity?.email ?? '').toLowerCase()
 
   const rememberContacts = (list: MailAddress[]) => {
     for (const a of list) {
@@ -158,19 +169,29 @@ export default function MailPage() {
   // The connector row first; the mailbox is only asked once it is connected and switched on.
   useEffect(() => {
     let cancelled = false
-    getMailAccount()
-      .then((found) => {
-        if (!cancelled) setAccount(found)
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return
-        setAccount(null)
-        setMailboxError(errorText(err, 'Could Not Load the Mail Account.'))
-      })
+    const failed = (err: unknown) => {
+      if (cancelled) return
+      if (isAdmin) setAccount(null)
+      else setShared(null)
+      setMailboxError(errorText(err, 'Could Not Load the Mail Account.'))
+    }
+    if (isAdmin) {
+      getMailAccount()
+        .then((found) => {
+          if (!cancelled) setAccount(found)
+        })
+        .catch(failed)
+    } else {
+      fetchMailAccess()
+        .then((found) => {
+          if (!cancelled) setShared(found.mailbox)
+        })
+        .catch(failed)
+    }
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [isAdmin])
 
   // Both loads start a tick later, so a quick change of folder or filter asks the mailbox only once.
   useEffect(() => {
@@ -246,7 +267,7 @@ export default function MailPage() {
     setCompose({ key: composeSeq.current, init, contacts: [...contacts.current.values()].sort((a, b) => a.localeCompare(b)) })
   }
 
-  const signatureText = () => (account?.signature ? `\n\n${account.signature}` : '')
+  const signatureText = () => (identity?.signature ? `\n\n${identity.signature}` : '')
 
   const composeNew = (to: string[] = []) =>
     openCompose({ title: 'New Message', to, cc: [], bcc: [], subject: '', text: signatureText() })
@@ -302,7 +323,7 @@ export default function MailPage() {
   const openMessage = async (row: MailSummary) => {
     const path = folderPath
     const seq = (messageSeq.current += 1)
-    if (role === 'drafts') {
+    if (role === 'drafts' && canEdit) {
       // A draft opens for writing, not for reading.
       setSelectedUid(row.uid)
       try {
@@ -326,7 +347,8 @@ export default function MailPage() {
       rememberContacts([...opened.from, ...opened.to, ...opened.cc])
       setMessage(opened)
       setMessageState('idle')
-      if (!row.seen) {
+      // A view-only reader leaves the mail unread for the people who answer it.
+      if (!row.seen && canEdit) {
         patchRow(row.uid, { seen: true })
         bumpUnread(path, -1)
       }
@@ -483,10 +505,6 @@ export default function MailPage() {
     listRef.current?.querySelector<HTMLElement>(`[data-uid="${next.uid}"]`)?.focus()
   }
 
-  if (!isAdmin) {
-    return <div className="p-6 text-sm text-muted-foreground">Email Assistant Is Available to the Admin Only.</div>
-  }
-
   const dialogs = (
     <>
       {compose ? (
@@ -494,7 +512,7 @@ export default function MailPage() {
           key={compose.key}
           init={compose.init}
           contacts={compose.contacts}
-          fromLabel={account?.display_name ? `${account.display_name} <${account.email}>` : (account?.email ?? '')}
+          fromLabel={identity?.display_name ? `${identity.display_name} <${identity.email}>` : (identity?.email ?? '')}
           onClose={() => setCompose(null)}
           onChanged={(what) => {
             void loadFolders()
@@ -509,7 +527,7 @@ export default function MailPage() {
     </>
   )
 
-  if (account === undefined) {
+  if (identity === undefined) {
     return (
       <div className="mail-fit flex min-h-0 flex-1 items-center justify-center bg-card text-sm text-muted-foreground">
         <Loader2 size={16} className="mr-2 animate-spin" aria-hidden /> Opening Email Assistant…
@@ -526,18 +544,22 @@ export default function MailPage() {
           </span>
           <h1 className="mt-3 text-lg font-semibold text-foreground">Email Assistant</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {account && !account.enabled
-              ? `The Mailbox ${account.email} Is Switched Off. Switch It On in the Mail Account Settings.`
-              : 'Connect Your Mailbox to Read, Write and Send Mail From Here. It Stays in Step With Zoho Mail and Your Phone.'}
+            {!isAdmin
+              ? 'The Company Mailbox Is Not Connected Yet. Ask an Admin to Connect It in Email Assistant.'
+              : account && !account.enabled
+                ? `The Mailbox ${account.email} Is Switched Off. Switch It On in the Mail Account Settings.`
+                : 'Connect Your Mailbox to Read, Write and Send Mail From Here. It Stays in Step With Zoho Mail and Your Phone.'}
           </p>
           {mailboxError ? <p className="mt-2 text-sm text-red-700">{mailboxError}</p> : null}
-          <button
-            type="button"
-            className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-md bg-amber-600 px-4 text-sm font-semibold text-white hover:bg-amber-700"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Settings size={15} aria-hidden /> {account ? 'Mail Account Settings' : 'Connect Mailbox'}
-          </button>
+          {isAdmin ? (
+            <button
+              type="button"
+              className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-md bg-amber-600 px-4 text-sm font-semibold text-white hover:bg-amber-700"
+              onClick={() => setSettingsOpen(true)}
+            >
+              <Settings size={15} aria-hidden /> {account ? 'Mail Account Settings' : 'Connect Mailbox'}
+            </button>
+          ) : null}
         </div>
         {dialogs}
       </div>
@@ -564,7 +586,7 @@ export default function MailPage() {
               const firstCustom = !f.role && (index === 0 || Boolean(folders[index - 1].role))
               return (
                 <div key={f.path}>
-                  {firstCustom ? <p className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{account?.email}</p> : null}
+                  {firstCustom ? <p className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{identity?.email}</p> : null}
                   <button
                     type="button"
                     className={cn(
@@ -591,12 +613,15 @@ export default function MailPage() {
             {mailboxError ? <p className="px-2 py-3 text-xs text-red-700">{mailboxError}</p> : null}
           </div>
           <div className="flex shrink-0 items-center gap-1 border-t border-stone-200 px-2 py-1.5">
-            <p className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground" title={account?.email}>
-              {account?.email}
+            <p className="flex h-8 min-w-0 flex-1 items-center truncate px-1 text-xs text-muted-foreground" title={identity?.email}>
+              {identity?.email}
+              {canEdit ? '' : ' · View Only'}
             </p>
-            <button type="button" className={paneBtn} title="Mail Account Settings" aria-label="Mail Account Settings" onClick={() => setSettingsOpen(true)}>
-              <Settings size={16} aria-hidden />
-            </button>
+            {isAdmin ? (
+              <button type="button" className={paneBtn} title="Mail Account Settings" aria-label="Mail Account Settings" onClick={() => setSettingsOpen(true)}>
+                <Settings size={16} aria-hidden />
+              </button>
+            ) : null}
           </div>
         </nav>
       ) : null}
@@ -622,7 +647,7 @@ export default function MailPage() {
               </div>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button type="button" className={cn(paneBtn, filter !== 'all' && 'bg-amber-600 text-white hover:bg-amber-700 hover:text-white')} title={`Filter: ${FILTER_LABEL[filter]}`} aria-label="Filter">
+                  <button type="button" className={cn(paneBtn, filter !== 'all' && 'bg-amber-600 text-white hover:bg-amber-600 hover:text-white')} title={`Filter: ${FILTER_LABEL[filter]}`} aria-label="Filter">
                     <ListFilter size={16} aria-hidden />
                   </button>
                 </DropdownMenuTrigger>
@@ -639,9 +664,11 @@ export default function MailPage() {
               <button type="button" className={paneBtn} title="Get New Mail" aria-label="Get New Mail" disabled={refreshing} onClick={() => void refreshNow()}>
                 <RotateCw size={16} className={refreshing ? 'animate-spin' : undefined} aria-hidden />
               </button>
-              <button type="button" className={cn(paneBtn, 'text-amber-700')} title="New Message" aria-label="New Message" onClick={() => composeNew()}>
-                <SquarePen size={17} aria-hidden />
-              </button>
+              {canEdit ? (
+                <button type="button" className={cn(paneBtn, 'text-amber-700')} title="New Message" aria-label="New Message" onClick={() => composeNew()}>
+                  <SquarePen size={17} aria-hidden />
+                </button>
+              ) : null}
             </div>
             <div className="relative mt-1.5 text-muted-foreground">
               <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2" aria-hidden />
@@ -672,9 +699,11 @@ export default function MailPage() {
                   <button type="button" className="text-sm font-medium text-amber-700 hover:underline" onClick={() => void loadList({ folder: folderPath, search, filter })}>
                     Try Again
                   </button>
-                  <button type="button" className="text-sm font-medium text-amber-700 hover:underline" onClick={() => setSettingsOpen(true)}>
-                    Mail Account Settings
-                  </button>
+                  {isAdmin ? (
+                    <button type="button" className="text-sm font-medium text-amber-700 hover:underline" onClick={() => setSettingsOpen(true)}>
+                      Mail Account Settings
+                    </button>
+                  ) : null}
                 </div>
               </div>
             ) : !messages.length ? (
@@ -707,7 +736,7 @@ export default function MailPage() {
                           <span className={cn('line-clamp-2 text-[13px] leading-snug', active ? 'text-white/85' : 'text-muted-foreground')}>{row.preview || ' '}</span>
                         </span>
                       </button>
-                      {role === 'drafts' ? (
+                      {role === 'drafts' && canEdit ? (
                         <button
                           type="button"
                           className="absolute bottom-1.5 right-2 hidden h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-red-50 hover:text-red-700 group-hover:flex"
@@ -739,6 +768,7 @@ export default function MailPage() {
           error={messageState === 'error' ? messageError : ''}
           folderRole={role}
           folders={folders}
+          canEdit={canEdit}
           showBack={compact}
           onBack={() => {
             closeMessage()
@@ -746,7 +776,9 @@ export default function MailPage() {
           }}
           onAction={(action) => void act(action)}
           onMove={moveTo}
-          onComposeTo={(address) => composeNew([address.toLowerCase()])}
+          onComposeTo={(address) => {
+            if (canEdit) composeNew([address.toLowerCase()])
+          }}
         />
       ) : null}
       {dialogs}

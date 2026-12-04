@@ -109,6 +109,7 @@ export function MailMessageView({
   error,
   folderRole,
   folders,
+  canEdit,
   showBack,
   onBack,
   onAction,
@@ -120,6 +121,8 @@ export function MailMessageView({
   error: string
   folderRole: MailRole | ''
   folders: MailFolder[]
+  /** False for View access: the mail can be read, nothing can be changed or sent. */
+  canEdit: boolean
   showBack: boolean
   onBack: () => void
   onAction: (action: ReaderAction) => void
@@ -142,55 +145,61 @@ export function MailMessageView({
             <ChevronLeft size={18} aria-hidden /> <span className="text-sm">Back</span>
           </button>
         ) : null}
-        <button type="button" className={iconBtn} title="Archive" aria-label="Archive" disabled={!has || folderRole === 'archive' || folderRole === 'drafts'} onClick={() => onAction('archive')}>
-          <Archive size={17} aria-hidden />
-        </button>
-        <button type="button" className={iconBtn} title={folderRole === 'trash' || folderRole === 'junk' ? 'Delete for Good' : 'Move to Trash'} aria-label="Delete" disabled={!has} onClick={() => onAction('trash')}>
-          <Trash2 size={17} aria-hidden />
-        </button>
-        {folderRole === 'junk' ? (
-          <button type="button" className={iconBtn} title="Not Junk (Move to Inbox)" aria-label="Not Junk" disabled={!has} onClick={() => onAction('notJunk')}>
-            <Inbox size={17} aria-hidden />
-          </button>
-        ) : (
-          <button type="button" className={iconBtn} title="Move to Junk" aria-label="Move to Junk" disabled={!has || folderRole === 'drafts' || folderRole === 'sent'} onClick={() => onAction('junk')}>
-            <ShieldAlert size={17} aria-hidden />
-          </button>
-        )}
-        <span className="mx-1 h-5 w-px shrink-0 bg-stone-200" aria-hidden />
-        <button type="button" className={iconBtn} title="Reply" aria-label="Reply" disabled={!has} onClick={() => onAction('reply')}>
-          <Reply size={17} aria-hidden />
-        </button>
-        <button type="button" className={iconBtn} title="Reply All" aria-label="Reply All" disabled={!has} onClick={() => onAction('replyAll')}>
-          <ReplyAll size={17} aria-hidden />
-        </button>
-        <button type="button" className={iconBtn} title="Forward" aria-label="Forward" disabled={!has} onClick={() => onAction('forward')}>
-          <Forward size={17} aria-hidden />
-        </button>
-        <span className="mx-1 h-5 w-px shrink-0 bg-stone-200" aria-hidden />
-        <button type="button" className={iconBtn} title={message?.flagged ? 'Remove Flag' : 'Flag'} aria-label="Flag" disabled={!has} onClick={() => onAction('flag')}>
-          <Flag size={17} className={message?.flagged ? 'fill-orange-500 text-orange-500' : undefined} aria-hidden />
-        </button>
-        <button type="button" className={iconBtn} title="Mark as Unread" aria-label="Mark as Unread" disabled={!has} onClick={() => onAction('unread')}>
-          <Mail size={17} aria-hidden />
-        </button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" className={iconBtn} title="Move to Mailbox" aria-label="Move to Mailbox" disabled={!has}>
-              <FolderInput size={17} aria-hidden />
+        {canEdit ? (
+          <>
+            <button type="button" className={iconBtn} title="Archive" aria-label="Archive" disabled={!has || folderRole === 'archive' || folderRole === 'drafts'} onClick={() => onAction('archive')}>
+              <Archive size={17} aria-hidden />
             </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
-            <DropdownMenuLabel>Move to</DropdownMenuLabel>
-            {folders
-              .filter((f) => f.path !== message?.folder && f.role !== 'drafts')
-              .map((f) => (
-                <DropdownMenuItem key={f.path} onSelect={() => onMove(f)} style={{ paddingLeft: `${0.5 + f.depth * 0.9}rem` }}>
-                  {folderLabel(f)}
-                </DropdownMenuItem>
-              ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+            <button type="button" className={iconBtn} title={folderRole === 'trash' || folderRole === 'junk' ? 'Delete for Good' : 'Move to Trash'} aria-label="Delete" disabled={!has} onClick={() => onAction('trash')}>
+              <Trash2 size={17} aria-hidden />
+            </button>
+            {folderRole === 'junk' ? (
+              <button type="button" className={iconBtn} title="Not Junk (Move to Inbox)" aria-label="Not Junk" disabled={!has} onClick={() => onAction('notJunk')}>
+                <Inbox size={17} aria-hidden />
+              </button>
+            ) : (
+              <button type="button" className={iconBtn} title="Move to Junk" aria-label="Move to Junk" disabled={!has || folderRole === 'drafts' || folderRole === 'sent'} onClick={() => onAction('junk')}>
+                <ShieldAlert size={17} aria-hidden />
+              </button>
+            )}
+            <span className="mx-1 h-5 w-px shrink-0 bg-stone-200" aria-hidden />
+            <button type="button" className={iconBtn} title="Reply" aria-label="Reply" disabled={!has} onClick={() => onAction('reply')}>
+              <Reply size={17} aria-hidden />
+            </button>
+            <button type="button" className={iconBtn} title="Reply All" aria-label="Reply All" disabled={!has} onClick={() => onAction('replyAll')}>
+              <ReplyAll size={17} aria-hidden />
+            </button>
+            <button type="button" className={iconBtn} title="Forward" aria-label="Forward" disabled={!has} onClick={() => onAction('forward')}>
+              <Forward size={17} aria-hidden />
+            </button>
+            <span className="mx-1 h-5 w-px shrink-0 bg-stone-200" aria-hidden />
+            <button type="button" className={iconBtn} title={message?.flagged ? 'Remove Flag' : 'Flag'} aria-label="Flag" disabled={!has} onClick={() => onAction('flag')}>
+              <Flag size={17} className={message?.flagged ? 'fill-orange-500 text-orange-500' : undefined} aria-hidden />
+            </button>
+            <button type="button" className={iconBtn} title="Mark as Unread" aria-label="Mark as Unread" disabled={!has} onClick={() => onAction('unread')}>
+              <Mail size={17} aria-hidden />
+            </button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className={iconBtn} title="Move to Mailbox" aria-label="Move to Mailbox" disabled={!has}>
+                  <FolderInput size={17} aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
+                <DropdownMenuLabel>Move to</DropdownMenuLabel>
+                {folders
+                  .filter((f) => f.path !== message?.folder && f.role !== 'drafts')
+                  .map((f) => (
+                    <DropdownMenuItem key={f.path} onSelect={() => onMove(f)} style={{ paddingLeft: `${0.5 + f.depth * 0.9}rem` }}>
+                      {folderLabel(f)}
+                    </DropdownMenuItem>
+                  ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        ) : (
+          <span className="px-2 text-xs font-medium text-muted-foreground">View Only</span>
+        )}
       </div>
 
       {loading ? (
