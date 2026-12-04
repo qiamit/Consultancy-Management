@@ -101,5 +101,9 @@ CRON_LINE="30 2 * * * bash $QE_ROOT/app/deploy/oracle/scripts/backup.sh >> $QE_R
 # No crontab yet makes "crontab -l" fail, and grep -v finds nothing on empty input: neither must stop the script.
 { { crontab -l 2>/dev/null || true; } | { grep -v 'deploy/oracle/scripts/backup.sh' || true; }; echo "$CRON_LINE"; } | crontab -
 
+echo "== Hourly health check (disk, backups, containers, HTTP) → mail on problems"
+HEALTH_LINE="15 * * * * bash $QE_ROOT/app/deploy/oracle/scripts/health-alert.sh >> $QE_ROOT/backups/health-alert.log 2>&1"
+{ { crontab -l 2>/dev/null || true; } | { grep -v 'deploy/oracle/scripts/health-alert.sh' || true; }; echo "$HEALTH_LINE"; } | crontab -
+
 echo
 echo "Done. Log out and back in once (docker group), then copy deploy/oracle/.env to $QE_ROOT/app/deploy/oracle/.env"

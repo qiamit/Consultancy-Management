@@ -92,7 +92,14 @@ https://preview.qengineering.in पर (वही live database, migrations न�
 
 - कुछ नहीं। Security updates अपने-आप (unattended-upgrades), backups रोज़ 02:30 IST।
 - महीने में एक बार: `sudo apt upgrade` + `docker compose pull` (मैं कर दूँगा)।
-- Site बंद होने पर alert के लिए UptimeRobot (free) लगाएँ।
+- **Server के अंदर से alert** (`scripts/health-alert.sh`, हर घंटे cron, `server-bootstrap.sh` लगाता है): disk 80 % से
+  ऊपर, 36 घंटे से पुराना backup / off-site copy, कोई container बंद, या API / site जवाब न दे → `ALERT_EMAIL` पर mail
+  (Resend से; `.env` में `ALERT_EMAIL`, `ALERT_DISK_PCT`, `ALERT_BACKUP_MAX_HOURS`)। एक ही समस्या की mail दिन में एक
+  बार, ठीक होने पर "Recovered" mail। हाथ से जाँच: `bash deploy/oracle/scripts/health-alert.sh --print`।
+  पुराने server पर cron line जोड़ने के लिए `server-bootstrap.sh` दोबारा चलाएँ (safe to re-run)।
+- **Server के बाहर से alert**: UptimeRobot (free) पर दो monitors — `https://qengineering.in` और
+  `https://api.qengineering.in/health` (5 मिनट, alert email + SMS/app)। यह owner का एक बार का काम है; server पूरा
+  बंद हो तो सिर्फ़ यही बताता है।
 
 ## Backups (server के बाहर)
 
