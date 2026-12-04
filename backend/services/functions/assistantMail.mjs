@@ -155,7 +155,7 @@ export function createAssistantMail({ rest }) {
   async function send(userId, body) {
     const account = await accountFor(userId)
     if (!account || !account.password_set) {
-      const e = new Error('Connect your mailbox first (QE Assistant → Connectors).')
+      const e = new Error('Connect your mailbox first (Email Assistant → Settings).')
       e.statusCode = 400
       throw e
     }

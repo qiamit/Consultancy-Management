@@ -7,6 +7,7 @@ import { createQiAssistantHandler } from './qiAssistant.mjs'
 import { createRenewalReminders } from './renewalReminders.mjs'
 import { startAssistantScheduler } from './assistantScheduler.mjs'
 import { createAssistantMail } from './assistantMail.mjs'
+import { createMailApi } from './mailApi.mjs'
 import { createStandardsFiles } from './standardsFiles.mjs'
 import { createLibraryApi } from './libraryApi.mjs'
 
@@ -1371,6 +1372,9 @@ async function handleAssistantMailSend(req, res) {
   json(res, 200, { ok: true, ...result })
 }
 
+// Email Assistant: the admin's own mailbox, live over IMAP / SMTP (folders, reading, drafts, sending).
+const mailApi = createMailApi({ rest, requireFullAccess, readBody, json })
+
 // Standards Library PDFs (read-only mount of the synced "Oracle Database" folder): open in a tab or download.
 const standardsFiles = createStandardsFiles({
   root: process.env.STANDARDS_LIBRARY_DIR || '/library',
@@ -1417,6 +1421,7 @@ const routes = {
   'POST /portal-resend-invite': handleResendCustomerInvite,
   'POST /assistant-mail/sync': handleAssistantMailSync,
   'POST /assistant-mail/send': handleAssistantMailSend,
+  ...mailApi.routes,
   'POST /qi-assistant': handleQiAssistant,
   'OPTIONS /qi-assistant': handleQiAssistant,
   'GET /osl/manak-pdf': handleManakPdf,

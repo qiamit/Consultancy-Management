@@ -41,6 +41,7 @@ import {
   DashboardPage,
   DueSoonLicensesRoute,
   EmailToolsRoute,
+  MailRoute,
   ExpiredLicensesRoute,
   HelpRoute,
   IsCodesPage,
@@ -147,6 +148,7 @@ export default function App() {
           <Route path="/finance/statements" element={<StatementsRoute />} />
           <Route path="/finance/reports" element={<ReportsRoute />} />
 
+          <Route path="/mail" element={<MailRoute />} />
           <Route path="/tools/email" element={<EmailToolsRoute />} />
           <Route path="/tools/cms" element={<CmsToolsRoute />} />
           <Route path="/tools/mcp" element={<ClaudeConnectorRoute />} />

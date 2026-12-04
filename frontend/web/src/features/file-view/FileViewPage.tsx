@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Download, Loader2, Minus, Plus } from 'lucide-react'
+import { Download, Loader2, Minus, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { loadPdfjs } from '@/lib/pdfjsLoader'
 import { downloadFile } from '@/lib/fileViewer'
@@ -90,18 +90,17 @@ function PdfPage({ pdf, pageNumber, zoom }: { pdf: PdfDoc; pageNumber: number; z
   )
 }
 
-export default function FileViewPage() {
-  const { url, name } = useMemo(() => readHash(), [])
+/**
+ * The viewer itself. The page below shows it full-window for a link opened in a new tab; Email Assistant shows it
+ * inside the app for an attachment (its file lives only in the open mail screen, so it cannot go to another tab).
+ */
+export function FileViewer({ url, name, className, onClose }: { url: string; name: string; className?: string; onClose?: () => void }) {
   // Generated documents may have no extension in their name; anything that is not an image or an office file is tried as a PDF.
   const kind = IMAGE_EXT.test(name) ? 'image' : OFFICE_EXT.test(name) ? 'other' : 'pdf'
   const [pdf, setPdf] = useState<PdfDoc | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [zoom, setZoom] = useState(0)
   const [busy, setBusy] = useState(false)
-
-  useEffect(() => {
-    document.title = name
-  }, [name])
 
   useEffect(() => {
     if (!url || kind !== 'pdf') return
@@ -150,7 +149,7 @@ export default function FileViewPage() {
     'inline-flex h-8 items-center justify-center gap-1.5 rounded-none border border-amber-500/60 bg-stone-800 px-2.5 text-xs font-medium text-amber-100 hover:bg-amber-600 hover:text-white disabled:opacity-50'
 
   return (
-    <div className="flex h-dvh flex-col bg-stone-200">
+    <div className={cn('flex flex-col bg-stone-200', className ?? 'h-dvh')}>
       <header className="relative shrink-0 overflow-hidden bg-gradient-to-br from-stone-800 via-stone-900 to-stone-950 px-3 py-2 text-white sm:px-4">
         <div className="pointer-events-none absolute inset-0 opacity-[0.18]" style={limsDarkBarGlowStyle} />
         <div className="absolute bottom-0 left-0 h-[2px] w-full bg-gradient-to-r from-amber-500 via-amber-300 to-transparent" />
@@ -174,6 +173,11 @@ export default function FileViewPage() {
             <button type="button" className={btn} disabled={busy} title={`Download ${name}`} onClick={() => void download()}>
               {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Download size={14} aria-hidden />}
               <span className="hidden sm:inline">Download</span>
+            </button>
+          ) : null}
+          {onClose ? (
+            <button type="button" className={cn(btn, 'w-8 px-0')} title="Close" aria-label="Close" onClick={onClose}>
+              <X size={14} aria-hidden />
             </button>
           ) : null}
         </div>
@@ -202,4 +206,14 @@ export default function FileViewPage() {
       </main>
     </div>
   )
+}
+
+export default function FileViewPage() {
+  const { url, name } = useMemo(() => readHash(), [])
+
+  useEffect(() => {
+    document.title = name
+  }, [name])
+
+  return <FileViewer url={url} name={name} />
 }

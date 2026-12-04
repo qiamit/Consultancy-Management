@@ -40,6 +40,7 @@ import BisSurveillanceMasterPage from '@/features/bis/surveillance/BisSurveillan
 import StopMarkingMasterPage from '@/features/bis/stop-marking/StopMarkingMasterPage'
 import BisKnowledgeSearchPage from '@/features/bis/knowledge-search/BisKnowledgeSearchPage'
 import EmailToolsPage from '@/features/tools/email/EmailToolsPage'
+import MailPage from '@/features/mail/MailPage'
 import CmsToolsPage from '@/features/tools/cms/CmsToolsPage'
 import ClaudeConnectorPage from '@/features/tools/mcp/ClaudeConnectorPage'
 import { RequireAuth } from '@/components/auth/RequireAuth'
@@ -195,6 +196,10 @@ export function BisBranchOfficesRoute() {
 
 export function EmailToolsRoute() {
   return <EmailToolsPage />
+}
+
+export function MailRoute() {
+  return <MailPage />
 }
 
 export function CmsToolsRoute() {

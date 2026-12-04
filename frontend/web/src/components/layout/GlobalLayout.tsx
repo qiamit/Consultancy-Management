@@ -24,6 +24,7 @@ import { formatNavLabel, navItemAccessible, navItemMatchesPath, useNavCanAccess 
 import { getBrandShortName, LAB_NAME_CHANGED_EVENT, LAB_NAME_STORAGE_KEY } from '@/features/settings/lab-settings/brandMark'
 import { SIDEBAR_NAV_SECTIONS, flattenNavModules, type NavItem, type NavSection } from '@/lib/appNav'
 import { QiAssistant } from '@/components/qi-assistant/QiAssistant'
+import { MailHeaderButton } from '@/features/mail/MailHeaderButton'
 import { GlobalSearch } from '@/components/global-search/GlobalSearch'
 import { ChangePasswordDialog } from '@/components/auth/ChangePasswordDialog'
 import { TwoStepLoginDialog } from '@/components/auth/TwoStepLoginDialog'
@@ -617,6 +618,10 @@ export default function GlobalLayout() {
 
           <div className="relative flex shrink-0 items-center justify-self-end gap-2 sm:gap-3">
             {narrowScreen && profileReady && role && role !== 'customer' ? <GlobalSearch compact /> : null}
+            {/* Email Assistant: mail has its own screen, apart from QE Assistant (owner, 4 Dec 2026). Admin only. */}
+            {profileReady && role && role !== 'customer' ? (
+              <MailHeaderButton variant={narrowScreen ? 'icon' : 'default'} className={narrowScreen ? undefined : 'h-8'} />
+            ) : null}
             {hideGlobalAssistant ? null : (
               // One instance on every screen size, so its chat and notifications are never doubled.
               <QiAssistant

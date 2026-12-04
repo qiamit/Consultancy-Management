@@ -18,6 +18,7 @@ import {
   Landmark,
   BarChart3,
   Mail,
+  Inbox,
   Globe,
   Plug,
   Settings,
@@ -276,6 +277,12 @@ export const PROFILE_MENU_SECTIONS: NavSection[] = [
     clause: 'tools',
     icon: Mail,
     items: [
+      {
+        label: 'Email Assistant',
+        to: '/mail',
+        icon: Inbox,
+        clause: 'mail',
+      },
       {
         label: 'Email',
         to: '/tools/email',

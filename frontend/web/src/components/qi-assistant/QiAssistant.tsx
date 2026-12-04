@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Bell, Brain, CalendarClock, Maximize2, Minus, FileText, FileUp, FolderUp, History, ImagePlus, Loader2, MessageSquare, Mic, MicOff, Paperclip, Pause, Play, Plug, Plus, RotateCcw, Send, ShieldCheck, Sparkles, Trash2, X, Zap } from 'lucide-react'
+import { Bell, Brain, CalendarClock, Maximize2, Minus, FileText, FileUp, FolderUp, History, ImagePlus, Loader2, MessageSquare, Mic, MicOff, Paperclip, Pause, Play, Plus, RotateCcw, Send, ShieldCheck, Sparkles, Trash2, X, Zap } from 'lucide-react'
 import { AUTO_VOICE_LANG } from '@/features/bis/shared/useVoiceInput'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -48,7 +48,6 @@ import {
   type AssistantTaskRun,
 } from './assistantStore'
 import { describeSchedule, formatIst } from './assistantSchedule'
-import { MailConnectorPanel } from './MailConnectorPanel'
 import {
   sendQiAssistantMessage,
   validateAssistantImageFile,
@@ -214,7 +213,7 @@ export function QiAssistant({
   const [activeChatId, setActiveChatId] = useState<string | null>(null)
   // Admin Agent panel folded to a small bar (chat kept).
   const [minimized, setMinimized] = useState(false)
-  const [agentView, setAgentView] = useState<'chat' | 'history' | 'memory' | 'tasks' | 'connectors' | 'notifications'>('chat')
+  const [agentView, setAgentView] = useState<'chat' | 'history' | 'memory' | 'tasks' | 'notifications'>('chat')
   const [tasks, setTasks] = useState<AssistantTask[]>([])
   const [runs, setRuns] = useState<AssistantTaskRun[]>([])
   const [conversations, setConversations] = useState<AssistantConversation[]>([])
@@ -470,14 +469,14 @@ export function QiAssistant({
     setAgentView('chat')
   }
 
-  const openAgentView = (view: 'history' | 'memory' | 'tasks' | 'connectors' | 'notifications') => {
+  const openAgentView = (view: 'history' | 'memory' | 'tasks' | 'notifications') => {
     if (agentView === view) {
       setAgentView('chat')
       return
     }
     setAgentView(view)
-    // The Connectors view loads its own data; notifications are already here.
-    if (view === 'connectors' || view === 'notifications') return
+    // Notifications are already here.
+    if (view === 'notifications') return
     setViewLoading(true)
     const load =
       view === 'history'
@@ -526,15 +525,11 @@ export function QiAssistant({
       .finally(() => setViewLoading(false))
   }
 
-  /** What a notification's button does: a mail is read by the AI, the rest open where it needs the admin. */
+  /** What a notification's button does: it opens where the AI needs the admin. (Mail has its own Email Assistant.) */
   const actOnNotice = (notice: AssistantNotice) => {
     dismissNotice(notice)
     setMinimized(false)
-    if (notice.mailId) {
-      setAgentView('chat')
-      void sendMessage(`Read the mail with id ${notice.mailId} (“${notice.title}”) and tell me what it needs from me.`)
-    } else if (notice.runId) openAgentView('tasks')
-    else if (notice.kind === 'mailbox') openAgentView('connectors')
+    if (notice.runId) openAgentView('tasks')
     else setAgentView('chat')
   }
 
@@ -1061,9 +1056,6 @@ export function QiAssistant({
                     <CalendarClock size={14} aria-hidden />
                     {notices.some((n) => n.runId) ? <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden /> : null}
                   </button>
-                  <button type="button" className={headerToolClass(agentView === 'connectors')} title="Connectors (Mail)" aria-label="Connectors" disabled={loading} onClick={() => openAgentView('connectors')}>
-                    <Plug size={14} aria-hidden />
-                  </button>
                   <button type="button" className={headerToolClass(false)} title="New Chat" aria-label="New Chat" disabled={loading} onClick={() => resetChat()}>
                     <RotateCcw size={14} aria-hidden />
                   </button>
@@ -1109,16 +1101,12 @@ export function QiAssistant({
                   ? 'Saved Chats'
                   : agentView === 'tasks'
                     ? 'Scheduled Tasks'
-                    : agentView === 'connectors'
-                      ? 'Connectors'
-                      : agentView === 'notifications'
-                        ? 'Notifications'
-                        : 'Memory — Facts and Standing Instructions'}
+                    : agentView === 'notifications'
+                      ? 'Notifications'
+                      : 'Memory — Facts and Standing Instructions'}
               </p>
-              {agentView === 'connectors' ? (
-                <MailConnectorPanel />
-              ) : agentView === 'notifications' ? (
-                <QiNoticesPanel notices={notices} busy={loading} onAct={actOnNotice} onDismiss={dismissNotice} onClearAll={clearAllNotices} />
+              {agentView === 'notifications' ? (
+                <QiNoticesPanel notices={notices} onAct={actOnNotice} onDismiss={dismissNotice} onClearAll={clearAllNotices} />
               ) : viewLoading ? (
                 <p className="flex items-center gap-2 text-sm text-stone-500"><Loader2 size={14} className="animate-spin" /> Loading…</p>
               ) : agentView === 'tasks' ? (
