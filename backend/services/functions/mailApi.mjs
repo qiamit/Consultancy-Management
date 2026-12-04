@@ -27,6 +27,8 @@ const SEND_LIMIT_HOUR = 60
 const IDLE_CLOSE_MS = 3 * 60 * 1000
 const FOLDER_CACHE_MS = 60 * 1000
 const SENT_COPY_WAIT_MS = 2500
+const THREAD_MAX_IDS = 12
+const THREAD_MAX_MAILS = 40
 const BODY_LIMIT_SMALL = 64 * 1024
 const BODY_LIMIT_COMPOSE = 30 * 1024 * 1024
 const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/
@@ -464,6 +466,73 @@ export function createMailApi({ rest, mailAccessOf, logEmail, readBody, json }) 
     json(res, 200, { ok: true, unread: Number(status?.unseen ?? 0), total: Number(status?.messages ?? 0) })
   }
 
+  /** The list rows of the mails in `range` of the open folder (newest first), each with its one-line preview. */
+  async function summariesOf(account, client, path, range, byUid) {
+    const validity = String(client.mailbox?.uidValidity ?? '')
+    const rows = []
+    for await (const msg of client.fetch(range, { uid: true, flags: true, envelope: true, bodyStructure: true, size: true, internalDate: true }, { uid: byUid })) {
+      const env = msg.envelope || {}
+      const info = inspectStructure(msg.bodyStructure)
+      const flags = msg.flags || new Set()
+      const when = env.date || msg.internalDate || null
+      rows.push({
+        uid: Number(msg.uid),
+        subject: String(env.subject || '').trim() || '(No Subject)',
+        messageId: String(env.messageId || '').trim(),
+        from: envelopeList(env.from)[0] || { name: '', address: '' },
+        to: envelopeList(env.to),
+        date: when ? new Date(when).toISOString() : null,
+        seen: flags.has('\\Seen'),
+        flagged: flags.has('\\Flagged'),
+        answered: flags.has('\\Answered'),
+        draft: flags.has('\\Draft'),
+        size: Number(msg.size ?? 0),
+        hasAttachments: info.attachments,
+        preview: '',
+        previewPart: info.preview,
+      })
+    }
+    rows.sort((a, b) => b.uid - a.uid)
+
+    // One preview line per mail: the first bytes of its text part, fetched in a few grouped commands.
+    const groups = new Map()
+    for (const row of rows) {
+      const cached = previewCache.get(`${account.id}|${path}|${validity}|${row.uid}`)
+      if (cached !== undefined) row.preview = cached
+      else if (row.previewPart) {
+        // HTML-only mails open with a long <head>; they get more bytes to reach the first words.
+        const group = `${row.previewPart.html ? 'h' : 't'}${row.previewPart.part}`
+        const list = groups.get(group) || []
+        list.push(row)
+        groups.set(group, list)
+      }
+    }
+    for (const [group, list] of groups) {
+      const part = group.slice(1)
+      const maxLength = group.startsWith('h') ? PREVIEW_BYTES_HTML : PREVIEW_BYTES
+      const byId = new Map(list.map((row) => [row.uid, row]))
+      try {
+        for await (const msg of client.fetch([...byId.keys()].join(','), { uid: true, bodyParts: [{ key: part, start: 0, maxLength }] }, { uid: true })) {
+          const row = byId.get(Number(msg.uid))
+          const chunk = msg.bodyParts ? [...msg.bodyParts.values()][0] : null
+          if (!row || !chunk) continue
+          let text = decodeCharset(decodeTransfer(Buffer.from(chunk), row.previewPart.encoding), row.previewPart.charset)
+          // The first bytes may end inside a <style> block, a tag or a character; none of that belongs in the line.
+          if (row.previewPart.html) text = htmlToText(text.replace(/<(script|style|head|title)\b(?![\s\S]*<\/\1>)[\s\S]*$/i, '').replace(/<[^>]*$/, ''))
+          row.preview = text.replace(/\uFFFD+$/, '').replace(/\s+/g, ' ').trim().slice(0, PREVIEW_CHARS)
+        }
+      } catch (err) {
+        // A preview is a nicety; the list still shows without it.
+        if (!client.usable) throw err
+      }
+    }
+    for (const row of rows) {
+      rememberPreview(`${account.id}|${path}|${validity}|${row.uid}`, row.preview)
+      delete row.previewPart
+    }
+    return rows
+  }
+
   async function handleList(req, res) {
     const account = await accountOf(req)
     const body = await readBody(req, BODY_LIMIT_SMALL)
@@ -475,7 +544,6 @@ export function createMailApi({ rest, mailAccessOf, logEmail, readBody, json }) 
 
     const result = await withFolder(account, path, async (client) => {
       const exists = Number(client.mailbox?.exists ?? 0)
-      const validity = String(client.mailbox?.uidValidity ?? '')
       let range = ''
       let byUid = false
       let total = exists
@@ -496,70 +564,67 @@ export function createMailApi({ rest, mailAccessOf, logEmail, readBody, json }) 
         range = `${Math.max(1, high - limit + 1)}:${high}`
       }
 
-      const rows = []
-      for await (const msg of client.fetch(range, { uid: true, flags: true, envelope: true, bodyStructure: true, size: true, internalDate: true }, { uid: byUid })) {
-        const env = msg.envelope || {}
-        const info = inspectStructure(msg.bodyStructure)
-        const flags = msg.flags || new Set()
-        const when = env.date || msg.internalDate || null
-        rows.push({
-          uid: Number(msg.uid),
-          subject: String(env.subject || '').trim() || '(No Subject)',
-          from: envelopeList(env.from)[0] || { name: '', address: '' },
-          to: envelopeList(env.to),
-          date: when ? new Date(when).toISOString() : null,
-          seen: flags.has('\\Seen'),
-          flagged: flags.has('\\Flagged'),
-          answered: flags.has('\\Answered'),
-          draft: flags.has('\\Draft'),
-          size: Number(msg.size ?? 0),
-          hasAttachments: info.attachments,
-          preview: '',
-          previewPart: info.preview,
-        })
-      }
-      rows.sort((a, b) => b.uid - a.uid)
-
-      // One preview line per mail: the first bytes of its text part, fetched in a few grouped commands.
-      const groups = new Map()
-      for (const row of rows) {
-        const cached = previewCache.get(`${account.id}|${path}|${validity}|${row.uid}`)
-        if (cached !== undefined) row.preview = cached
-        else if (row.previewPart) {
-          // HTML-only mails open with a long <head>; they get more bytes to reach the first words.
-          const group = `${row.previewPart.html ? 'h' : 't'}${row.previewPart.part}`
-          const list = groups.get(group) || []
-          list.push(row)
-          groups.set(group, list)
-        }
-      }
-      for (const [group, list] of groups) {
-        const part = group.slice(1)
-        const maxLength = group.startsWith('h') ? PREVIEW_BYTES_HTML : PREVIEW_BYTES
-        const byId = new Map(list.map((row) => [row.uid, row]))
-        try {
-          for await (const msg of client.fetch([...byId.keys()].join(','), { uid: true, bodyParts: [{ key: part, start: 0, maxLength }] }, { uid: true })) {
-            const row = byId.get(Number(msg.uid))
-            const chunk = msg.bodyParts ? [...msg.bodyParts.values()][0] : null
-            if (!row || !chunk) continue
-            let text = decodeCharset(decodeTransfer(Buffer.from(chunk), row.previewPart.encoding), row.previewPart.charset)
-            // The first bytes may end inside a <style> block, a tag or a character; none of that belongs in the line.
-            if (row.previewPart.html) text = htmlToText(text.replace(/<(script|style|head|title)\b(?![\s\S]*<\/\1>)[\s\S]*$/i, '').replace(/<[^>]*$/, ''))
-            row.preview = text.replace(/\uFFFD+$/, '').replace(/\s+/g, ' ').trim().slice(0, PREVIEW_CHARS)
-          }
-        } catch (err) {
-          // A preview is a nicety; the list still shows without it.
-          if (!client.usable) throw err
-        }
-      }
-      for (const row of rows) {
-        rememberPreview(`${account.id}|${path}|${validity}|${row.uid}`, row.preview)
-        delete row.previewPart
-      }
+      const rows = await summariesOf(account, client, path, range, byUid)
       return { total, messages: rows }
     }, { readOnly: true })
 
     json(res, 200, { ok: true, folder: path, offset, limit, ...result })
+  }
+
+  /**
+   * The conversation a mail belongs to (owner, 4 Dec 2026: the whole chain of replies, as Apple Mail shows it):
+   * the mails it answers and the mails that answer it, found by their Message-ID / References headers in this
+   * folder, the Inbox, Sent and Archive. Oldest first. A mailbox that cannot search headers just gives no chain.
+   */
+  async function handleThread(req, res) {
+    const account = await accountOf(req)
+    const body = await readBody(req, BODY_LIMIT_SMALL)
+    const path = folderPath(body.folder)
+    const uid = uidList(body.uid)[0]
+
+    const head = await withFolder(account, path, async (client) => {
+      const msg = await client.fetchOne(String(uid), { uid: true, envelope: true, headers: ['references', 'in-reply-to'] }, { uid: true })
+      if (!msg) throw httpError(404, 'This mail is no longer in the folder. Refresh the list.')
+      const raw = (msg.headers ? Buffer.from(msg.headers).toString('latin1') : '').replace(/\r?\n[ \t]+/g, ' ')
+      const idsOf = (name) => (raw.match(new RegExp(`^${name}:(.*)$`, 'im'))?.[1] || '').match(/<[^<>\s]+>/g) || []
+      return { messageId: String(msg.envelope?.messageId || '').trim(), references: idsOf('references'), inReplyTo: idsOf('in-reply-to') }
+    }, { readOnly: true })
+
+    const ancestors = [...new Set([...head.references, ...head.inReplyTo])].filter((id) => id !== head.messageId)
+    if (!head.messageId && !ancestors.length) {
+      json(res, 200, { ok: true, messages: [] })
+      return
+    }
+    const terms = []
+    for (const id of [head.messageId, ...ancestors.slice(-THREAD_MAX_IDS)].filter(Boolean)) terms.push({ header: { 'message-id': id } })
+    // Every mail of a chain names the first one in its References, so one search finds the later replies too.
+    for (const id of new Set([head.references[0] || ancestors[0] || head.messageId, head.messageId].filter(Boolean))) {
+      terms.push({ header: { references: id } })
+      terms.push({ header: { 'in-reply-to': id } })
+    }
+
+    const folders = await withClient(account, (client) => foldersOf(account, client))
+    const places = [path, ...folders.filter((f) => ['inbox', 'sent', 'archive'].includes(f.role)).map((f) => f.path)]
+    const byId = new Map()
+    for (const place of [...new Set(places)]) {
+      let rows = []
+      try {
+        rows = await withFolder(account, place, async (client) => {
+          const found = ((await client.search({ or: terms }, { uid: true })) || []).sort((a, b) => b - a).slice(0, THREAD_MAX_MAILS)
+          return found.length ? summariesOf(account, client, place, found.join(','), true) : []
+        }, { readOnly: true })
+      } catch {
+        rows = []
+      }
+      const role = folders.find((f) => f.path === place)?.role || ''
+      for (const row of rows) {
+        const key = row.messageId || `${place}|${row.uid}`
+        // The same mail can sit in two folders (a copy to myself): the one in the open folder is the one shown.
+        if (!byId.has(key)) byId.set(key, { ...row, folder: place, folderRole: role })
+      }
+    }
+    const messages = [...byId.values()].sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).slice(-THREAD_MAX_MAILS)
+    json(res, 200, { ok: true, messages })
   }
 
   async function handleMessage(req, res) {
@@ -654,9 +719,11 @@ export function createMailApi({ rest, mailAccessOf, logEmail, readBody, json }) 
     const account = await accountOf(req, 'edit')
     const body = await readBody(req, BODY_LIMIT_SMALL)
     const path = folderPath(body.folder)
-    const uids = uidList(body.uids)
-    const range = uids.join(',')
+    // `all` is "Mark All as Read": every mail of the folder, not only the ones the screen has loaded.
+    const all = body.all === true
+    const range = all ? '1:*' : uidList(body.uids).join(',')
     await withFolder(account, path, async (client) => {
+      if (all && !Number(client.mailbox?.exists ?? 0)) return
       if (typeof body.seen === 'boolean') {
         if (body.seen) await client.messageFlagsAdd(range, ['\\Seen'], { uid: true })
         else await client.messageFlagsRemove(range, ['\\Seen'], { uid: true })
@@ -953,6 +1020,7 @@ export function createMailApi({ rest, mailAccessOf, logEmail, readBody, json }) 
       'POST /mail/unread': handleUnread,
       'POST /mail/list': handleList,
       'POST /mail/message': handleMessage,
+      'POST /mail/thread': handleThread,
       'POST /mail/attachment': handleAttachment,
       'POST /mail/flags': handleFlags,
       'POST /mail/move': handleMove,

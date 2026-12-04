@@ -1,11 +1,13 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { toast } from 'sonner'
 import { CornerUpLeft, Forward, Loader2, Paperclip, Send, X } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { blobToBase64 } from '@/lib/sendAppEmail'
 import { cn } from '@/lib/utils'
-import { saveDraft, sendMail, type MailAttachment, type MailDraftInput, type MailQuoteRef, type MailUpload } from './mailApi'
-import { addressOf, EMAIL_PATTERN, formatSize } from './mailFormat'
+import { fetchMessage, saveDraft, sendMail, type MailAttachment, type MailDraftInput, type MailMessage, type MailQuoteRef, type MailUpload } from './mailApi'
+import { addressLine, addressOf, EMAIL_PATTERN, formatFullDate, formatSize, fullAddress } from './mailFormat'
+import { MailHtmlFrame } from './MailHtmlFrame'
+import { useLoadPictures } from './mailPrefs'
 
 const MAX_ATTACH_BYTES = 20 * 1024 * 1024
 const MAX_ATTACH_FILES = 20
@@ -166,6 +168,27 @@ export function MailCompose({
   const [error, setError] = useState('')
   const [asking, setAsking] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
+  // The mail being answered or forwarded, shown under the message as it will travel with it (owner, 4 Dec 2026:
+  // the earlier replies must stay in view while writing). undefined while it loads, null when it could not be read.
+  const [original, setOriginal] = useState<MailMessage | null | undefined>(undefined)
+  const autoPictures = useLoadPictures()
+  const quoteFolder = init.quote?.folder
+  const quoteUid = init.quote?.uid
+  useEffect(() => {
+    if (!quoteFolder || !quoteUid) return
+    let cancelled = false
+    // Not marked read: looking at it here is not reading it in the mailbox.
+    fetchMessage(quoteFolder, quoteUid, false)
+      .then((found) => {
+        if (!cancelled) setOriginal(found)
+      })
+      .catch(() => {
+        if (!cancelled) setOriginal(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [quoteFolder, quoteUid])
 
   const snapshot = JSON.stringify([to, cc, bcc, subject, text, uploads.map((u) => u.filename), keptIndexes, withQuote])
   const [initial] = useState(snapshot)
@@ -401,6 +424,41 @@ export function MailCompose({
                   <button type="button" className="shrink-0 text-amber-700 hover:underline" onClick={() => setWithQuote(true)}>
                     Include It
                   </button>
+                </>
+              )}
+            </div>
+          ) : null}
+
+          {init.quote && withQuote && original !== null ? (
+            <div className="shrink-0 border-t border-stone-200 pb-3">
+              {original === undefined ? (
+                <p className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
+                  <Loader2 size={13} className="animate-spin" aria-hidden /> Loading the Original Mail…
+                </p>
+              ) : (
+                <>
+                  <div className="px-4 pt-2.5 text-xs leading-relaxed text-muted-foreground">
+                    {init.quote.mode === 'forward' ? (
+                      <>
+                        <p>---------- Forwarded message ----------</p>
+                        <p>From: {original.from.map(fullAddress).join(', ') || 'Unknown sender'}</p>
+                        {original.date ? <p>Date: {formatFullDate(original.date)}</p> : null}
+                        <p>Subject: {original.subject}</p>
+                        {original.to.length ? <p>To: {addressLine(original.to)}</p> : null}
+                      </>
+                    ) : (
+                      <p>
+                        On {original.date ? formatFullDate(original.date) : 'an earlier date'}, {original.from.map(fullAddress).join(', ') || 'Unknown sender'} wrote:
+                      </p>
+                    )}
+                  </div>
+                  <div className={cn('mx-4 mt-1.5', init.quote.mode === 'reply' && 'border-l-2 border-stone-300')}>
+                    {original.html ? (
+                      <MailHtmlFrame html={original.html} loadRemote={autoPictures} onMailto={() => undefined} />
+                    ) : (
+                      <p className="whitespace-pre-wrap break-words px-3 py-2 text-sm leading-relaxed text-foreground/80">{original.text}</p>
+                    )}
+                  </div>
                 </>
               )}
             </div>
