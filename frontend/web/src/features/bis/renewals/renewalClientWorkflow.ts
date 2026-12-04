@@ -81,6 +81,26 @@ function renewalWorkbookFilename(form: BisRenewalForm): string {
   return `${safeBaseName(form.clientLabel || form.projectLabel)}_Renewal_Production.xlsx`
 }
 
+/**
+ * The two reports for CA attestation (owner, 3 Dec 2026): 'full' has every calculation (production value, marking
+ * fee, fees payable); 'production' has only a covering letter and Production, Rejection and Balance Quantity per
+ * period, for CAs who attest production alone.
+ */
+export type RenewalReportKind = 'full' | 'production'
+
+export const RENEWAL_REPORT_LABELS: Record<RenewalReportKind, string> = {
+  full: 'Full Calculation Report',
+  production: 'Production Only (for CA)',
+}
+
+function renewalProductionPdfFilename(form: BisRenewalForm): string {
+  return `${safeBaseName(form.clientLabel || form.projectLabel)}_Renewal_Production_For_CA.pdf`
+}
+
+function renewalReportFilename(form: BisRenewalForm, kind: RenewalReportKind): string {
+  return kind === 'production' ? renewalProductionPdfFilename(form) : renewalCalculationPdfFilename(form)
+}
+
 function renewalCalculationPdfFilename(form: BisRenewalForm): string {
   return `${safeBaseName(form.clientLabel || form.projectLabel)}_Renewal_Production_Report.pdf`
 }
@@ -414,20 +434,32 @@ export async function emailRenewalWorkbookToClient(form: BisRenewalForm, recipie
   return email
 }
 
-export async function emailRenewalCalculationPdfToClient(form: BisRenewalForm, recipient?: string): Promise<string> {
+export async function emailRenewalReportsToClient(
+  form: BisRenewalForm,
+  kinds: RenewalReportKind[],
+  recipient?: string,
+): Promise<string> {
   const email = recipient?.trim() || await resolveClientEmail(form.clientId)
   if (!email) throw new Error('Client email is missing. Update the email in Client Master before sending the report.')
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid client email address.')
-  const blob = await createRenewalCalculationPdf(form)
-  const attachment = await blobToBase64(blob)
+  const files = await createRenewalReportFiles(form, kinds)
+  const attachments = await Promise.all(files.map(async (file) => ({
+    filename: file.name, content: await blobToBase64(file), contentType: 'application/pdf',
+  })))
   const clientName = form.clientLabel || 'Client'
-  const subject = `BIS renewal production report — ${form.cmLDigits || form.isCodeLabel}`
+  const period = `${form.renewalPeriodFrom ? formatDisplayDate(form.renewalPeriodFrom) : 'the selected'} to ${form.renewalPeriodTo ? formatDisplayDate(form.renewalPeriodTo) : 'selected period'}`
+  const what = kinds.length > 1
+    ? 'the BIS license renewal production reports (full calculation report, and production-only statement with covering letter for the CA)'
+    : kinds[0] === 'production'
+      ? 'the BIS license renewal production statement with a covering letter for the CA'
+      : 'the calculated BIS license renewal production report'
+  const subject = `BIS renewal production ${kinds.length > 1 ? 'reports' : 'report'} — ${form.cmLDigits || form.isCodeLabel}`
   await sendAppEmail({
     to: email,
     subject,
-    html: `<p>Dear ${escapeHtml(clientName)},</p><p>Please find attached the calculated BIS license renewal production report for ${escapeHtml(form.renewalPeriodFrom ? formatDisplayDate(form.renewalPeriodFrom) : 'the selected')} to ${escapeHtml(form.renewalPeriodTo ? formatDisplayDate(form.renewalPeriodTo) : 'selected period')}.</p><p>Please review the period-wise production and overall calculation summary, and arrange CA attestation if the report is verified.</p><p>Regards,<br/>Quality Engineering</p>`,
-    text: `Dear ${clientName},\n\nPlease find attached the calculated BIS license renewal production report. Please review the period-wise production and overall calculation summary, and arrange CA attestation if the report is verified.\n\nRegards,\nQuality Engineering`,
-    attachments: [{ filename: renewalCalculationPdfFilename(form), content: attachment, contentType: 'application/pdf' }],
+    html: `<p>Dear ${escapeHtml(clientName)},</p><p>Please find attached ${escapeHtml(what)} for ${escapeHtml(period)}.</p><p>Please review the period-wise production and arrange CA attestation if the details are verified.</p><p>Regards,<br/>Quality Engineering</p>`,
+    text: `Dear ${clientName},\n\nPlease find attached ${what} for ${period}. Please review the period-wise production and arrange CA attestation if the details are verified.\n\nRegards,\nQuality Engineering`,
+    attachments,
   })
   return email
 }
@@ -578,12 +610,92 @@ export async function createRenewalCalculationPdf(form: BisRenewalForm): Promise
   })
 }
 
-export async function downloadRenewalCalculationPdf(form: BisRenewalForm): Promise<void> {
-  const blob = await createRenewalCalculationPdf(form)
-  triggerPdfDownload(blob, renewalCalculationPdfFilename(form))
+/** Covering letter to the CA, then Production, Rejection and Balance Quantity per period, with a space to attest. */
+export async function createRenewalProductionPdf(form: BisRenewalForm): Promise<Blob> {
+  const quantity = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 })
+  const unit = form.unitOfIs || 'unit'
+  const standardTitle = await standardTitleOf(form)
+  const today = new Date()
+  const todayText = formatDisplayDate(`${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`)
+  const firm = form.clientLabel || '—'
+  const licence = form.cmLDigits ? `CM/L-${form.cmLDigits}` : '—'
+  const isCode = [form.isCodeLabel, standardTitle].filter(Boolean).join(' — ') || '—'
+  const period = `${formatDisplayDate(form.renewalPeriodFrom) || '—'} to ${formatDisplayDate(form.renewalPeriodTo) || '—'}`
+  const amount = (value: string) => entered(value)
+  let totalProduction = 0
+  let totalRejection = 0
+  let totalBalance = 0
+  const tableRows = form.productionRows.map((row, index) => {
+    const production = amount(row.productionUnit)
+    const balance = amount(row.coveredUnit) ?? production
+    const rejection = production === null ? null : Math.max(0, production - (balance ?? production))
+    totalProduction += production ?? 0
+    totalRejection += rejection ?? 0
+    totalBalance += balance ?? 0
+    const show = (value: number | null) => (value === null ? '—' : quantity.format(value))
+    const cells = [String(index + 1), formatDisplayDate(row.periodFrom), formatDisplayDate(row.periodTo), show(production), show(rejection), show(balance)]
+    return `<tr>${cells.map((value) => `<td>${escapeHtml(value)}</td>`).join('')}</tr>`
+  }).join('')
+  const meta = (label: string, value: string) => `<div><span class="label">${escapeHtml(label)}</span><span class="value">${escapeHtml(value)}</span></div>`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>BIS License Renewal — Production Statement for CA Attestation</title><style>
+    @page{size:A4 portrait;margin:14mm 14mm 16mm}*{box-sizing:border-box}html,body{margin:0}body{font:10.5pt Arial,"Liberation Sans",sans-serif;color:#1c1917;line-height:1.45}
+    .letter{page-break-after:always;break-after:page}.letter p{margin:0 0 9px}.right{text-align:right}.subject{font-weight:bold;margin:14px 0 12px}.sign{margin-top:46px}
+    h1{font-size:14pt;margin:0;text-align:center}.sub{text-align:center;font-weight:bold;margin:3px 0 10px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:5px 16px;border:1px solid #a8a29e;padding:7px 9px;margin-bottom:10px}
+    .label{display:block;color:#57534e;font-size:8pt;text-transform:uppercase;letter-spacing:.04em}.value{font-weight:bold;font-size:9.5pt;overflow-wrap:anywhere}
+    table{width:100%;border-collapse:collapse;font-size:10pt}thead{display:table-header-group}tr{break-inside:avoid;page-break-inside:avoid}
+    th{background:#f0f0f0;font-weight:bold;text-align:center;padding:5px 4px;border:1px solid #57534e;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    td{padding:4px 6px;border:1px solid #a8a29e;text-align:right;white-space:nowrap}td:nth-child(-n+3){text-align:center}
+    .total td{font-weight:bold;background:#f5f5f4;border-top:2px solid #57534e}
+    .attest{margin-top:16px;border:1px solid #57534e;padding:10px 12px;break-inside:avoid;page-break-inside:avoid}.attest h2{font-size:11pt;margin:0 0 6px}
+    .fields{display:grid;grid-template-columns:1fr 1fr;gap:16px 24px;margin-top:22px}.field{border-top:1px solid #57534e;padding-top:3px;font-size:9pt;color:#44403c}
+  </style></head><body>
+  <section class="letter">
+    <p class="right">Date: ${escapeHtml(todayText)}</p>
+    <p>To,<br/>The Chartered Accountant</p>
+    <p class="subject">Subject: Request for attestation of production details for renewal of BIS licence ${escapeHtml(licence)}</p>
+    <p>Dear Sir / Madam,</p>
+    <p>We, <strong>${escapeHtml(firm)}</strong>${form.clientAddress ? `, ${escapeHtml(form.clientAddress)}` : ''}, hold BIS licence <strong>${escapeHtml(licence)}</strong> for <strong>${escapeHtml(isCode)}</strong>.</p>
+    <p>For the renewal of this licence, the Bureau of Indian Standards requires the production details for the period <strong>${escapeHtml(period)}</strong>, attested by a Chartered Accountant.</p>
+    <p>The period-wise Total Production, Rejection and Balance Quantity (${escapeHtml(unit)}) are given in the enclosed statement. We request you to verify them from our books of accounts, stock and production records, and to attest the statement with your signature, seal, membership number and UDIN.</p>
+    <p>We confirm that the records will be made available to you for verification.</p>
+    <p>Thanking you,</p>
+    <p class="sign">For <strong>${escapeHtml(firm)}</strong><br/><br/><br/>Authorised Signatory<br/>Name &amp; Designation:</p>
+    <p>Enclosure: Production statement for the period ${escapeHtml(period)}</p>
+  </section>
+  <section>
+    <h1>Production Statement</h1><div class="sub">For CA attestation — BIS licence renewal</div>
+    <div class="meta">${meta('Firm Name', firm)}${meta('CM/L Number', licence)}${meta('IS Code', isCode)}${meta('Production Period', period)}</div>
+    <table><colgroup><col style="width:8%"><col style="width:17%"><col style="width:17%"><col style="width:20%"><col style="width:18%"><col style="width:20%"></colgroup>
+      <thead><tr><th>S. No.</th><th>Period From</th><th>Period To</th><th>Total Production (${escapeHtml(unit)})</th><th>Rejection (${escapeHtml(unit)})</th><th>Balance Quantity (${escapeHtml(unit)})</th></tr></thead>
+      <tbody>${tableRows}<tr class="total"><td colspan="3">Total</td><td>${quantity.format(totalProduction)}</td><td>${quantity.format(totalRejection)}</td><td>${quantity.format(totalBalance)}</td></tr></tbody></table>
+    <div class="attest"><h2>Certificate</h2>
+      <p style="margin:0">We have verified the above production details of <strong>${escapeHtml(firm)}</strong> for the period ${escapeHtml(period)} from the books of accounts, stock and production records produced before us, and certify that they are true and correct.</p>
+      <div class="fields"><div class="field">Signature &amp; Seal of Chartered Accountant</div><div class="field">Name of CA / CA Firm</div><div class="field">Membership No. / FRN</div><div class="field">UDIN</div><div class="field">Place</div><div class="field">Date</div></div>
+    </div>
+  </section></body></html>`
+  return renderPdfViaPlaywright({
+    html,
+    filename: renewalProductionPdfFilename(form),
+    format: 'a4',
+    landscape: false,
+    margin: { top: '14mm', right: '14mm', bottom: '14mm', left: '14mm' },
+  })
 }
 
-export async function createRenewalCalculationPdfFile(form: BisRenewalForm): Promise<File> {
-  const blob = await createRenewalCalculationPdf(form)
-  return new File([blob], renewalCalculationPdfFilename(form), { type: 'application/pdf' })
+async function createRenewalReportFile(form: BisRenewalForm, kind: RenewalReportKind): Promise<File> {
+  if (kind === 'full' && !entered(form.basicUnitRate)) {
+    throw new Error('Enter the Basic Unit Rate for the Full Calculation Report, or choose Production Only (for CA).')
+  }
+  const blob = kind === 'production' ? await createRenewalProductionPdf(form) : await createRenewalCalculationPdf(form)
+  return new File([blob], renewalReportFilename(form, kind), { type: 'application/pdf' })
+}
+
+export async function createRenewalReportFiles(form: BisRenewalForm, kinds: RenewalReportKind[]): Promise<File[]> {
+  const files: File[] = []
+  for (const kind of kinds) files.push(await createRenewalReportFile(form, kind))
+  return files
+}
+
+export async function downloadRenewalReports(form: BisRenewalForm, kinds: RenewalReportKind[]): Promise<void> {
+  for (const file of await createRenewalReportFiles(form, kinds)) triggerPdfDownload(file, file.name)
 }
