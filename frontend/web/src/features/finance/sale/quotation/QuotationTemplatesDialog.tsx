@@ -28,14 +28,14 @@ import { cn } from '@/lib/utils'
 import { supabase } from '@/lib/supabaseClient'
 import { useAuth } from '@/hooks/useAuth'
 import { isLaboratoryDirector } from '@/lib/isLaboratoryDirector'
-import { TemplatesTab } from '@/features/settings/lab-settings/TemplatesTab'
+import { FinanceDesignPicker } from '../shared/FinanceDesignPicker'
 import {
+  BOOK_DOCUMENT_KIND_LABELS,
   DEFAULT_LAB_DOCUMENT_TEMPLATES,
-  DOCUMENT_TEMPLATE_KIND_OPTIONS,
+  type BookDocumentKind,
   type DocumentPageOrientation,
   type DocumentPaperSize,
   type DocumentPrintQuality,
-  type DocumentTemplateKind,
   type FinanceDocumentTemplate,
   type LabDocumentTemplates,
 } from '@/features/settings/lab-settings/documentTemplateTypes'
@@ -54,8 +54,8 @@ type SettingsPanel = 'page' | null
 type QuotationTemplatesDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Defaults to quotation — same dialog powers all Sale document templates. */
-  documentKind?: DocumentTemplateKind
+  /** Defaults to quotation — the same dialog serves every finance section. */
+  documentKind?: BookDocumentKind
 }
 
 type BoolKey = {
@@ -108,8 +108,7 @@ export function QuotationTemplatesDialog({
   const [footerPreviewUrl, setFooterPreviewUrl] = useState<string | null>(null)
 
   const current = templates[documentKind]
-  const kindLabel =
-    DOCUMENT_TEMPLATE_KIND_OPTIONS.find((o) => o.kind === documentKind)?.label ?? 'Document'
+  const kindLabel = BOOK_DOCUMENT_KIND_LABELS[documentKind] ?? 'Document'
 
   const headerNames = useMemo(() => {
     const names = headerTemplates.map((t) => t.name.trim()).filter(Boolean)
@@ -279,13 +278,7 @@ export function QuotationTemplatesDialog({
           {loading ? (
             <p className="px-2 py-6 text-sm text-stone-600">Loading Templates…</p>
           ) : (
-            <TemplatesTab
-              templates={templates}
-              onChange={setTemplates}
-              headerTemplates={headerTemplates}
-              footerTemplates={footerTemplates}
-              documentKind={documentKind}
-            />
+            <FinanceDesignPicker documentKind={documentKind} template={current} onChange={patchCurrent} />
           )}
         </div>
 

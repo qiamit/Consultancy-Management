@@ -9,6 +9,8 @@ import {
 } from '@/features/settings/lab-settings/documentTemplateTypes'
 import { fetchLabDocumentTemplates } from '@/features/settings/lab-settings/documentTemplatesConfig'
 import { supabase } from '@/lib/supabaseClient'
+import { buildDesignedDocumentHtml, designedStylesCss } from '../shared/buildDesignedDocumentHtml'
+import { designForKind } from '../shared/documentDesigns'
 import { amountInIndianRupeesWords } from './amountInIndianRupeesWords'
 import {
   fetchLabCompanySignContext,
@@ -799,45 +801,62 @@ function buildOneQuotationHtml(
   `
 }
 
-/** Full document HTML using Lab document_templates for the given kind. */
-export async function prepareQuotationDocumentHtml(
-  rows: QuotationRow[],
-  documentKind: BookDocumentKind = 'quotation',
-  templateOverride?: FinanceDocumentTemplate,
-): Promise<PreparedQuotationDocument> {
-  const docs = await fetchLabDocumentTemplates()
-  const template = templateOverride ?? templateForBook(docs, documentKind)
+/** What every document of one print run shares: letterhead pictures, our name, logo, bank and default seal. */
+export type DocumentPrintAssets = {
+  headerUrl: string | null
+  footerUrl: string | null
+  logoUrl: string | null
+  bank: QuotationBankDetails
+  companyName: string
+  /** Lab Settings seal, used by a document that carries no signature of its own. */
+  sealSignPath: string | null
+}
 
+export async function loadDocumentPrintAssets(template: FinanceDocumentTemplate): Promise<DocumentPrintAssets> {
   const headerName = template.headerTemplateName || QUOTATION_LETTER_HEADER_NAME
   const footerName = template.footerTemplateName || QUOTATION_LETTER_FOOTER_NAME
-
   const [letterhead, bank, companySign] = await Promise.all([
     resolveNamedLetterheadTemplates(headerName, footerName),
     fetchQuotationBankDetails(),
     fetchLabCompanySignContext(),
   ])
+  return {
+    headerUrl: letterhead.headerUrl,
+    footerUrl: letterhead.footerUrl,
+    logoUrl: await resolveSignatureSignedUrl(companySign.logoPath),
+    bank,
+    companyName: companySign.labName,
+    sealSignPath: companySign.sealSignPath || null,
+  }
+}
 
-  const logoUrl = await resolveSignatureSignedUrl(companySign.logoPath)
-  const signatureUrls = await Promise.all(
-    rows.map((r) =>
-      resolveSignatureSignedUrl(
-        quotationSealStoragePath(r.signature_image_path, r.signature_text, companySign.sealSignPath),
-      ),
-    ),
-  )
-
+/**
+ * The whole print document, in the template's design. Needs no network, so the Templates screen can draw every
+ * design from one set of assets. `signatureUrls` runs parallel to `rows`.
+ */
+export function renderDocumentHtml(
+  rows: QuotationRow[],
+  documentKind: BookDocumentKind,
+  template: FinanceDocumentTemplate,
+  assets: DocumentPrintAssets,
+  signatureUrls: Array<string | null>,
+): string {
+  const design = designForKind(documentKind, template.designId).id
   const body = rows
-    .map((row, i) =>
-      buildOneQuotationHtml(row, {
-        headerUrl: template.showLetterHeader ? letterhead.headerUrl : null,
-        footerUrl: template.showLetterFooter ? letterhead.footerUrl : null,
-        logoUrl,
-        bank,
+    .map((row, i) => {
+      const one = {
+        headerUrl: template.showLetterHeader ? assets.headerUrl : null,
+        footerUrl: template.showLetterFooter ? assets.footerUrl : null,
+        logoUrl: assets.logoUrl,
+        bank: assets.bank,
         signatureUrl: signatureUrls[i] ?? null,
-        companyName: companySign.labName,
+        companyName: assets.companyName,
         template,
-      }),
-    )
+      }
+      return design === 'classic'
+        ? buildOneQuotationHtml(row, one)
+        : buildDesignedDocumentHtml(row, one, documentKind, design)
+    })
     .join('<div style="page-break-after:always;height:0;"></div>')
 
   const title =
@@ -845,20 +864,37 @@ export async function prepareQuotationDocumentHtml(
       ? `${template.documentTitle || 'Document'} ${rows[0]?.quotation_number ?? ''}`.trim()
       : template.documentTitle || 'Documents'
 
-  const html = `<!doctype html>
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <title>${esc(title)}</title>
-<style>${quotationStylesCss(template)}</style>
+<style>${design === 'classic' ? quotationStylesCss(template) : designedStylesCss(template, design)}</style>
 </head>
 <body>
 ${body}
 </body>
 </html>`
+}
+
+/** Full document HTML using Lab document_templates for the given kind. */
+export async function prepareQuotationDocumentHtml(
+  rows: QuotationRow[],
+  documentKind: BookDocumentKind = 'quotation',
+  templateOverride?: FinanceDocumentTemplate,
+): Promise<PreparedQuotationDocument> {
+  const template = templateOverride ?? templateForBook(await fetchLabDocumentTemplates(), documentKind)
+  const assets = await loadDocumentPrintAssets(template)
+  const signatureUrls = await Promise.all(
+    rows.map((r) =>
+      resolveSignatureSignedUrl(
+        quotationSealStoragePath(r.signature_image_path, r.signature_text, assets.sealSignPath ?? ''),
+      ),
+    ),
+  )
 
   return {
-    html,
+    html: renderDocumentHtml(rows, documentKind, template, assets, signatureUrls),
     template,
     margins: {
       top: template.pageMarginTopMm,

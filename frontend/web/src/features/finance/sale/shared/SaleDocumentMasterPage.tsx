@@ -238,12 +238,6 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
     config.documentKind === 'paymentReceipt' ||
     config.documentKind === 'paymentMade' ||
     config.documentKind === 'refund'
-  const hasTemplates =
-    config.documentKind === 'proformaInvoice' ||
-    config.documentKind === 'invoice' ||
-    config.documentKind === 'creditNote' ||
-    config.documentKind === 'paymentReceipt'
-
   const canSave =
     !saveLoading &&
     form.quotationNumber.trim().length > 0 &&
@@ -978,7 +972,6 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
           selectedCount={selectedIds.size}
           page={safePage}
           pageCount={pageCount}
-          showTemplates={hasTemplates}
           onTemplates={() => setShowTemplates(true)}
           onExport={handleExport}
           onPrintSelected={handlePrintSelected}
@@ -994,16 +987,11 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         />
       </div>
 
-      {config.documentKind === 'proformaInvoice' ||
-      config.documentKind === 'invoice' ||
-      config.documentKind === 'creditNote' ||
-      config.documentKind === 'paymentReceipt' ? (
-        <QuotationTemplatesDialog
-          open={showTemplates}
-          onOpenChange={setShowTemplates}
-          documentKind={config.documentKind}
-        />
-      ) : null}
+      <QuotationTemplatesDialog
+        open={showTemplates}
+        onOpenChange={setShowTemplates}
+        documentKind={config.documentKind}
+      />
 
       <SaleDocumentPreviewDialog
         open={previewOpen}

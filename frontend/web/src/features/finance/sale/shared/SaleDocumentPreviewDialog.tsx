@@ -28,7 +28,7 @@ import {
   type DocumentPageOrientation,
   type DocumentPaperSize,
   type DocumentPrintQuality,
-  type DocumentTemplateKind,
+  type FinanceDesignId,
   type FinanceDocumentTemplate,
   type LabDocumentTemplates,
 } from '@/features/settings/lab-settings/documentTemplateTypes'
@@ -39,6 +39,7 @@ import {
 import { letterheadFromRow } from '@/features/settings/lab-settings/labSettingsDb'
 import { labFieldControlClass } from '@/features/settings/lab-settings/labSettingsUi'
 import { previewQuotationsWithTemplate } from '../quotation/outputQuotationDocument'
+import { designForKind, designsForKind } from './documentDesigns'
 import type { QuotationRow } from '../quotation/types'
 
 type SettingsTab = 'page' | 'print' | 'signature'
@@ -46,19 +47,6 @@ type SettingsTab = 'page' | 'print' | 'signature'
 type BoolKey = {
   [K in keyof FinanceDocumentTemplate]: FinanceDocumentTemplate[K] extends boolean ? K : never
 }[keyof FinanceDocumentTemplate]
-
-function persistKind(kind: BookDocumentKind): DocumentTemplateKind {
-  if (
-    kind === 'purchase' ||
-    kind === 'purchaseOrder' ||
-    kind === 'debitNote' ||
-    kind === 'salesDebitNote'
-  ) {
-    return 'invoice'
-  }
-  if (kind === 'paymentMade' || kind === 'refund') return 'paymentReceipt'
-  return kind
-}
 
 function ToggleRow({
   id,
@@ -117,8 +105,6 @@ export function SaleDocumentPreviewDialog({
 }) {
   const { role } = useAuth()
   const canEditTemplates = isLaboratoryDirector(role)
-  const storageKind = persistKind(documentKind)
-
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('page')
   const [templates, setTemplates] = useState<LabDocumentTemplates>(DEFAULT_LAB_DOCUMENT_TEMPLATES)
   const [headerNames, setHeaderNames] = useState<string[]>(['General Letter Header'])
@@ -137,7 +123,7 @@ export function SaleDocumentPreviewDialog({
   const patchCurrent = (patch: Partial<FinanceDocumentTemplate>) => {
     setTemplates((prev) => ({
       ...prev,
-      [storageKind]: { ...prev[storageKind], ...patch },
+      [documentKind]: { ...prev[documentKind], ...patch },
     }))
     setDirty(true)
   }
@@ -302,6 +288,24 @@ export function SaleDocumentPreviewDialog({
                     ))}
                   </TabsList>
                   <TabsContent value="page" className="mt-0 space-y-2 focus-visible:ring-0">
+                    <div className="space-y-1">
+                      <Label className="text-[10px]">Design</Label>
+                      <Select
+                        value={designForKind(documentKind, current.designId).id}
+                        onValueChange={(v) => patchCurrent({ designId: v as FinanceDesignId })}
+                      >
+                        <SelectTrigger className={cn(labFieldControlClass, '!h-8')}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {designsForKind(documentKind).map((d) => (
+                            <SelectItem key={d.id} value={d.id}>
+                              {d.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
                     <div className="space-y-1">
                       <Label className="text-[10px]">Document Title</Label>
                       <Input
