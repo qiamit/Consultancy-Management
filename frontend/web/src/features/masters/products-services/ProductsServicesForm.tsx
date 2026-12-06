@@ -21,6 +21,7 @@ import {
   ITEM_TYPES,
   formatMoneyInput,
   isProductStockFieldVisible,
+  hsnSacProblem,
   isValidNumberOrEmpty,
   sanitizeMoneyInput,
   type ItemType,
@@ -113,6 +114,8 @@ export function ProductsServicesForm({
     (showStock &&
       (!isValidNumberOrEmpty(form.openingStock) || !isValidNumberOrEmpty(form.lowStockAlert)))
 
+  const hsnError = hsnSacProblem(form.itemType, form.hsnCode)
+
   const set = <K extends keyof ProductServiceForm>(key: K, value: ProductServiceForm[K]) => {
     onChange({ ...form, [key]: value })
   }
@@ -130,6 +133,11 @@ export function ProductsServicesForm({
         {priceError ? (
           <p className="mb-4 border-l-2 border-destructive bg-destructive/5 px-3 py-2 text-sm text-destructive">
             Price, GST, discount and stock values must be valid numbers.
+          </p>
+        ) : null}
+        {hsnError ? (
+          <p className="mb-4 border-l-2 border-destructive bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            {hsnError}
           </p>
         ) : null}
 
@@ -184,14 +192,16 @@ export function ProductsServicesForm({
 
           <div className={fieldCellClass}>
             <div className="flex h-5 items-center">
-              <Label htmlFor="ps-hsn">Item HSN Code</Label>
+              <Label htmlFor="ps-hsn">{form.itemType === 'Service' ? 'Item SAC Code' : 'Item HSN Code'}</Label>
             </div>
             <div className="relative min-w-0">
               <Input
                 id="ps-hsn"
                 value={form.hsnCode}
-                onChange={(e) => set('hsnCode', e.target.value)}
-                placeholder="HSN Code"
+                onChange={(e) => set('hsnCode', e.target.value.replace(/\s+/g, ''))}
+                inputMode="numeric"
+                aria-invalid={hsnError ? true : undefined}
+                placeholder={form.itemType === 'Service' ? 'SAC Code' : 'HSN Code'}
                 className="min-w-0 !pr-9"
               />
               <a

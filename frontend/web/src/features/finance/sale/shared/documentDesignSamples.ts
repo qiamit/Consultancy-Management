@@ -15,6 +15,7 @@ const SAMPLE_ITEMS: QuotationRow = {
   client_address: 'Plot No. 12, Industrial Area, Phase II, Raipur - 492001, Chhattisgarh',
   client_gst_number: '22AAAAA0000A1Z5',
   gst_supply_mode: 'intra',
+  place_of_supply: '22',
   subject: 'BIS Licence for TMT Bars as per IS 1786',
   reference_no: 'PO/SSI/118',
   status: 'Draft',

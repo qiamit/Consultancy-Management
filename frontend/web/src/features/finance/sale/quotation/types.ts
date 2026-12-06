@@ -30,29 +30,34 @@ const BASE_STATUS_OPTIONS: Array<{ value: QuotationStatus; label: string }> = [
   { value: 'Finalized', label: 'Finalized' },
 ]
 
+/** Stored as 'Rejected' (the books read it as cancelled); a cancelled document keeps its number. */
+const CANCELLED_OPTION: { value: QuotationStatus; label: string } = { value: 'Rejected', label: 'Cancelled' }
+
 /** Status dropdown options per finance document kind. */
 export function statusOptionsForDocumentKind(
   kind: string | null | undefined,
 ): Array<{ value: QuotationStatus; label: string }> {
   switch (kind) {
     case 'proformaInvoice':
-      return [...BASE_STATUS_OPTIONS, { value: 'Invoice', label: 'Convert to Invoice' }]
+      return [...BASE_STATUS_OPTIONS, CANCELLED_OPTION, { value: 'Invoice', label: 'Convert to Invoice' }]
     case 'invoice':
       return [
         ...BASE_STATUS_OPTIONS,
+        CANCELLED_OPTION,
         { value: 'CreditNote', label: 'Convert to Credit Note' },
         { value: 'Payment', label: 'Convert to Payment Receipt' },
       ]
     case 'creditNote':
-    case 'paymentReceipt':
     case 'purchase':
-    case 'paymentMade':
     case 'debitNote':
-    case 'refund':
     case 'salesDebitNote':
+      return [...BASE_STATUS_OPTIONS, CANCELLED_OPTION]
+    case 'paymentReceipt':
+    case 'paymentMade':
+    case 'refund':
       return BASE_STATUS_OPTIONS
     case 'purchaseOrder':
-      return [...BASE_STATUS_OPTIONS, { value: 'Converted', label: 'Convert to Purchase Bill' }]
+      return [...BASE_STATUS_OPTIONS, CANCELLED_OPTION, { value: 'Converted', label: 'Convert to Purchase Bill' }]
     default:
       return QUOTATION_STATUS_OPTIONS
   }
@@ -72,6 +77,19 @@ export const QUOTATION_STATUS_LABELS: Record<QuotationStatus, string> = {
   Rejected: 'Rejected',
   Expired: 'Expired',
   Converted: 'Convert to Invoice',
+}
+
+/**
+ * A status in the words of the section it is shown in. Outside the quotation list "Invoice" and
+ * "Proforma" are a document's own state, not an action, and "Rejected" means cancelled.
+ */
+export function statusLabelForKind(kind: string | null | undefined, status: string): string {
+  if (kind && kind !== 'quotation') {
+    if (status === 'Rejected') return 'Cancelled'
+    if (kind === 'invoice' && status === 'Invoice') return 'Invoice'
+    if (kind === 'proformaInvoice' && status === 'Proforma') return 'Proforma'
+  }
+  return quotationStatusLabel(status)
 }
 
 export function quotationStatusLabel(status: string): string {
@@ -119,9 +137,13 @@ export type QuotationRow = {
   client_gst_number: string | null
   /** Tax invoice and credit note: intra = CGST+SGST, inter = IGST. */
   gst_supply_mode?: 'intra' | 'inter' | null
+  /** Place of supply as a GST state code ("22"). Null on documents saved before it was stored. */
+  place_of_supply?: string | null
   subject: string | null
   /** Against-document / PO / invoice number (not payment mode). */
   reference_no: string | null
+  /** Date of the document named in reference_no (a credit / debit note prints the invoice's date). */
+  reference_date?: string | null
   status: QuotationStatus
   payment_terms: string | null
   notes: string | null
@@ -178,6 +200,8 @@ export type QuotationForm = {
   contactMobile: string
   clientAddress: string
   clientGstNumber: string
+  /** Place of supply as a GST state code. Empty = taken from the client's GSTIN or state. */
+  placeOfSupply: string
   subject: string
   referenceNo: string
   status: QuotationStatus
@@ -271,6 +295,7 @@ export function emptyQuotationForm(nextNumber = ''): QuotationForm {
     contactMobile: '',
     clientAddress: '',
     clientGstNumber: '',
+    placeOfSupply: '',
     subject: '',
     referenceNo: '',
     status: 'Draft',
@@ -590,6 +615,7 @@ export function rowToForm(row: QuotationRow, asCopy = false, nextNumber = ''): Q
     contactMobile: row.contact_mobile ?? '',
     clientAddress: row.client_address ?? '',
     clientGstNumber: row.client_gst_number ?? '',
+    placeOfSupply: row.place_of_supply ?? '',
     subject: row.subject ?? '',
     referenceNo: row.reference_no ?? '',
     status: asCopy ? 'Draft' : row.status,

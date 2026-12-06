@@ -180,7 +180,10 @@ function StatusSelect({
   statusOptions: Array<{ value: QuotationStatus; label: string }>
   onStatusChange: (row: QuotationRow, status: QuotationStatus) => void
 }) {
-  const inOptions = statusOptions.some((o) => o.value === row.status)
+  const chosen = statusOptions.find((o) => o.value === row.status)
+  const inOptions = Boolean(chosen)
+  // The wording of this section's own list ("Cancelled", "Invoice"), not the quotation wording.
+  const shownLabel = chosen?.label ?? quotationStatusLabel(row.status)
   return (
     <Select
       value={row.status}
@@ -198,7 +201,7 @@ function StatusSelect({
         aria-label={`Status for ${row.quotation_number}`}
       >
         <SelectValue placeholder="Status">
-          {quotationStatusLabel(row.status)}
+          {shownLabel}
         </SelectValue>
       </SelectTrigger>
       <SelectContent className="rounded-none border-stone-500">
@@ -209,7 +212,7 @@ function StatusSelect({
         ))}
         {!inOptions ? (
           <SelectItem value={row.status} className="text-sm">
-            {quotationStatusLabel(row.status)}
+            {shownLabel}
           </SelectItem>
         ) : null}
       </SelectContent>

@@ -84,19 +84,73 @@ export default function ReportsPage() {
     }
   }, [report, from, to])
 
-  const exportTds = (format: 'csv' | 'xlsx') => {
-    const rows = tdsRows.map((row) => ({
-      Date: row.txn_date,
-      PAN: row.pan,
-      'Party Name': row.party_name,
-      'TDS Section': row.tds_section,
-      'Taxable Amount': row.taxable_amount,
-      'TDS Amount': row.tds_amount,
+  const showsGstRegister = report === 'gst_sales' && gstRegister !== null
+
+  /** The rows on screen, as a sheet: the same columns, with numbers left as numbers. */
+  const exportRows = (): Array<Record<string, string | number>> => {
+    if (report === 'tds_return') {
+      return tdsRows.map((row) => ({
+        Date: row.txn_date,
+        PAN: row.pan,
+        'Party Name': row.party_name,
+        'TDS Section': row.tds_section,
+        'Taxable Amount': row.taxable_amount,
+        'TDS Amount': row.tds_amount,
+      }))
+    }
+    if (report === 'ageing') {
+      return ageing.map((row) => ({ Bucket: row.bucket, Invoices: row.invoice_count, Outstanding: row.outstanding }))
+    }
+    if (report === 'stock') {
+      return stock.map((row) => ({
+        Item: row.item_name,
+        'Stock on Hand': row.stock_on_hand,
+        'Low Stock': row.low_stock ? 'Yes' : 'No',
+      }))
+    }
+    if (showsGstRegister) {
+      return (gstRegister ?? []).map((row) => ({
+        Date: row.document_date,
+        'Document Type': documentTypeLabel(row.document_type),
+        'Document No.': row.document_number,
+        'Against Invoice': row.against_invoice ?? '',
+        Party: row.party_name,
+        GSTIN: row.party_gstin ?? '',
+        Supply: row.supply_mode === 'inter' ? 'Inter-State' : row.supply_mode === 'intra' ? 'Intra-State' : '',
+        'Taxable Value': row.taxable_value,
+        CGST: row.cgst,
+        SGST: row.sgst,
+        IGST: row.igst,
+        'Total GST': row.tax_total,
+        'Document Value': row.document_total,
+      }))
+    }
+    return rows.map((row) => ({
+      Party: row.party_name || row.label,
+      Document: row.document_number || '',
+      Amount: row.amount,
+      Tax: row.tax_amount,
     }))
+  }
+  const exportCount =
+    report === 'tds_return'
+      ? tdsRows.length
+      : report === 'ageing'
+        ? ageing.length
+        : report === 'stock'
+          ? stock.length
+          : showsGstRegister
+            ? (gstRegister?.length ?? 0)
+            : rows.length
+
+  const exportReport = (format: 'csv' | 'xlsx') => {
+    const sheetRows = exportRows()
+    const label = REPORTS.find((item) => item.id === report)?.label ?? 'Report'
     const workbook = XLSX.utils.book_new()
-    const sheet = XLSX.utils.json_to_sheet(rows)
-    XLSX.utils.book_append_sheet(workbook, sheet, 'TDS Details')
-    const filename = `tds-return-${from}-to-${to}`
+    const sheet = XLSX.utils.json_to_sheet(sheetRows)
+    XLSX.utils.book_append_sheet(workbook, sheet, label.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31))
+    const dated = report !== 'ageing' && report !== 'stock'
+    const filename = `${report.replace(/_/g, '-')}${dated ? `-${from}-to-${to}` : ''}`
     if (format === 'xlsx') {
       XLSX.writeFile(workbook, `${filename}.xlsx`)
       return
@@ -131,12 +185,12 @@ export default function ReportsPage() {
           </div>
         </div>
         {message ? <p className="text-sm text-red-700">{message}</p> : null}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" className="min-h-10" disabled={loading || !exportCount} onClick={() => exportReport('xlsx')}><Download size={15} /> Excel</Button>
+          <Button type="button" variant="outline" className="min-h-10" disabled={loading || !exportCount} onClick={() => exportReport('csv')}><Download size={15} /> CSV</Button>
+        </div>
         {report === 'tds_return' ? (
           <>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" className="min-h-10" disabled={loading || !tdsRows.length} onClick={() => exportTds('xlsx')}><Download size={15} /> Excel</Button>
-              <Button type="button" variant="outline" className="min-h-10" disabled={loading || !tdsRows.length} onClick={() => exportTds('csv')}><Download size={15} /> CSV</Button>
-            </div>
             <p className="text-xs text-stone-600">Draft report only. Confirm PAN, section and tax treatment with your tax professional before filing.</p>
             {loading ? <BookListSkeleton /> : tdsRows.length ? (
               <div className="overflow-x-auto">

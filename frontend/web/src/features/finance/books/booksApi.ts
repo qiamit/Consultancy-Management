@@ -1,5 +1,13 @@
 import { supabase } from '@/lib/supabaseClient'
-import { allocateDocumentNumber } from '@/features/finance/sale/shared/documentSeriesApi'
+import {
+  allocateDocumentNumber,
+  previewDocumentNumber,
+  releaseDocumentNumber,
+  settleDocumentNumber,
+  type NumberPreview,
+} from '@/features/finance/sale/shared/documentSeriesApi'
+
+export type { NumberPreview }
 
 export function currentFinancialYear(today = new Date()): { from: string; to: string } {
   const startYear = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1
@@ -34,6 +42,7 @@ export type ExpenseRow = {
   id: string
   expense_number: string
   expense_date: string
+  category_id: string
   category_name: string
   amount: number
   notes: string
@@ -45,7 +54,7 @@ export const EXPENSE_LIST_LIMIT = 200
 export async function listExpenses(): Promise<ExpenseRow[]> {
   const { data, error } = await supabase
     .from('finance_expenses')
-    .select('id, expense_number, expense_date, amount, notes, expense_categories(name)')
+    .select('id, expense_number, expense_date, category_id, amount, notes, expense_categories(name)')
     .neq('expense_status', 'cancelled')
     .order('expense_date', { ascending: false })
     .limit(EXPENSE_LIST_LIMIT)
@@ -58,6 +67,7 @@ export async function listExpenses(): Promise<ExpenseRow[]> {
       id: string
       expense_number: string
       expense_date: string
+      category_id: string | null
       amount: number
       notes: string | null
       expense_categories: { name?: string } | { name?: string }[] | null
@@ -67,6 +77,7 @@ export async function listExpenses(): Promise<ExpenseRow[]> {
       id: row.id,
       expense_number: row.expense_number,
       expense_date: String(row.expense_date ?? '').slice(0, 10),
+      category_id: row.category_id ?? '',
       category_name: category?.name ?? '',
       amount: Number(row.amount) || 0,
       notes: row.notes ?? '',
@@ -105,6 +116,21 @@ export async function nextExpenseNumber(): Promise<string> {
     /* series is not live yet */
   }
   return `EX-${new Date().getFullYear()}-0001`
+}
+
+/** Number for a new expense form; it is taken from the series only when the expense is saved. */
+export function previewExpenseNumber(): Promise<NumberPreview> {
+  return previewDocumentNumber('expense', nextExpenseNumber)
+}
+
+export function settleExpenseNumber(typed: string, shown: NumberPreview | null): Promise<string> {
+  return settleDocumentNumber('expense', typed, shown)
+}
+
+export async function deleteExpense(row: Pick<ExpenseRow, 'id' | 'expense_number'>): Promise<void> {
+  const { error } = await supabase.from('finance_expenses').delete().eq('id', row.id)
+  if (error) throw error
+  await releaseDocumentNumber('expense', row.expense_number)
 }
 
 export type LedgerRow = {
@@ -315,6 +341,22 @@ export async function nextJournalNumber(): Promise<string> {
     /* series is not live yet */
   }
   return `JN-${new Date().getFullYear()}-0001`
+}
+
+/** Number for a new journal form; it is taken from the series only when the journal is saved. */
+export function previewJournalNumber(): Promise<NumberPreview> {
+  return previewDocumentNumber('journal', nextJournalNumber)
+}
+
+export function settleJournalNumber(typed: string, shown: NumberPreview | null): Promise<string> {
+  return settleDocumentNumber('journal', typed, shown)
+}
+
+/** Removes a journal and its lines (the lines go with the journal). */
+export async function deleteJournal(row: Pick<JournalRow, 'id' | 'journal_number'>): Promise<void> {
+  const { error } = await supabase.from('finance_journals').delete().eq('id', row.id)
+  if (error) throw error
+  await releaseDocumentNumber('journal', row.journal_number)
 }
 
 export type JournalRow = { id: string; journal_number: string; journal_date: string; journal_name: string }

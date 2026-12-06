@@ -69,7 +69,7 @@ import {
   lineTaxableAmount,
   lineAmount,
   parseMoney,
-  QUOTATION_STATUS_LABELS,
+  statusLabelForKind,
   statusOptionsForDocumentKind,
   PAYMENT_METHOD_OPTIONS,
   type QuotationForm as QuotationFormType,
@@ -78,7 +78,17 @@ import {
   type PaymentMethod,
 } from './types'
 import { amountInIndianRupeesWords } from './amountInIndianRupeesWords'
-import { defaultLineGstForKind, formForDocumentKind, gstSupplyMode, tdsAmount } from '@/features/finance/sale/shared/financeRules'
+import {
+  chargesLineGst,
+  companyStateCode,
+  defaultLineGstForKind,
+  formForDocumentKind,
+  partyStateCode,
+  resolvePlaceOfSupply,
+  supplyModeForStates,
+  tdsAmount,
+} from '@/features/finance/sale/shared/financeRules'
+import { INDIA_GST_STATES } from '@/lib/indiaGstStates'
 import {
   listClientInvoiceBalances,
   listClientReceipts,
@@ -115,6 +125,8 @@ export type QuotationClientContact = {
   contactMobile: string
   gstNumber: string
   address: string
+  /** State name from the client master; decides the place of supply when there is no GSTIN. */
+  state?: string
   openingBalance: number
   balanceType: 'Dr' | 'Cr'
 }
@@ -133,6 +145,9 @@ export type QuotationProductDetails = {
 const fieldClass = 'h-10 rounded-none'
 /** Line-item inputs: ~10% shorter than form default h-10 (40px → 36px). */
 const lineFieldClass = '!h-9 rounded-none border-stone-500 bg-white'
+/** Sections under which customers commonly deduct tax on a lab or consultancy bill. */
+const TDS_SECTIONS = ['194C', '194J', '194H', '194I', '194Q', '194O']
+
 const sectionTitleClass =
   'border-b border-stone-300 pb-1.5 text-xs font-bold uppercase tracking-wide text-stone-800'
 
@@ -551,6 +566,7 @@ export function QuotationFormView({
     upi: '',
   })
   const [companyGstin, setCompanyGstin] = useState('')
+  const [companyState, setCompanyState] = useState('')
 
   const isVendorParty =
     documentKind === 'purchase' ||
@@ -558,13 +574,17 @@ export function QuotationFormView({
     documentKind === 'debitNote' ||
     documentKind === 'purchaseOrder'
   const purchaseGst = documentKind === 'purchase' || documentKind === 'debitNote'
-  const saleGst =
-    documentKind === 'invoice' || documentKind === 'creditNote' || documentKind === 'salesDebitNote'
+  // A quotation is an offer, not a tax document: its CGST / SGST / IGST rows stay a manual choice.
+  const saleGst = chargesLineGst(documentKind) && documentKind !== 'quotation'
   const placeOfSupply = purchaseGst || saleGst
+  // The same rule as the save (saleDocumentsApi): our state against the place of supply, or the vendor's state.
+  const ourStateCode = companyStateCode(companyGstin, companyState)
+  const partyState = { gstin: form.clientGstNumber, address: form.clientAddress }
+  const placeOfSupplyCode = saleGst ? resolvePlaceOfSupply(form.placeOfSupply, partyState) : ''
   const supplyMode: 'intra' | 'inter' = placeOfSupply
     ? purchaseGst
-      ? gstSupplyMode(form.clientGstNumber, companyGstin)
-      : gstSupplyMode(companyGstin, form.clientGstNumber)
+      ? supplyModeForStates(partyStateCode(partyState), ourStateCode)
+      : supplyModeForStates(ourStateCode, placeOfSupplyCode)
     : showIgstRow && !showCgstRow && !showSgstRow
       ? 'inter'
       : 'intra'
@@ -704,7 +724,7 @@ export function QuotationFormView({
       try {
         const { data, error } = await supabase
           .from('lab_settings')
-          .select('bank_name, branch_name, account_number, ifsc, upi, gst_number')
+          .select('bank_name, branch_name, account_number, ifsc, upi, gst_number, state')
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle()
@@ -712,6 +732,7 @@ export function QuotationFormView({
         if (cancelled) return
         const parsed = parseLabSettingsRow((data ?? {}) as Record<string, unknown>)
         setCompanyGstin(parsed.gstNumber)
+        setCompanyState(parsed.state)
         setBankDetails({
           bankName: parsed.bankName,
           branchName: parsed.branchName,
@@ -776,9 +797,7 @@ export function QuotationFormView({
     const unit = 'unit' in product ? product.unit : ''
     const salePrice = 'salePrice' in product ? product.salePrice : 0
     const gstPercent =
-      'gstPercent' in product && typeof product.gstPercent === 'number'
-        ? product.gstPercent
-        : 0
+      'gstPercent' in product && typeof product.gstPercent === 'number' ? product.gstPercent : null
     const description =
       itemName.trim() || form.lines.find((l) => l.key === lineKey)?.description || ''
     const details = itemDescription.trim()
@@ -790,9 +809,11 @@ export function QuotationFormView({
       itemCode: itemCode.trim(),
       unit: unit.trim() || form.lines.find((l) => l.key === lineKey)?.unit || 'Nos',
       rate: String(Number.isFinite(salePrice) ? salePrice : 0),
-      // A product with no GST rate in the master keeps the line's own rate (18% by default on sale
-      // documents). 0% is charged only when it is typed in the GST % column.
-      ...(Number.isFinite(gstPercent) && gstPercent > 0 ? { gstPercent: String(gstPercent) } : {}),
+      // The master's rate is the line's rate, 0% included (a nil-rated or exempt item, or a
+      // reimbursement at cost). Purchase orders carry no GST on their lines.
+      ...(gstPercent != null && Number.isFinite(gstPercent) && gstPercent >= 0 && documentKind !== 'purchaseOrder'
+        ? { gstPercent: String(gstPercent) }
+        : {}),
     })
     const combined = joinLineItemText(description, details)
     setDescQueryByKey((prev) => ({ ...prev, [lineKey]: combined }))
@@ -836,6 +857,12 @@ export function QuotationFormView({
       contactMobile: contact?.contactMobile ?? '',
       clientAddress: contact?.address ?? '',
       clientGstNumber: contact?.gstNumber ?? '',
+      // The new party's own state; it can still be changed on the form.
+      placeOfSupply: partyStateCode({
+        gstin: contact?.gstNumber,
+        state: contact?.state,
+        address: contact?.address,
+      }),
     }))
   }
 
@@ -855,6 +882,7 @@ export function QuotationFormView({
       contactMobile: '',
       clientAddress: '',
       clientGstNumber: '',
+      placeOfSupply: '',
     }))
   }
 
@@ -954,13 +982,13 @@ export function QuotationFormView({
                   ))}
                   {!statusOptions.some((o) => o.value === form.status) ? (
                     <SelectItem value={form.status}>
-                      {QUOTATION_STATUS_LABELS[form.status] ?? form.status}
+                      {statusLabelForKind(documentKind, form.status)}
                     </SelectItem>
                   ) : null}
                 </SelectContent>
               </Select>
             </div>
-            {form.paymentMethod === 'Bank' ? (
+            {isPaymentReceipt && form.paymentMethod === 'Bank' ? (
               <div className="flex min-w-0 flex-col space-y-2">
                 <Label htmlFor="payment-bank-account">Bank Account</Label>
                 <Select value={form.bankAccountId || 'none'} onValueChange={(value) => set('bankAccountId', value === 'none' ? '' : value)}>
@@ -1067,6 +1095,30 @@ export function QuotationFormView({
                 <p className="text-xs text-stone-600">Only Clients Marked Vendor or Both Are Listed.</p>
               ) : null}
             </div>
+            {saleGst ? (
+              <div className="flex min-w-0 flex-col space-y-2 sm:col-span-2">
+                <Label htmlFor="place-of-supply">Place of Supply</Label>
+                <Select
+                  value={placeOfSupplyCode || 'none'}
+                  onValueChange={(value) => set('placeOfSupply', value === 'none' ? '' : value)}
+                >
+                  <SelectTrigger id="place-of-supply" className={cn(fieldClass, 'w-full')}>
+                    <SelectValue placeholder="Select State" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Select State</SelectItem>
+                    {placeOfSupplyCode && !INDIA_GST_STATES.some((state) => state.code === placeOfSupplyCode) ? (
+                      <SelectItem value={placeOfSupplyCode}>{placeOfSupplyCode}</SelectItem>
+                    ) : null}
+                    {INDIA_GST_STATES.map((state) => (
+                      <SelectItem key={state.code} value={state.code}>
+                        {state.code} - {state.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
             {(form.clientId ||
               form.clientAddress ||
               form.clientGstNumber ||
@@ -1278,11 +1330,19 @@ export function QuotationFormView({
                   className={cn(fieldClass, 'w-full')}
                   maxLength={32}
                   placeholder="TDS Section (e.g. 194C)"
+                  list="tds-section-options"
                   value={form.tdsSection}
                   onChange={(event) => set('tdsSection', event.target.value)}
                 />
               ) : null}
             </div>
+            ) : null}
+            {showReceiptTds ? (
+              <datalist id="tds-section-options">
+                {TDS_SECTIONS.map((section) => (
+                  <option key={section} value={section} />
+                ))}
+              </datalist>
             ) : null}
             {showReceiptTds ? <ReceiptTdsSummary gross={form.paymentAmount} taxableBase={form.tdsTaxableAmount} percent={form.tdsPercent} /> : null}
             {showReceiptTds ? (
@@ -2468,7 +2528,9 @@ export function QuotationFormView({
           {placeOfSupply ? (
             <p className="text-xs text-stone-600">
               Place of supply: {supplyMode === 'inter' ? 'other state, IGST' : 'same state, CGST + SGST'}.
-              {!companyGstin.trim() || !form.clientGstNumber.trim() ? ' GSTIN missing, so this stays intra-state.' : ''}
+              {!ourStateCode || !(purchaseGst ? partyStateCode(partyState) : placeOfSupplyCode)
+                ? ' State not known, so this stays intra-state.'
+                : ''}
             </p>
           ) : null}
 

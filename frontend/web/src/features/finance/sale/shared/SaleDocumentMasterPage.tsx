@@ -42,12 +42,14 @@ import {
 } from './invoiceBalanceApi'
 import {
   deleteSaleDocuments,
-  fetchNextSaleDocumentNumber,
   fetchSaleDocumentById,
   fetchSaleDocumentsPage,
   formatSaleApiError,
+  previewNextSaleDocumentNumber,
   refreshSaleLedgerCache,
+  releaseSaleDocumentNumber,
   saveSaleDocument,
+  takeSaleDocumentNumber,
   updateSaleDocumentStatus,
   type SaleDocumentKind,
 } from './saleDocumentsApi'
@@ -117,6 +119,14 @@ function defaultStatus(kind: SaleDocumentKind): QuotationStatus {
   }
 }
 
+/**
+ * GST documents with a running number. Once issued they are never deleted, only cancelled, so the
+ * number series stays complete; a draft (never issued) can still be deleted.
+ */
+function keepsCancelledRecord(kind: SaleDocumentKind): boolean {
+  return kind === 'invoice' || kind === 'creditNote' || kind === 'salesDebitNote'
+}
+
 function isAbortOrLockError(err: unknown): boolean {
   const message =
     typeof err === 'string'
@@ -182,6 +192,8 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
     }
   })
   const [form, setForm] = useState<QuotationFormType>(() => emptyQuotationForm())
+  /** The number shown on a New form while it is still only a preview; it is taken from the series on save. */
+  const previewNumberRef = useRef<string | null>(null)
   // Closing with X or Escape asks first when something was changed and not saved.
   const unsaved = useUnsavedChangesGuard(form, showForm)
   const resetUnsaved = unsaved.reset
@@ -402,6 +414,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
             contactMobile,
             gstNumber: String(row.gst_number ?? '').trim(),
             address: addressParts.join(', '),
+            state: String(row.state ?? '').trim(),
             openingBalance: Number(row.opening_balance ?? 0) || 0,
             balanceType: String(row.balance_type ?? 'Dr').trim() === 'Cr' ? 'Cr' : 'Dr',
           }
@@ -497,8 +510,11 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
   const allocateNextNumber = useCallback(async () => {
     const prefix = defaultNumberPrefix(config.documentKind)
     try {
-      return await fetchNextSaleDocumentNumber(config.documentKind, prefix)
+      const next = await previewNextSaleDocumentNumber(config.documentKind, prefix)
+      previewNumberRef.current = next.preview ? next.number : null
+      return next.number
     } catch {
+      previewNumberRef.current = null
       return `${prefix}0001`
     }
   }, [config.documentKind])
@@ -635,7 +651,11 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
     }
     setSaveLoading(true)
     setSaveMessage(null)
+    const formOnScreen = form
     try {
+      // A new document takes its number from the series only now. A number typed by hand stays as typed.
+      // (`form` below is this save's copy, with the number it was really given.)
+      let form = formOnScreen
       const convertAction = form.status
       const persistStatus: QuotationStatus =
         ((convertAction === 'CreditNote' || convertAction === 'Payment') &&
@@ -643,6 +663,15 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         (convertAction === 'Invoice' && config.documentKind === 'proformaInvoice')
           ? 'Finalized'
           : form.status
+      if (!editingId && previewNumberRef.current && form.quotationNumber.trim() === previewNumberRef.current) {
+        const taken = await takeSaleDocumentNumber(config.documentKind)
+        previewNumberRef.current = null
+        if (taken && taken !== form.quotationNumber.trim()) {
+          form = { ...form, quotationNumber: taken }
+          // Kept on the form, so a save that fails is retried with the same number.
+          setForm((prev) => ({ ...prev, quotationNumber: taken }))
+        }
+      }
       await saveSaleDocument(
         config.documentKind,
         persistStatus === form.status ? form : { ...form, status: persistStatus },
@@ -661,6 +690,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         contact_mobile: form.contactMobile || null,
         client_address: form.clientAddress || null,
         client_gst_number: form.clientGstNumber || null,
+        place_of_supply: form.placeOfSupply || null,
         subject: form.subject || null,
         reference_no: form.referenceNo || null,
         status: persistStatus,
@@ -738,11 +768,45 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
   const handleDeleteSelected = async () => {
     const ids = [...selectedIds]
     if (ids.length === 0) return
-    if (!(await confirm(`Delete ${ids.length} ${config.title} Record(s)?`, { title: `Delete ${config.title} Records`, confirmLabel: 'Delete', destructive: true }))) return
+    const selected = rows.filter((r) => selectedIds.has(r.id))
+    // An issued GST document is cancelled and kept; only a draft is really deleted.
+    const toCancel = keepsCancelledRecord(config.documentKind) ? selected.filter((r) => r.status !== 'Draft') : []
+    const cancelIds = new Set(toCancel.map((r) => r.id))
+    const deleteIds = ids.filter((id) => !cancelIds.has(id))
+    const question =
+      toCancel.length === 0
+        ? `Delete ${ids.length} ${config.title} Record(s)?`
+        : deleteIds.length === 0
+          ? `Cancel ${toCancel.length} ${config.title} Record(s)? An issued ${config.title.toLowerCase()} is kept as Cancelled so its number is not lost.`
+          : `Delete ${deleteIds.length} draft(s) and cancel ${toCancel.length} issued ${config.title} Record(s)? An issued ${config.title.toLowerCase()} is kept as Cancelled so its number is not lost.`
+    if (
+      !(await confirm(question, {
+        title: deleteIds.length === 0 ? `Cancel ${config.title} Records` : `Delete ${config.title} Records`,
+        confirmLabel: deleteIds.length === 0 ? 'Cancel Records' : 'Delete',
+        destructive: true,
+      }))
+    )
+      return
     try {
-      await deleteSaleDocuments(config.documentKind, ids)
+      for (const row of toCancel) {
+        if (row.status !== 'Rejected') await updateSaleDocumentStatus(config.documentKind, row, 'Rejected')
+      }
+      await deleteSaleDocuments(config.documentKind, deleteIds)
+      // Hand back the numbers of deleted documents, latest first, so the series has no gap at its end.
+      const freed = selected
+        .filter((r) => !cancelIds.has(r.id))
+        .map((r) => r.quotation_number)
+        .sort()
+        .reverse()
+      for (const number of freed) await releaseSaleDocumentNumber(config.documentKind, number)
       setSelectedIds(new Set())
-      setMessage(`Deleted ${ids.length} record(s).`)
+      setMessage(
+        toCancel.length === 0
+          ? `Deleted ${ids.length} record(s).`
+          : deleteIds.length === 0
+            ? `Cancelled ${toCancel.length} record(s).`
+            : `Deleted ${deleteIds.length} and cancelled ${toCancel.length} record(s).`,
+      )
       reload()
     } catch (err) {
       setMessage(formatSaleApiError(err))

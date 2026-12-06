@@ -48,7 +48,7 @@ import {
   missingColumnName,
   SIMILAR_CLIENT_WARNING_THRESHOLD,
 } from './clientSavePayload'
-import { isValidGstin, isValidIndianMobile, isValidPan } from '@/lib/indiaValidators'
+import { isValidGstin, isValidIndianMobile, isValidPan, panMatchesGstin } from '@/lib/indiaValidators'
 import { limsDialogClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import {
@@ -473,7 +473,11 @@ export default function ClientsMasterPage() {
     () => (isValidIndianMobile(form.mobile, form.countryCode) ? null : 'Mobile must be a 10-digit number starting with 6–9'),
     [form.mobile, form.countryCode],
   )
-  const panError = useMemo(() => (isValidPan(form.pan) ? null : 'Invalid PAN'), [form.pan])
+  const panError = useMemo(
+    () =>
+      !isValidPan(form.pan) ? 'Invalid PAN' : panMatchesGstin(form.pan, form.gstNumber) ? null : 'PAN does not match GST Number',
+    [form.pan, form.gstNumber],
+  )
   const emailError = useMemo(() => (isValidEmail(form.email) ? null : 'Invalid email address'), [form.email])
   const pinError = useMemo(() => (isValidPostalCode(form.pinCode, form.country) ? null : 'Invalid PIN / postal code'), [form.pinCode, form.country])
   const longitudeError = useMemo(() => (isValidLongitude(form.longitude) ? null : 'Invalid longitude'), [form.longitude])
