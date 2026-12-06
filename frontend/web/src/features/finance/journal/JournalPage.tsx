@@ -19,6 +19,7 @@ import {
   listAccounts,
   listJournals,
   previewJournalNumber,
+  releaseJournalNumber,
   saveJournal,
   settleJournalNumber,
   type AccountRow,
@@ -101,18 +102,29 @@ export default function JournalPage() {
     setSaving(true)
     void (async () => {
       // The number is taken from the series only now; a number typed by hand stays as typed.
-      const finalNumber = await settleJournalNumber(number, shownNumber.current)
+      const shown = shownNumber.current
+      const fromSeries = Boolean(shown?.preview && number.trim() === shown.number)
+      const finalNumber = await settleJournalNumber(number, shown)
       shownNumber.current = null
       setNumber(finalNumber)
-      await saveJournal({
-        number: finalNumber,
-        date,
-        name,
-        lines: [
-          { account_id: debitAccount, debit: value, credit: 0 },
-          { account_id: creditAccount, debit: 0, credit: value },
-        ],
-      })
+      try {
+        await saveJournal({
+          number: finalNumber,
+          date,
+          name,
+          lines: [
+            { account_id: debitAccount, debit: value, credit: 0 },
+            { account_id: creditAccount, debit: 0, credit: value },
+          ],
+        })
+      } catch (err) {
+        if (fromSeries) {
+          // Nothing was saved under this number: it goes back, so a failed save leaves no gap.
+          await releaseJournalNumber(finalNumber)
+          shownNumber.current = { number: finalNumber, preview: true }
+        }
+        throw err
+      }
     })()
       .then(() => {
         setOpen(false)

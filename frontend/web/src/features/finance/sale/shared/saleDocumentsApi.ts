@@ -270,6 +270,8 @@ function headerFromRaw(kind: HeaderKind, raw: RawRow): QuotationRow {
     subject: strOrNull(raw.scope_of_work),
     reference_no: strOrNull(extra.reference_no),
     reference_date: strOrNull(extra.reference_date)?.slice(0, 10) ?? null,
+    vendor_invoice_no: strOrNull(extra.vendor_invoice_no),
+    vendor_invoice_date: strOrNull(extra.vendor_invoice_date)?.slice(0, 10) ?? null,
     status: uiStatusFor(kind, dbStatus, extra.status_label),
     payment_terms: strOrNull(raw.terms_and_conditions),
     notes: strOrNull(raw.notes),
@@ -536,6 +538,28 @@ async function referenceDocumentDate(kind: HeaderKind, form: QuotationForm): Pro
   }
 }
 
+/**
+ * Place of supply of a tax invoice, by its number: a credit or debit note against an invoice carries
+ * the same place of supply, and so the same kind of tax, as the invoice. Empty when it is not known.
+ */
+export async function invoicePlaceOfSupply(invoiceNumber: string, clientId: string): Promise<string> {
+  const number = invoiceNumber.trim()
+  if (!number) return ''
+  const cfg = HEADER_TABLES.invoice
+  try {
+    let query = supabase.from(cfg.table).select('extra').eq(cfg.numberCol, number)
+    if (clientId) query = query.eq('client_id', clientId)
+    const { data } = await query.limit(1).maybeSingle()
+    const extra = ((data as { extra?: Extra | null } | null)?.extra ?? {}) as Extra
+    return (
+      str(extra.place_of_supply) ||
+      partyStateCode({ gstin: str(extra.client_gst_number), state: '', address: str(extra.client_address) })
+    )
+  } catch {
+    return ''
+  }
+}
+
 function clientSnapshot(form: QuotationForm): Extra {
   return {
     client_name: form.clientName.trim() || null,
@@ -593,6 +617,8 @@ async function saveHeaderDocument(
       ...clientSnapshot(form),
       reference_no: form.referenceNo.trim() || null,
       reference_date: referenceDate,
+      vendor_invoice_no: kind === 'purchase' ? form.vendorInvoiceNo.trim() || null : null,
+      vendor_invoice_date: kind === 'purchase' ? form.vendorInvoiceDate || null : null,
       remarks: form.remarks.trim() || null,
       signature_image_path: form.signatureImagePath.trim() || null,
       status_label: form.status,

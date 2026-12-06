@@ -141,6 +141,15 @@ export function againstDocument(row: QuotationRow, kind: BookDocumentKind): { la
   return { label, value: date ? `${number} dt. ${date}` : number }
 }
 
+/** The vendor's own invoice a purchase bill was booked from, with its date. Null when it was not entered. */
+export function vendorInvoiceText(row: QuotationRow, kind: BookDocumentKind): string | null {
+  if (kind !== 'purchase') return null
+  const number = String(row.vendor_invoice_no ?? '').trim()
+  const date = row.vendor_invoice_date ? formatDate(row.vendor_invoice_date) : ''
+  if (!number) return date || null
+  return date ? `${number} dt. ${date}` : number
+}
+
 /** Heading of the party block on the classic layout. */
 export function partyHeading(kind: BookDocumentKind): string {
   return kind === 'purchase' || kind === 'debitNote' || kind === 'purchaseOrder' || kind === 'paymentMade'

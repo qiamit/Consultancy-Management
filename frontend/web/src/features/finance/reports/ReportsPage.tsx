@@ -125,12 +125,7 @@ export default function ReportsPage() {
         'Document Value': row.document_total,
       }))
     }
-    return rows.map((row) => ({
-      Party: row.party_name || row.label,
-      Document: row.document_number || '',
-      Amount: row.amount,
-      Tax: row.tax_amount,
-    }))
+    return rows.map((row) => plainReportCells(report, row))
   }
   const exportCount =
     report === 'tds_return'
@@ -227,32 +222,72 @@ export default function ReportsPage() {
         ) : null}
         {report !== 'tds_return' && report !== 'ageing' && report !== 'stock' && !(report === 'gst_sales' && (loading || gstRegister)) ? (
           loading ? <BookListSkeleton /> : rows.length === 0 ? <p className="text-sm text-stone-600">No Rows for This Report.</p> : (
-            <div className="overflow-x-auto">
-              <table className="auto-cards list-cards w-full min-w-[640px] text-sm">
-                <thead>
-                  <tr className="border-b border-stone-300 text-left">
-                    <th className="py-2 pr-3">Party</th>
-                    <th className="py-2 pr-3">Document</th>
-                    <th className="py-2 pr-3 text-right">Amount</th>
-                    <th className="py-2 pr-3 text-right">Tax</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row, index) => (
-                    <tr key={`${row.document_number}-${row.party_name}-${index}`} className="border-b border-stone-200">
-                      <td className="py-2 pr-3">{row.party_name || row.label}</td>
-                      <td className="py-2 pr-3">{row.document_number || '—'}</td>
-                      <td className="py-2 pr-3 text-right tabular-nums">{bookMoney(row.amount)}</td>
-                      <td className="py-2 pr-3 text-right tabular-nums">{bookMoney(row.tax_amount)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <PlainReportTable report={report} rows={rows} />
           )
         ) : null}
       </div>
     </BookChrome>
+  )
+}
+
+const round2 = (value: number) => Math.round(value * 100) / 100
+
+/**
+ * One row of a plain report as named cells, the same on screen and in the export. The database gives
+ * the document value including GST and the GST; the taxable value is the difference. TDS Receivable
+ * gives the amount the TDS was worked on and the TDS.
+ */
+function plainReportCells(report: string, row: ReportRow): Record<string, string | number> {
+  if (report === 'tds_receivable') {
+    return { Party: row.party_name, Document: row.document_number, Amount: row.amount, TDS: row.tax_amount }
+  }
+  const money = {
+    'Taxable Value': round2(row.amount - row.tax_amount),
+    GST: row.tax_amount,
+    Total: row.amount,
+  }
+  if (report === 'hsn_sales') return { 'SAC / HSN': row.document_number, ...money }
+  if (report === 'party_sales' || report === 'party_purchase') return { Party: row.party_name, ...money }
+  return { Party: row.party_name, Document: row.document_number, ...money }
+}
+
+function PlainReportTable({ report, rows }: { report: string; rows: ReportRow[] }) {
+  const cells = rows.map((row) => plainReportCells(report, row))
+  const columns = Object.keys(cells[0] ?? {})
+  const isMoney = (column: string) => typeof cells[0]?.[column] === 'number'
+  const firstMoney = columns.findIndex(isMoney)
+  const total = (column: string) => round2(cells.reduce((sum, row) => sum + (Number(row[column]) || 0), 0))
+  return (
+    <div className="overflow-x-auto">
+      <table className="auto-cards list-cards w-full min-w-[640px] text-sm">
+        <thead>
+          <tr className="border-b border-stone-300 text-left">
+            {columns.map((column) => (
+              <th key={column} className={`py-2 pr-3${isMoney(column) ? ' text-right' : ''}`}>{column}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {cells.map((row, index) => (
+            <tr key={index} className="border-b border-stone-200">
+              {columns.map((column) => (
+                <td key={column} className={`py-2 pr-3${isMoney(column) ? ' text-right tabular-nums' : ''}`}>
+                  {isMoney(column) ? bookMoney(Number(row[column]) || 0) : row[column] || '—'}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="border-t-2 border-stone-400 font-semibold">
+            <td className="py-2 pr-3" colSpan={Math.max(firstMoney, 1)}>Total</td>
+            {columns.slice(Math.max(firstMoney, 1)).map((column) => (
+              <td key={column} className="py-2 pr-3 text-right tabular-nums">{bookMoney(total(column))}</td>
+            ))}
+          </tr>
+        </tfoot>
+      </table>
+    </div>
   )
 }
 

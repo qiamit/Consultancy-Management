@@ -24,6 +24,7 @@ import {
   emptyQuotationLine,
   parseMoney,
   rowToForm,
+  statusLabelForKind,
   type QuotationForm as QuotationFormType,
   type QuotationRow,
   type QuotationStatus,
@@ -652,6 +653,8 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
     setSaveLoading(true)
     setSaveMessage(null)
     const formOnScreen = form
+    // The number this save took from the series; given back if the save then fails.
+    let takenNow: string | null = null
     try {
       // A new document takes its number from the series only now. A number typed by hand stays as typed.
       // (`form` below is this save's copy, with the number it was really given.)
@@ -666,6 +669,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
       if (!editingId && previewNumberRef.current && form.quotationNumber.trim() === previewNumberRef.current) {
         const taken = await takeSaleDocumentNumber(config.documentKind)
         previewNumberRef.current = null
+        takenNow = taken
         if (taken && taken !== form.quotationNumber.trim()) {
           form = { ...form, quotationNumber: taken }
           // Kept on the form, so a save that fails is retried with the same number.
@@ -677,6 +681,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         persistStatus === form.status ? form : { ...form, status: persistStatus },
         editingId,
       )
+      takenNow = null
       const totals = computeQuotationTotals(formForDocumentKind(config.documentKind, form))
       const convertSource: QuotationRow = {
         id: editingId ?? 'new',
@@ -741,6 +746,11 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
       setEdit(null)
       reload()
     } catch (err) {
+      if (takenNow) {
+        // Nothing was saved under this number: it goes back, so a failed save leaves no gap.
+        await releaseSaleDocumentNumber(config.documentKind, takenNow)
+        previewNumberRef.current = takenNow
+      }
       setSaveMessage(formatSaleApiError(err))
     } finally {
       setSaveLoading(false)
@@ -836,8 +846,9 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
           : status
       await updateSaleDocumentStatus(config.documentKind, row, persistStatus)
       setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, status: persistStatus } : r)))
-      setMessage(convertMsg ?? `Status updated to ${persistStatus}.`)
-      if (convertMsg) reload()
+      setMessage(convertMsg ?? `Status updated to ${statusLabelForKind(config.documentKind, persistStatus)}.`)
+      // An invoice's status decides whether it is in the books, so its ageing and outstanding change too.
+      if (convertMsg || config.documentKind === 'invoice') reload()
     } catch (err) {
       setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, status: previous } : r)))
       setMessage(formatSaleApiError(err))

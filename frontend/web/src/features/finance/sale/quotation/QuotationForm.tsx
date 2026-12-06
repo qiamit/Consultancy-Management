@@ -81,6 +81,7 @@ import { amountInIndianRupeesWords } from './amountInIndianRupeesWords'
 import {
   chargesLineGst,
   companyStateCode,
+  defaultHsnSacForLine,
   defaultLineGstForKind,
   formForDocumentKind,
   partyStateCode,
@@ -103,7 +104,7 @@ import {
 } from '@/features/finance/sale/shared/invoiceBalanceApi'
 import { parseLabSettingsRow } from '@/features/settings/lab-settings/labSettingsDb'
 import { computeClientSaleBalance } from '@/features/finance/sale/shared/clientSaleBalance'
-import { refreshSaleLedgerCache } from '@/features/finance/sale/shared/saleDocumentsApi'
+import { invoicePlaceOfSupply, refreshSaleLedgerCache } from '@/features/finance/sale/shared/saleDocumentsApi'
 import { supabase } from '@/lib/supabaseClient'
 import { toast } from 'sonner'
 import { listBankAccounts, type BankAccountRow } from '@/features/finance/books/booksApi'
@@ -414,6 +415,8 @@ export function QuotationFormView({
   const [descOpenByKey, setDescOpenByKey] = useState<Record<string, boolean>>({})
   const [descQueryByKey, setDescQueryByKey] = useState<Record<string, string>>({})
   const [rateFocusedKey, setRateFocusedKey] = useState<string | null>(null)
+  /** An earlier line opened for correction; the last line is always open. */
+  const [editLineKey, setEditLineKey] = useState<string | null>(null)
   const [addProductLineKey, setAddProductLineKey] = useState<string | null>(null)
   const [addProductInitialName, setAddProductInitialName] = useState('')
   const [visibleLineColumns, setVisibleLineColumns] = useState<Record<LineColumnKey, boolean>>(
@@ -805,7 +808,7 @@ export function QuotationFormView({
       description,
       details,
       make: make || 'QIRLPL',
-      hsnSac: hsnCode.trim(),
+      hsnSac: hsnCode.trim() || (chargesLineGst(documentKind) ? defaultHsnSacForLine(itemCode) : ''),
       itemCode: itemCode.trim(),
       unit: unit.trim() || form.lines.find((l) => l.key === lineKey)?.unit || 'Nos',
       rate: String(Number.isFinite(salePrice) ? salePrice : 0),
@@ -821,6 +824,7 @@ export function QuotationFormView({
   }
 
   const addLine = () => {
+    setEditLineKey(null)
     onChange({ ...form, lines: [...form.lines, emptyQuotationLine(defaultLineGstForKind(documentKind))] })
   }
 
@@ -1035,6 +1039,29 @@ export function QuotationFormView({
                 />
               </div>
             ) : null}
+            {documentKind === 'purchase' ? (
+              <>
+                <div className="flex min-w-0 flex-col space-y-2">
+                  <Label htmlFor="vendor-invoice-no">Vendor Invoice Number</Label>
+                  <Input
+                    id="vendor-invoice-no"
+                    value={form.vendorInvoiceNo}
+                    onChange={(e) => set('vendorInvoiceNo', e.target.value)}
+                    className={fieldClass}
+                  />
+                </div>
+                <div className="flex min-w-0 flex-col space-y-2">
+                  <Label htmlFor="vendor-invoice-date">Vendor Invoice Date</Label>
+                  <Input
+                    id="vendor-invoice-date"
+                    type="date"
+                    value={form.vendorInvoiceDate}
+                    onChange={(e) => set('vendorInvoiceDate', e.target.value)}
+                    className={fieldClass}
+                  />
+                </div>
+              </>
+            ) : null}
           </div>
         </section>
 
@@ -1154,7 +1181,16 @@ export function QuotationFormView({
             <Label htmlFor="against-invoice">Tax Invoice</Label>
             <Select
               value={form.referenceNo.trim() || 'none'}
-              onValueChange={(value) => set('referenceNo', value === 'none' ? '' : value)}
+              onValueChange={(value) => {
+                const referenceNo = value === 'none' ? '' : value
+                set('referenceNo', referenceNo)
+                if (!referenceNo || !saleGst) return
+                // The note is taxed as the invoice was: same place of supply.
+                void invoicePlaceOfSupply(referenceNo, form.clientId).then((code) => {
+                  if (!code) return
+                  onChange((prev) => (prev.referenceNo === referenceNo ? { ...prev, placeOfSupply: code } : prev))
+                })
+              }}
             >
               <SelectTrigger id="against-invoice" className={cn(fieldClass, 'w-full min-h-10')}>
                 <SelectValue placeholder="Not Linked to an Invoice" />
@@ -1378,7 +1414,8 @@ export function QuotationFormView({
         {/* Cards — ≤~10″ / below xl (1280px) */}
         <div className="space-y-2.5 xl:hidden">
           {form.lines.map((line, index) => {
-            const isLast = index === form.lines.length - 1
+            const isLastRow = index === form.lines.length - 1
+            const isLast = isLastRow || line.key === editLineKey
             const descOpen = Boolean(descOpenByKey[line.key])
             const combined = joinLineItemText(line.description, line.details)
             const descValue = descOpen ? (descQueryByKey[line.key] ?? combined) : combined
@@ -1415,7 +1452,7 @@ export function QuotationFormView({
                           <ChevronDown size={14} />
                         </button>
                       </div>
-                      {isLast ? (
+                      {isLastRow ? (
                         <Button
                           type="button"
                           size="sm"
@@ -1503,7 +1540,11 @@ export function QuotationFormView({
                             ]}
                           />
                         ) : (
-                          <p className="whitespace-pre-wrap break-words text-sm font-semibold text-[#1c1917]">
+                          <p
+                            className="cursor-pointer whitespace-pre-wrap break-words text-sm font-semibold text-[#1c1917]"
+                            title="Edit Line"
+                            onClick={() => setEditLineKey(line.key)}
+                          >
                             {combined || '—'}
                           </p>
                         )}
@@ -1880,7 +1921,8 @@ export function QuotationFormView({
             </thead>
             <tbody className="bg-[#f7f3eb]">
               {form.lines.map((line, index) => {
-                const isLast = index === form.lines.length - 1
+                const isLastRow = index === form.lines.length - 1
+                const isLast = isLastRow || line.key === editLineKey
                 const descOpen = Boolean(descOpenByKey[line.key])
                 const combined = joinLineItemText(line.description, line.details)
                 const descValue = descOpen ? (descQueryByKey[line.key] ?? combined) : combined
@@ -1892,7 +1934,16 @@ export function QuotationFormView({
                 return (
                   <tr
                     key={line.key}
-                    className="align-middle border-t border-stone-300"
+                    className={cn('align-middle border-t border-stone-300', !isLast && 'cursor-pointer')}
+                    title={isLast ? undefined : 'Edit Line'}
+                    onClick={
+                      isLast
+                        ? undefined
+                        : (e) => {
+                            if ((e.target as HTMLElement).closest('button')) return
+                            setEditLineKey(line.key)
+                          }
+                    }
                   >
                     <td className="sticky left-0 z-[1] w-12 bg-[#f7f3eb] align-middle px-0.5 py-1.5">
                       <div className="flex items-center justify-center gap-0">
@@ -2165,18 +2216,31 @@ export function QuotationFormView({
                           </td>
                         ) : null}
                         <td className="align-middle px-2 py-1.5 text-center">
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 rounded-none text-amber-800 hover:bg-amber-500/15 hover:text-amber-950"
-                            onClick={addLine}
-                            disabled={!line.description.trim()}
-                            aria-label="Add Line"
-                            title="Add Line"
-                          >
-                            <Plus size={16} strokeWidth={2.25} />
-                          </Button>
+                          {isLastRow ? (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 rounded-none text-amber-800 hover:bg-amber-500/15 hover:text-amber-950"
+                              onClick={addLine}
+                              disabled={!line.description.trim()}
+                              aria-label="Add Line"
+                              title="Add Line"
+                            >
+                              <Plus size={16} strokeWidth={2.25} />
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 rounded-none text-destructive hover:bg-destructive/10"
+                              onClick={() => removeLine(line.key)}
+                              aria-label="Remove Line"
+                            >
+                              <Trash2 size={14} />
+                            </Button>
+                          )}
                         </td>
                       </>
                     ) : (

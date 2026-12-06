@@ -2,6 +2,7 @@ import { resolveNamedLetterheadTemplates } from '@/features/sample-handling/repo
 import { getCurrencySymbol } from '@/lib/appCurrency'
 import {
   documentMetaFieldLabels,
+  isMoneyBookKind,
   isPaymentReceiptDocumentTitle,
   templateForBook,
   type BookDocumentKind,
@@ -15,6 +16,7 @@ import {
   againstDocument,
   partyHeading,
   placeOfSupplyText,
+  vendorInvoiceText,
   printForm,
   printLineForms,
   taxRateRows,
@@ -469,8 +471,14 @@ function buildOneQuotationHtml(
   documentKind: BookDocumentKind,
 ): string {
   const tpl = opts.template
-  const metaLabels = documentMetaFieldLabels(tpl.documentTitle || 'Document')
-  const isPaymentReceipt = isPaymentReceiptDocumentTitle(tpl.documentTitle || '')
+  // A voucher (receipt, payment made, refund) has no lines: it prints the amount, the mode and what it is against.
+  const isPaymentReceipt = isMoneyBookKind(documentKind) || isPaymentReceiptDocumentTitle(tpl.documentTitle || '')
+  const moneyAmountLabel =
+    documentKind === 'paymentMade' ? 'Amount Paid' : documentKind === 'refund' ? 'Amount Refunded' : 'Amount Received'
+  const moneyAgainstLabel =
+    documentKind === 'paymentMade' ? 'Against Bill' : documentKind === 'refund' ? 'Against Receipt' : 'Against Invoice'
+  const titleLabels = documentMetaFieldLabels(tpl.documentTitle || 'Document')
+  const metaLabels = isPaymentReceipt ? { ...titleLabels, dueDate: 'Payment Mode', status: moneyAmountLabel } : titleLabels
   const savedSupplyMode =
     row.gst_supply_mode === 'intra' || row.gst_supply_mode === 'inter' ? row.gst_supply_mode : null
   const gstMode: 'intra' | 'inter' =
@@ -484,6 +492,7 @@ function buildOneQuotationHtml(
   const totals = computeQuotationTotals(form, gstMode)
   const placeOfSupply = placeOfSupplyText(row, documentKind)
   const against = againstDocument(row, documentKind)
+  const vendorInvoice = vendorInvoiceText(row, documentKind)
   const tdsAmount = Number(row.tds_amount) || 0
   const displayGstAmount = isPaymentReceipt ? 0 : totals.gstAmount
   const displayGrandTotal = isPaymentReceipt ? Number(row.grand_total) || 0 : totals.grandTotal
@@ -587,7 +596,7 @@ function buildOneQuotationHtml(
   }
   if (tpl.showGrandTotal) {
     totalRows.push(
-      `<div class="tr grand"><span class="k">${isPaymentReceipt ? 'Amount Received' : 'Grand Total'}</span><span class="sep">:</span><span class="v">${getCurrencySymbol()} ${esc(formatMoney(displayGrandTotal))}</span></div>`,
+      `<div class="tr grand"><span class="k">${isPaymentReceipt ? moneyAmountLabel : 'Grand Total'}</span><span class="sep">:</span><span class="v">${getCurrencySymbol()} ${esc(formatMoney(displayGrandTotal))}</span></div>`,
     )
   }
 
@@ -651,7 +660,7 @@ function buildOneQuotationHtml(
             <tr><td class="k">${esc(metaLabels.date)}</td><td class="sep">:</td><td class="v">${esc(formatDate(row.quotation_date))}</td></tr>
             <tr><td class="k">${esc(metaLabels.dueDate)}</td><td class="sep">:</td><td class="v">${
               isPaymentReceipt
-                ? cell(row.reference_no)
+                ? cell(row.payment_method || 'Bank')
                 : esc(formatDate(row.valid_until))
             }</td></tr>
             <tr><td class="k">${esc(metaLabels.status)}</td><td class="sep">:</td><td class="v">${
@@ -669,6 +678,11 @@ function buildOneQuotationHtml(
                 ? `<tr><td class="k">${esc(against.label)}</td><td class="sep">:</td><td class="v">${esc(against.value)}</td></tr>`
                 : ''
             }
+            ${
+              vendorInvoice
+                ? `<tr><td class="k">Vendor Invoice</td><td class="sep">:</td><td class="v">${esc(vendorInvoice)}</td></tr>`
+                : ''
+            }
           </table>
         </td>`
             : ''
@@ -682,13 +696,13 @@ function buildOneQuotationHtml(
         <div style="margin-bottom:4px;"><b>Payment Mode:</b> ${cell(row.payment_method || 'Bank')}</div>
         ${
           row.reference_no?.trim()
-            ? `<div style="margin-bottom:4px;"><b>Against Invoice:</b> ${cell(row.reference_no)}</div>`
+            ? `<div style="margin-bottom:4px;"><b>${moneyAgainstLabel}:</b> ${cell(row.reference_no)}</div>`
             : ''
         }
-        <div style="font-size:1.05em;font-weight:700;margin-bottom:4px;">Amount Received: ${getCurrencySymbol()} ${esc(formatMoney(displayGrandTotal))}</div>
+        <div style="font-size:1.05em;font-weight:700;margin-bottom:4px;">${moneyAmountLabel}: ${getCurrencySymbol()} ${esc(formatMoney(displayGrandTotal))}</div>
         ${
           tdsAmount > 0
-            ? `<div style="margin-bottom:4px;"><b>TDS Deducted${row.tds_section?.trim() ? ` (${esc(row.tds_section.trim())})` : ''}:</b> ${getCurrencySymbol()} ${esc(formatMoney(tdsAmount))} &nbsp; <b>Net Received:</b> ${getCurrencySymbol()} ${esc(formatMoney(Math.max(0, displayGrandTotal - tdsAmount)))}</div>`
+            ? `<div style="margin-bottom:4px;"><b>TDS Deducted${row.tds_section?.trim() ? ` (${esc(row.tds_section.trim())})` : ''}:</b> ${getCurrencySymbol()} ${esc(formatMoney(tdsAmount))} &nbsp; <b>${documentKind === 'paymentReceipt' ? 'Net Received' : 'Net Amount'}:</b> ${getCurrencySymbol()} ${esc(formatMoney(Math.max(0, displayGrandTotal - tdsAmount)))}</div>`
             : ''
         }
         ${

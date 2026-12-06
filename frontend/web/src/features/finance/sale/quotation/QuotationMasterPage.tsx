@@ -526,13 +526,18 @@ export default function QuotationMasterPage() {
     setSaveLoading(true)
     setSaveMessage(null)
     const formOnScreen = form
+    // The number this save took from the series; given back if the save then fails.
+    let takenNow: string | null = null
     try {
       // A new quotation takes its number from the series only now. A number typed by hand stays as typed.
       // (`form` below is this save's copy, with the number it was really given.)
       let form = formOnScreen
       if (!editingId) {
-        const number = await settleDocumentNumber('quotation', form.quotationNumber, shownNumberRef.current)
+        const shown = shownNumberRef.current
+        const fromSeries = Boolean(shown?.preview && form.quotationNumber.trim() === shown.number)
+        const number = await settleDocumentNumber('quotation', form.quotationNumber, shown)
         shownNumberRef.current = null
+        if (fromSeries) takenNow = number
         if (number !== form.quotationNumber) {
           form = { ...form, quotationNumber: number }
           // Kept on the form, so a save that fails is retried with the same number.
@@ -592,6 +597,7 @@ export default function QuotationMasterPage() {
           .single()
         if (error) throw error
         quotationId = (data as { id: string } | null)?.id ?? null
+        takenNow = null
       }
 
       if (!quotationId) throw new Error('Quotation id missing after save')
@@ -677,6 +683,11 @@ export default function QuotationMasterPage() {
       setEdit(null)
       await loadRows()
     } catch (err) {
+      if (takenNow) {
+        // Nothing was saved under this number: it goes back, so a failed save leaves no gap.
+        await releaseDocumentNumber('quotation', takenNow)
+        shownNumberRef.current = { number: takenNow, preview: true }
+      }
       setSaveMessage(formatSupabaseError(err))
     } finally {
       setSaveLoading(false)

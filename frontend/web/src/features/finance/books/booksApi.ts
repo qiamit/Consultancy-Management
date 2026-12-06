@@ -127,6 +127,11 @@ export function settleExpenseNumber(typed: string, shown: NumberPreview | null):
   return settleDocumentNumber('expense', typed, shown)
 }
 
+/** Gives back a number taken for an expense that was then not saved. */
+export function releaseExpenseNumber(number: string): Promise<void> {
+  return releaseDocumentNumber('expense', number)
+}
+
 export async function deleteExpense(row: Pick<ExpenseRow, 'id' | 'expense_number'>): Promise<void> {
   const { error } = await supabase.from('finance_expenses').delete().eq('id', row.id)
   if (error) throw error
@@ -205,7 +210,7 @@ export async function listProductStock(): Promise<StockRow[]> {
     if (missingRelation(error) || error.code === '42883' || error.code === 'PGRST202') return []
     throw error
   }
-  return (Array.isArray(data) ? data : []).map((raw) => {
+  const rows = (Array.isArray(data) ? data : []).map((raw) => {
     const row = raw as Record<string, unknown>
     return {
       product_id: String(row.product_id ?? ''),
@@ -219,6 +224,15 @@ export async function listProductStock(): Promise<StockRow[]> {
       low_stock: Boolean(row.low_stock),
     }
   })
+  // A service is not held in stock: only goods are listed. If the item types cannot be read, all rows stay.
+  const types = await supabase.from('products_services_master').select('id, item_type')
+  if (types.error || !Array.isArray(types.data)) return rows
+  const services = new Set(
+    (types.data as Array<{ id?: string | null; item_type?: string | null }>)
+      .filter((item) => item.item_type === 'Service')
+      .map((item) => String(item.id ?? '')),
+  )
+  return rows.filter((row) => !services.has(row.product_id))
 }
 
 const LAB_ID = '00000000-0000-0000-0000-000000000001'
@@ -350,6 +364,11 @@ export function previewJournalNumber(): Promise<NumberPreview> {
 
 export function settleJournalNumber(typed: string, shown: NumberPreview | null): Promise<string> {
   return settleDocumentNumber('journal', typed, shown)
+}
+
+/** Gives back a number taken for a journal that was then not saved. */
+export function releaseJournalNumber(number: string): Promise<void> {
+  return releaseDocumentNumber('journal', number)
 }
 
 /** Removes a journal and its lines (the lines go with the journal). */

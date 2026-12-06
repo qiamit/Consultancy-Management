@@ -18,12 +18,16 @@ import {
   formatDate,
   formatMoney,
   statusOptionsForDocumentKind,
-  quotationStatusLabel,
+  statusLabelForKind,
   type QuotationRow,
   type QuotationStatus,
 } from './types'
 
-function againstInvoiceText(row: QuotationRow, mode: 'receipt' | 'credit' | null): string | null {
+function againstInvoiceText(row: QuotationRow, mode: 'receipt' | 'credit' | 'vendorInvoice' | null): string | null {
+  if (mode === 'vendorInvoice') {
+    const vendorNumber = row.vendor_invoice_no?.trim()
+    return vendorNumber ? `Vendor Invoice ${vendorNumber}` : null
+  }
   const number = row.reference_no?.trim()
   if (mode === 'receipt') return number ? `Against ${number}` : 'Not Linked'
   if (mode === 'credit' && number) return `Against ${number}`
@@ -172,18 +176,20 @@ function StatusSelect({
   busy,
   loading,
   statusOptions,
+  documentKind,
   onStatusChange,
 }: {
   row: QuotationRow
   busy: boolean
   loading: boolean
   statusOptions: Array<{ value: QuotationStatus; label: string }>
+  documentKind?: string
   onStatusChange: (row: QuotationRow, status: QuotationStatus) => void
 }) {
   const chosen = statusOptions.find((o) => o.value === row.status)
   const inOptions = Boolean(chosen)
   // The wording of this section's own list ("Cancelled", "Invoice"), not the quotation wording.
-  const shownLabel = chosen?.label ?? quotationStatusLabel(row.status)
+  const shownLabel = chosen?.label ?? statusLabelForKind(documentKind, row.status)
   return (
     <Select
       value={row.status}
@@ -312,7 +318,9 @@ export function QuotationTable({
       ? 'receipt'
       : documentKind === 'creditNote' || documentKind === 'debitNote' || documentKind === 'salesDebitNote'
         ? 'credit'
-        : null
+        : documentKind === 'purchase'
+          ? 'vendorInvoice'
+          : null
   const statusOptions = statusOptionsForDocumentKind(documentKind)
   const allChecked = rows.length > 0 && rows.every((r) => selectedIds.has(r.id))
   const someChecked = rows.some((r) => selectedIds.has(r.id))
@@ -471,6 +479,7 @@ export function QuotationTable({
                                 busy={busy}
                                 loading={loading}
                                 statusOptions={statusOptions}
+                                documentKind={documentKind}
                                 onStatusChange={onStatusChange}
                               />
                             </div>
@@ -653,6 +662,7 @@ export function QuotationTable({
                               busy={busy}
                               loading={loading}
                               statusOptions={statusOptions}
+                              documentKind={documentKind}
                               onStatusChange={onStatusChange}
                             />
                           </TableCell>

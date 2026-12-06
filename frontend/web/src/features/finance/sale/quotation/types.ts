@@ -144,6 +144,9 @@ export type QuotationRow = {
   reference_no: string | null
   /** Date of the document named in reference_no (a credit / debit note prints the invoice's date). */
   reference_date?: string | null
+  /** A purchase bill: the number and date of the vendor's own tax invoice (input tax credit is claimed on it). */
+  vendor_invoice_no?: string | null
+  vendor_invoice_date?: string | null
   status: QuotationStatus
   payment_terms: string | null
   notes: string | null
@@ -204,6 +207,9 @@ export type QuotationForm = {
   placeOfSupply: string
   subject: string
   referenceNo: string
+  /** Purchase bill only: the vendor's own invoice number and date. */
+  vendorInvoiceNo: string
+  vendorInvoiceDate: string
   status: QuotationStatus
   paymentTerms: string
   notes: string
@@ -298,6 +304,8 @@ export function emptyQuotationForm(nextNumber = ''): QuotationForm {
     placeOfSupply: '',
     subject: '',
     referenceNo: '',
+    vendorInvoiceNo: '',
+    vendorInvoiceDate: '',
     status: 'Draft',
     paymentTerms: '100 % Advance',
     notes: '',
@@ -618,6 +626,8 @@ export function rowToForm(row: QuotationRow, asCopy = false, nextNumber = ''): Q
     placeOfSupply: row.place_of_supply ?? '',
     subject: row.subject ?? '',
     referenceNo: row.reference_no ?? '',
+    vendorInvoiceNo: asCopy ? '' : (row.vendor_invoice_no ?? ''),
+    vendorInvoiceDate: asCopy ? '' : (row.vendor_invoice_date ?? ''),
     status: asCopy ? 'Draft' : row.status,
     paymentTerms: row.payment_terms ?? '100 % Advance',
     notes: row.notes ?? '',

@@ -20,6 +20,7 @@ import {
   listExpenseCategories,
   listExpenses,
   previewExpenseNumber,
+  releaseExpenseNumber,
   saveExpense,
   settleExpenseNumber,
   type ExpenseCategory,
@@ -119,10 +120,21 @@ export default function ExpensePage() {
     setSaving(true)
     void (async () => {
       // A new expense takes its number from the series only now; a number typed by hand stays as typed.
-      const finalNumber = editingId ? number.trim() : await settleExpenseNumber(number, shownNumber.current)
+      const shown = shownNumber.current
+      const fromSeries = Boolean(!editingId && shown?.preview && number.trim() === shown.number)
+      const finalNumber = editingId ? number.trim() : await settleExpenseNumber(number, shown)
       shownNumber.current = null
       setNumber(finalNumber)
-      await saveExpense({ id: editingId ?? undefined, number: finalNumber, date, categoryId, amount: value, notes })
+      try {
+        await saveExpense({ id: editingId ?? undefined, number: finalNumber, date, categoryId, amount: value, notes })
+      } catch (err) {
+        if (fromSeries) {
+          // Nothing was saved under this number: it goes back, so a failed save leaves no gap.
+          await releaseExpenseNumber(finalNumber)
+          shownNumber.current = { number: finalNumber, preview: true }
+        }
+        throw err
+      }
     })()
       .then(() => {
         setOpen(false)

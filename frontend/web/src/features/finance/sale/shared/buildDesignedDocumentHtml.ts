@@ -6,7 +6,14 @@ import {
   type FinanceDesignId,
   type FinanceDocumentTemplate,
 } from '@/features/settings/lab-settings/documentTemplateTypes'
-import { againstDocument, placeOfSupplyText, printForm, printLineForms, taxRateRows } from './documentPrintModel'
+import {
+  againstDocument,
+  placeOfSupplyText,
+  printForm,
+  printLineForms,
+  taxRateRows,
+  vendorInvoiceText,
+} from './documentPrintModel'
 import { amountInIndianRupeesWords } from '../quotation/amountInIndianRupeesWords'
 import {
   computeLineTaxBreakdowns,
@@ -232,6 +239,8 @@ function metaPairs({ row, m }: Ctx): Array<[string, string]> {
     const against = againstDocument(row, m.kind)
     if (against) pairs.push([against.label, against.value])
     else if (has(row.reference_no)) pairs.push(['Reference', row.reference_no])
+    const vendorInvoice = vendorInvoiceText(row, m.kind)
+    if (vendorInvoice) pairs.push(['Vendor Invoice', vendorInvoice])
     const placeOfSupply = placeOfSupplyText(row, m.kind)
     if (placeOfSupply) pairs.push(['Place of Supply', placeOfSupply])
   }

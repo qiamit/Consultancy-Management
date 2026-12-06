@@ -64,6 +64,14 @@ export function chargesLineGst(kind: string): boolean {
   )
 }
 
+/**
+ * The code a line without one is given: the consultancy SAC, except for goods from the product
+ * master (item code P-…), which must carry their own HSN and are never given a service code.
+ */
+export function defaultHsnSacForLine(itemCode: string | null | undefined): string {
+  return /^P-/i.test(String(itemCode ?? '').trim()) ? '' : DEFAULT_CONSULTANCY_SAC
+}
+
 /** GST rate a new line starts with on this document kind. */
 export function defaultLineGstForKind(kind: string): string {
   return chargesLineGst(kind) ? DEFAULT_CONSULTANCY_GST : '0'
@@ -82,7 +90,7 @@ export function linesForDocumentKind(kind: string, lines: QuotationLineForm[]): 
       const entered = typed !== '' && Number.isFinite(rate) && rate >= 0
       return {
         ...line,
-        hsnSac: line.hsnSac.trim() || DEFAULT_CONSULTANCY_SAC,
+        hsnSac: line.hsnSac.trim() || defaultHsnSacForLine(line.itemCode),
         gstPercent: entered ? line.gstPercent : DEFAULT_CONSULTANCY_GST,
       }
     })
