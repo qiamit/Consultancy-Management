@@ -1250,7 +1250,9 @@ export function QuotationFormView({
             </Select>
             <p className="text-xs text-stone-600">
               {form.clientId
-                ? 'The gross amount reduces this purchase bill. TDS stays on the payment.'
+                ? documentKind === 'debitNote'
+                  ? 'This debit note reduces the purchase bill outstanding.'
+                  : 'The gross amount reduces this purchase bill. TDS stays on the payment.'
                 : 'Select a vendor to see open purchase bills.'}
             </p>
           </div>
