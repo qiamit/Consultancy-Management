@@ -23,8 +23,9 @@ const NO_ASSETS: DocumentPrintAssets = {
   headerUrl: null,
   footerUrl: null,
   logoUrl: null,
-  bank: { bankName: 'Sample Bank', branchName: 'Main Branch', accountNumber: '1234567890', ifsc: 'SAMP0001234', upi: '' },
+  bank: { bankName: 'Sample Bank', branchName: 'Main Branch', accountNumber: '1234567890', ifsc: 'SAMP0001234', upi: '', gstin: '' },
   companyName: 'Company Name',
+  companyGstin: '',
   sealSignPath: null,
 }
 

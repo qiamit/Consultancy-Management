@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { ProductsServicesForm } from './ProductsServicesForm'
 import {
   emptyProductServiceForm,
+  hsnSacProblem,
   isValidNumberOrEmpty,
   nextItemCode,
   normalizeText,
@@ -93,6 +94,7 @@ export function AddProductServiceDialog({
     isValidNumberOrEmpty(form.discount) &&
     isValidNumberOrEmpty(form.openingStock) &&
     isValidNumberOrEmpty(form.lowStockAlert) &&
+    !hsnSacProblem(form.itemType, form.hsnCode) &&
     !saveLoading
 
   const handleSave = async () => {

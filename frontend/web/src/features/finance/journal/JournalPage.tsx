@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { useConfirmDialog } from '@/components/ui/useConfirmDialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -14,12 +15,16 @@ import { BookChrome, BookListSkeleton } from '../books/BookChrome'
 import { bookDate, latestEntriesNote } from '../books/bookFormat'
 import {
   JOURNAL_LIST_LIMIT,
+  deleteJournal,
   listAccounts,
   listJournals,
-  nextJournalNumber,
+  previewJournalNumber,
+  releaseJournalNumber,
   saveJournal,
+  settleJournalNumber,
   type AccountRow,
   type JournalRow,
+  type NumberPreview,
 } from '../books/booksApi'
 import { todayLocalIso } from '@/lib/localDate'
 import { useAppDateFormat } from '@/lib/AppDateFormatProvider'
@@ -39,6 +44,9 @@ export default function JournalPage() {
   const [amount, setAmount] = useState('')
   const [message, setMessage] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  /** The number shown on a new form while it is only a preview; it is taken from the series on save. */
+  const shownNumber = useRef<NumberPreview | null>(null)
+  const [confirm, confirmDialog] = useConfirmDialog()
 
   const load = () => {
     void Promise.all([listAccounts(), listJournals()])
@@ -61,7 +69,26 @@ export default function JournalPage() {
     setDebitAccount(accounts[0]?.id ?? '')
     setCreditAccount(accounts[1]?.id ?? accounts[0]?.id ?? '')
     setOpen(true)
-    void nextJournalNumber().then(setNumber)
+    void previewJournalNumber().then((next) => {
+      shownNumber.current = next
+      setNumber(next.number)
+    })
+  }
+
+  const remove = (row: JournalRow) => {
+    void confirm(`Delete Journal ${row.journal_number}?`, {
+      title: 'Delete Journal',
+      confirmLabel: 'Delete',
+      destructive: true,
+    }).then((ok) => {
+      if (!ok) return
+      void deleteJournal(row)
+        .then(() => {
+          setMessage('Journal deleted.')
+          load()
+        })
+        .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Delete failed'))
+    })
   }
 
   const save = () => {
@@ -73,15 +100,32 @@ export default function JournalPage() {
       return
     }
     setSaving(true)
-    void saveJournal({
-      number,
-      date,
-      name,
-      lines: [
-        { account_id: debitAccount, debit: value, credit: 0 },
-        { account_id: creditAccount, debit: 0, credit: value },
-      ],
-    })
+    void (async () => {
+      // The number is taken from the series only now; a number typed by hand stays as typed.
+      const shown = shownNumber.current
+      const fromSeries = Boolean(shown?.preview && number.trim() === shown.number)
+      const finalNumber = await settleJournalNumber(number, shown)
+      shownNumber.current = null
+      setNumber(finalNumber)
+      try {
+        await saveJournal({
+          number: finalNumber,
+          date,
+          name,
+          lines: [
+            { account_id: debitAccount, debit: value, credit: 0 },
+            { account_id: creditAccount, debit: 0, credit: value },
+          ],
+        })
+      } catch (err) {
+        if (fromSeries) {
+          // Nothing was saved under this number: it goes back, so a failed save leaves no gap.
+          await releaseJournalNumber(finalNumber)
+          shownNumber.current = { number: finalNumber, preview: true }
+        }
+        throw err
+      }
+    })()
       .then(() => {
         setOpen(false)
         setMessage('Journal saved. Debit and credit balance.')
@@ -93,6 +137,7 @@ export default function JournalPage() {
 
   return (
     <BookChrome title="Manual Journal" hint="A journal is saved only when debit equals credit. It is for adjustments.">
+      {confirmDialog}
       <div className={`${limsPanelClass} space-y-3 p-3 sm:p-4`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button type="button" className="min-h-10" onClick={start}>Add New Journal</Button>
@@ -101,7 +146,10 @@ export default function JournalPage() {
         {loading ? <BookListSkeleton /> : rows.length === 0 ? <p className="text-sm text-stone-600">No Journals Added Yet.</p> : (
           <ul className="space-y-1 text-sm">
             {rows.map((row) => (
-              <li key={row.id}>{row.journal_number} · {bookDate(row.journal_date)} · {row.journal_name || 'Adjustment'}</li>
+              <li key={row.id} className="flex flex-wrap items-center justify-between gap-2">
+                <span>{row.journal_number} · {bookDate(row.journal_date)} · {row.journal_name || 'Adjustment'}</span>
+                <Button type="button" variant="outline" size="sm" className="min-h-9" onClick={() => remove(row)}>Delete</Button>
+              </li>
             ))}
           </ul>
         )}

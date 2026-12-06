@@ -19,6 +19,13 @@ export function panFromGstin(gstin: string): string {
   return GSTIN_SHAPE.test(v) ? v.slice(2, 12) : ''
 }
 
+/** A GSTIN carries its holder's PAN (characters 3 to 12), so the two cannot differ. True when either is absent. */
+export function panMatchesGstin(pan: string, gstin: string): boolean {
+  const p = pan.trim().toUpperCase()
+  const fromGstin = panFromGstin(gstin)
+  return !p || !fromGstin || p === fromGstin
+}
+
 export function isValidPan(value: string): boolean {
   const v = value.trim().toUpperCase()
   if (!v) return true

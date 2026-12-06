@@ -201,6 +201,11 @@ export function FilterCombobox({
     if (!input) return
 
     const rect = input.getBoundingClientRect()
+    // A field that is not on screen (the other layout of a responsive form) must not show a list.
+    if (rect.width === 0 && rect.height === 0) {
+      setDropdownPosition(null)
+      return
+    }
     const estimatedHeight = Math.min(32 + Math.max(itemCount, 1) * 40, 260)
     const spaceBelow = window.innerHeight - rect.bottom
     const spaceAbove = rect.top

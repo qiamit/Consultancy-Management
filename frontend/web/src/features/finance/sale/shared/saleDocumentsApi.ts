@@ -14,8 +14,16 @@ import {
   type QuotationStatus,
 } from '../quotation/types'
 import { refreshClientBalances, setSaleDocumentCache } from './clientSaleBalance'
-import { allocateDocumentNumber } from './documentSeriesApi'
-import { formForDocumentKind, gstSupplyMode, type GstSupplyMode } from './financeRules'
+import { allocateDocumentNumber, peekDocumentNumber, releaseDocumentNumber } from './documentSeriesApi'
+import {
+  chargesLineGst,
+  companyStateCode,
+  formForDocumentKind,
+  partyStateCode,
+  resolvePlaceOfSupply,
+  supplyModeForStates,
+  type GstSupplyMode,
+} from './financeRules'
 import { todayLocalIso } from '@/lib/localDate'
 import { wordsLikePattern } from '@/components/global-search/searchFilter'
 
@@ -258,8 +266,12 @@ function headerFromRaw(kind: HeaderKind, raw: RawRow): QuotationRow {
       extra.gst_supply_mode === 'intra' || extra.gst_supply_mode === 'inter'
         ? extra.gst_supply_mode
         : null,
+    place_of_supply: strOrNull(extra.place_of_supply),
     subject: strOrNull(raw.scope_of_work),
     reference_no: strOrNull(extra.reference_no),
+    reference_date: strOrNull(extra.reference_date)?.slice(0, 10) ?? null,
+    vendor_invoice_no: strOrNull(extra.vendor_invoice_no),
+    vendor_invoice_date: strOrNull(extra.vendor_invoice_date)?.slice(0, 10) ?? null,
     status: uiStatusFor(kind, dbStatus, extra.status_label),
     payment_terms: strOrNull(raw.terms_and_conditions),
     notes: strOrNull(raw.notes),
@@ -439,6 +451,20 @@ export async function fetchNextSaleDocumentNumber(
   return nextQuotationNumber(numbers, prefix)
 }
 
+/**
+ * The number a New form shows. It is only a preview: `saveSaleDocument` takes the real number from the
+ * series when the document is saved (`allocateNumber`). `preview` is false when the series could not
+ * be read and the number was taken straight away, as before.
+ */
+export async function previewNextSaleDocumentNumber(
+  kind: SaleDocumentKind,
+  prefix: string,
+): Promise<{ number: string; preview: boolean }> {
+  const peeked = await peekDocumentNumber(kind).catch(() => null)
+  if (peeked) return { number: peeked, preview: true }
+  return { number: await fetchNextSaleDocumentNumber(kind, prefix), preview: false }
+}
+
 function buildLines(
   form: QuotationForm,
   parentFk: string,
@@ -482,22 +508,56 @@ function buildLines(
     })
 }
 
-async function labGstin(): Promise<string> {
+/** Our own GSTIN and registered state, for the place of supply. */
+async function labGstIdentity(): Promise<{ gstin: string; state: string }> {
   const { data } = await supabase
     .from('lab_settings')
-    .select('gst_number')
+    .select('gst_number, state')
     .eq('id', '00000000-0000-0000-0000-000000000001')
     .maybeSingle()
-  return String((data as { gst_number?: string | null } | null)?.gst_number ?? '')
+  const row = data as { gst_number?: string | null; state?: string | null } | null
+  return { gstin: String(row?.gst_number ?? ''), state: String(row?.state ?? '') }
 }
 
-async function resolveGstSupplyMode(supplierGstin: string, recipientGstin: string): Promise<GstSupplyMode> {
-  const { data: mode, error } = await supabase.rpc('sale_gst_supply_mode', {
-    p_supplier_gstin: supplierGstin,
-    p_recipient_gstin: recipientGstin,
-  })
-  if (!error && (mode === 'intra' || mode === 'inter')) return mode
-  return gstSupplyMode(supplierGstin, recipientGstin)
+/** Date of the document a note is raised against (a credit / debit note must name the invoice's date). */
+async function referenceDocumentDate(kind: HeaderKind, form: QuotationForm): Promise<string | null> {
+  const number = form.referenceNo.trim()
+  if (!number) return null
+  const source: HeaderKind | null =
+    kind === 'creditNote' || kind === 'salesDebitNote' ? 'invoice' : kind === 'debitNote' ? 'purchase' : null
+  if (!source) return null
+  const cfg = HEADER_TABLES[source]
+  try {
+    let query = supabase.from(cfg.table).select(cfg.dateCol).eq(cfg.numberCol, number)
+    if (form.clientId) query = query.eq('client_id', form.clientId)
+    const { data } = await query.limit(1).maybeSingle()
+    const date = str((data as Record<string, unknown> | null)?.[cfg.dateCol]).slice(0, 10)
+    return date || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Place of supply of a tax invoice, by its number: a credit or debit note against an invoice carries
+ * the same place of supply, and so the same kind of tax, as the invoice. Empty when it is not known.
+ */
+export async function invoicePlaceOfSupply(invoiceNumber: string, clientId: string): Promise<string> {
+  const number = invoiceNumber.trim()
+  if (!number) return ''
+  const cfg = HEADER_TABLES.invoice
+  try {
+    let query = supabase.from(cfg.table).select('extra').eq(cfg.numberCol, number)
+    if (clientId) query = query.eq('client_id', clientId)
+    const { data } = await query.limit(1).maybeSingle()
+    const extra = ((data as { extra?: Extra | null } | null)?.extra ?? {}) as Extra
+    return (
+      str(extra.place_of_supply) ||
+      partyStateCode({ gstin: str(extra.client_gst_number), state: '', address: str(extra.client_address) })
+    )
+  } catch {
+    return ''
+  }
 }
 
 function clientSnapshot(form: QuotationForm): Extra {
@@ -519,13 +579,23 @@ async function saveHeaderDocument(
   const cfg = HEADER_TABLES[kind]
   const prepared: QuotationForm = formForDocumentKind(kind, form)
   const purchaseSide = kind === 'purchase' || kind === 'debitNote'
-  const saleSide = kind === 'invoice' || kind === 'creditNote' || kind === 'salesDebitNote'
-  const companyGstin = purchaseSide || saleSide ? await labGstin() : ''
-  const supplyMode: GstSupplyMode = purchaseSide
-    ? await resolveGstSupplyMode(form.clientGstNumber, companyGstin)
-    : saleSide
-      ? await resolveGstSupplyMode(companyGstin, form.clientGstNumber)
-      : 'intra'
+  const saleSide = chargesLineGst(kind)
+  const party = { gstin: form.clientGstNumber, address: form.clientAddress }
+  let supplyMode: GstSupplyMode = 'intra'
+  let placeOfSupply: string | null = null
+  if (purchaseSide || saleSide) {
+    const company = await labGstIdentity()
+    const ourState = companyStateCode(company.gstin, company.state)
+    if (purchaseSide) {
+      // The vendor supplies to us: the tax follows the vendor's state against ours.
+      supplyMode = supplyModeForStates(partyStateCode(party), ourState)
+      placeOfSupply = ourState || null
+    } else {
+      placeOfSupply = resolvePlaceOfSupply(form.placeOfSupply, party) || null
+      supplyMode = supplyModeForStates(ourState, placeOfSupply ?? '')
+    }
+  }
+  const referenceDate = await referenceDocumentDate(kind, form)
   const totals = computeQuotationTotals(prepared, supplyMode)
   const date = form.quotationDate || todayLocalIso()
   const id = editingId ?? crypto.randomUUID()
@@ -546,6 +616,9 @@ async function saveHeaderDocument(
     extra: {
       ...clientSnapshot(form),
       reference_no: form.referenceNo.trim() || null,
+      reference_date: referenceDate,
+      vendor_invoice_no: kind === 'purchase' ? form.vendorInvoiceNo.trim() || null : null,
+      vendor_invoice_date: kind === 'purchase' ? form.vendorInvoiceDate || null : null,
       remarks: form.remarks.trim() || null,
       signature_image_path: form.signatureImagePath.trim() || null,
       status_label: form.status,
@@ -556,6 +629,7 @@ async function saveHeaderDocument(
       charges_gst: form.chargesGst,
       gst_percent: totals.effectiveGstPercent,
       gst_supply_mode: purchaseSide || saleSide ? supplyMode : null,
+      place_of_supply: placeOfSupply,
     },
     updated_at: new Date().toISOString(),
   }
@@ -587,7 +661,7 @@ async function saveReceipt(kind: SaleDocumentKind, form: QuotationForm, editingI
   const money = MONEY_BOOK[kind] ?? { flow: 'in' as const, book: '' }
   const amount = Math.max(0, parseMoney(String(form.paymentAmount ?? '')))
   const method = normalizePaymentMethod(form.paymentMethod)
-  const percent = kind === 'paymentReceipt' && Number.isFinite(Number(form.tdsPercent)) && Number(form.tdsPercent) > 0 && Number(form.tdsPercent) <= 100
+  const percent = (kind === 'paymentReceipt' || kind === 'paymentMade') && Number.isFinite(Number(form.tdsPercent)) && Number(form.tdsPercent) > 0 && Number(form.tdsPercent) <= 100
     ? Number(form.tdsPercent)
     : null
   const tdsPercent = percent
@@ -656,6 +730,19 @@ export async function saveSaleDocument(
 ): Promise<void> {
   if (isMoneyKind(kind)) return saveReceipt(kind, form, editingId)
   return saveHeaderDocument(kind, form, editingId)
+}
+
+/**
+ * Takes the next number of this kind's series for a document that is about to be saved.
+ * Null when the kind has no series (the number on the form is then used as typed).
+ */
+export async function takeSaleDocumentNumber(kind: SaleDocumentKind): Promise<string | null> {
+  return allocateDocumentNumber(kind)
+}
+
+/** After a delete: hands the number back when it was the last one taken (see releaseDocumentNumber). */
+export async function releaseSaleDocumentNumber(kind: SaleDocumentKind, number: string): Promise<void> {
+  await releaseDocumentNumber(kind, number)
 }
 
 export async function deleteSaleDocuments(kind: SaleDocumentKind, ids: string[]): Promise<void> {

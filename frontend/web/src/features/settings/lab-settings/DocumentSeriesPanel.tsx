@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input'
 import {
   listDocumentSeries,
   sampleDocumentNumber,
-  saveDocumentSeriesPrefix,
+  saveDocumentSeries,
   type DocumentSeriesRow,
 } from '@/features/finance/sale/shared/documentSeriesApi'
 
@@ -40,7 +40,12 @@ export function DocumentSeriesPanel() {
   }, [])
 
   const save = (row: DocumentSeriesRow) => {
-    void saveDocumentSeriesPrefix(row.doc_type, row.prefix)
+    const next = Number(row.next_number)
+    if (!Number.isInteger(next) || next < 1) {
+      setMessage('Next number must be a whole number, 1 or more')
+      return
+    }
+    void saveDocumentSeries(row.doc_type, row.prefix, next)
       .then(() => setMessage(`Saved ${LABELS[row.doc_type] ?? row.doc_type}`))
       .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Save failed'))
   }
@@ -62,10 +67,20 @@ export function DocumentSeriesPanel() {
             <div key={row.doc_type} className="grid grid-cols-12 items-end gap-2">
               <label className="col-span-12 text-sm text-stone-800 sm:col-span-3">{LABELS[row.doc_type] ?? row.doc_type}</label>
               <Input
-                className="col-span-12 h-10 min-h-10 sm:col-span-5"
+                className="col-span-8 h-10 min-h-10 sm:col-span-5"
                 aria-label={`${row.doc_type} prefix`}
                 value={row.prefix}
                 onChange={(e) => setRows((prev) => prev.map((item) => item.doc_type === row.doc_type ? { ...item, prefix: e.target.value } : item))}
+              />
+              <Input
+                className="col-span-4 h-10 min-h-10 sm:col-span-2"
+                type="number"
+                min={1}
+                step={1}
+                aria-label={`${row.doc_type} next number`}
+                title="Next Number"
+                value={Number.isFinite(row.next_number) ? row.next_number : ''}
+                onChange={(e) => setRows((prev) => prev.map((item) => item.doc_type === row.doc_type ? { ...item, next_number: e.target.value === '' ? Number.NaN : Number(e.target.value) } : item))}
               />
               <Button type="button" className="col-span-12 h-10 min-h-10 sm:col-span-2" onClick={() => save(row)}>
                 Save

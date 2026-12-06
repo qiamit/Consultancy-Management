@@ -33,7 +33,13 @@ import {
   type QuotationStatus,
 } from './types'
 import { fetchQuotationPrefix } from './quotationNumberPrefix'
-import { allocateDocumentNumber } from '../shared/documentSeriesApi'
+import {
+  allocateDocumentNumber,
+  previewDocumentNumber,
+  releaseDocumentNumber,
+  settleDocumentNumber,
+  type NumberPreview,
+} from '../shared/documentSeriesApi'
 import { fetchAllRows } from '@/lib/fetchAllRows'
 import { defaultLineGstForKind, formForDocumentKind } from '../shared/financeRules'
 import { fetchDefaultQuotationTerm } from './quotationTermsApi'
@@ -228,6 +234,7 @@ export default function QuotationMasterPage() {
             contactMobile,
             gstNumber: String(row.gst_number ?? '').trim(),
             address: addressParts.join(', '),
+            state: String(row.state ?? '').trim(),
             openingBalance: Number(row.opening_balance ?? 0) || 0,
             balanceType: String(row.balance_type ?? 'Dr').trim() === 'Cr' ? 'Cr' : 'Dr',
           }
@@ -428,6 +435,9 @@ export default function QuotationMasterPage() {
     return filteredRows.slice(start, start + pageSize)
   }, [filteredRows, safePage, pageSize])
 
+  /** The number shown on a New form while it is only a preview. */
+  const shownNumberRef = useRef<NumberPreview | null>(null)
+
   const allocateNextQuotationNumber = async () => {
     const allocated = await allocateDocumentNumber('quotation')
     if (allocated) return allocated
@@ -439,8 +449,9 @@ export default function QuotationMasterPage() {
   }
 
   const bootstrapNewForm = useCallback(async () => {
-    const [next, defaultTerm, defaultNote, defaultSign] = await Promise.all([
-      allocateNextQuotationNumber(),
+    const [shown, defaultTerm, defaultNote, defaultSign] = await Promise.all([
+      // Only a preview: the number is taken from the series when the quotation is saved.
+      previewDocumentNumber('quotation', allocateNextQuotationNumber),
       fetchDefaultQuotationTerm('quotation').catch((err) => {
         console.warn('Quotation terms could not be loaded.', err)
         return '100 % Advance'
@@ -454,8 +465,9 @@ export default function QuotationMasterPage() {
         signatureImagePath: '',
       })),
     ])
+    shownNumberRef.current = shown
     setForm({
-      ...emptyQuotationForm(next),
+      ...emptyQuotationForm(shown.number),
       lines: [emptyQuotationLine(defaultLineGstForKind('quotation'))],
       paymentTerms: defaultTerm,
       notes: defaultNote,
@@ -513,7 +525,25 @@ export default function QuotationMasterPage() {
     if (!canSave) return
     setSaveLoading(true)
     setSaveMessage(null)
+    const formOnScreen = form
+    // The number this save took from the series; given back if the save then fails.
+    let takenNow: string | null = null
     try {
+      // A new quotation takes its number from the series only now. A number typed by hand stays as typed.
+      // (`form` below is this save's copy, with the number it was really given.)
+      let form = formOnScreen
+      if (!editingId) {
+        const shown = shownNumberRef.current
+        const fromSeries = Boolean(shown?.preview && form.quotationNumber.trim() === shown.number)
+        const number = await settleDocumentNumber('quotation', form.quotationNumber, shown)
+        shownNumberRef.current = null
+        if (fromSeries) takenNow = number
+        if (number !== form.quotationNumber) {
+          form = { ...form, quotationNumber: number }
+          // Kept on the form, so a save that fails is retried with the same number.
+          setForm((prev) => ({ ...prev, quotationNumber: number }))
+        }
+      }
       const linesToSave = formForDocumentKind('quotation', form).lines
       const totals = computeQuotationTotals(formForDocumentKind('quotation', form))
       const payload = {
@@ -567,6 +597,7 @@ export default function QuotationMasterPage() {
           .single()
         if (error) throw error
         quotationId = (data as { id: string } | null)?.id ?? null
+        takenNow = null
       }
 
       if (!quotationId) throw new Error('Quotation id missing after save')
@@ -652,6 +683,11 @@ export default function QuotationMasterPage() {
       setEdit(null)
       await loadRows()
     } catch (err) {
+      if (takenNow) {
+        // Nothing was saved under this number: it goes back, so a failed save leaves no gap.
+        await releaseDocumentNumber('quotation', takenNow)
+        shownNumberRef.current = { number: takenNow, preview: true }
+      }
       setSaveMessage(formatSupabaseError(err))
     } finally {
       setSaveLoading(false)
@@ -684,6 +720,13 @@ export default function QuotationMasterPage() {
     try {
       const { error } = await supabase.from('quotations').delete().in('id', ids)
       if (error) throw error
+      // Hand back the numbers, latest first, so the series has no gap at its end.
+      const freed = rows
+        .filter((r) => selectedIds.has(r.id))
+        .map((r) => r.quotation_number)
+        .sort()
+        .reverse()
+      for (const number of freed) await releaseDocumentNumber('quotation', number)
       setSelectedIds(new Set())
       setSaveMessage(`Deleted ${ids.length} quotation(s).`)
       await loadRows()

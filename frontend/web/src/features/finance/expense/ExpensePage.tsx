@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { useConfirmDialog } from '@/components/ui/useConfirmDialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -15,12 +16,16 @@ import { bookDate, bookMoney, latestEntriesNote } from '../books/bookFormat'
 import {
   EXPENSE_LIST_LIMIT,
   addExpenseCategory,
+  deleteExpense,
   listExpenseCategories,
   listExpenses,
-  nextExpenseNumber,
+  previewExpenseNumber,
+  releaseExpenseNumber,
   saveExpense,
+  settleExpenseNumber,
   type ExpenseCategory,
   type ExpenseRow,
+  type NumberPreview,
 } from '../books/booksApi'
 import { todayLocalIso } from '@/lib/localDate'
 import { useAppDateFormat } from '@/lib/AppDateFormatProvider'
@@ -42,6 +47,11 @@ export default function ExpensePage() {
   const [notes, setNotes] = useState('')
   const [newCategory, setNewCategory] = useState('')
   const [saving, setSaving] = useState(false)
+  /** The expense being edited; null while adding a new one. */
+  const [editingId, setEditingId] = useState<string | null>(null)
+  /** The number shown on a new form while it is only a preview; it is taken from the series on save. */
+  const shownNumber = useRef<NumberPreview | null>(null)
+  const [confirm, confirmDialog] = useConfirmDialog()
 
   const load = () => {
     void Promise.all([listExpenses(), listExpenseCategories()])
@@ -58,12 +68,45 @@ export default function ExpensePage() {
   }, [])
 
   const startNew = () => {
+    setEditingId(null)
     setDate(todayLocalIso())
     setAmount('')
     setNotes('')
     setCategoryId(categories[0]?.id ?? '')
     setOpen(true)
-    void nextExpenseNumber().then(setNumber)
+    void previewExpenseNumber().then((next) => {
+      shownNumber.current = next
+      setNumber(next.number)
+    })
+  }
+
+  const startEdit = (row: ExpenseRow) => {
+    shownNumber.current = null
+    setEditingId(row.id)
+    setNumber(row.expense_number)
+    setDate(row.expense_date || todayLocalIso())
+    setAmount(String(row.amount))
+    setNotes(row.notes)
+    setCategoryId(row.category_id)
+    setMessage(null)
+    setOpen(true)
+  }
+
+  const remove = (row: ExpenseRow) => {
+    void confirm(`Delete Expense ${row.expense_number}?`, {
+      title: 'Delete Expense',
+      confirmLabel: 'Delete',
+      destructive: true,
+    }).then((ok) => {
+      if (!ok) return
+      void deleteExpense(row)
+        .then(() => {
+          if (editingId === row.id) setOpen(false)
+          setMessage('Expense deleted.')
+          load()
+        })
+        .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Delete failed'))
+    })
   }
 
   const save = () => {
@@ -75,9 +118,27 @@ export default function ExpensePage() {
       return
     }
     setSaving(true)
-    void saveExpense({ number, date, categoryId, amount: value, notes })
+    void (async () => {
+      // A new expense takes its number from the series only now; a number typed by hand stays as typed.
+      const shown = shownNumber.current
+      const fromSeries = Boolean(!editingId && shown?.preview && number.trim() === shown.number)
+      const finalNumber = editingId ? number.trim() : await settleExpenseNumber(number, shown)
+      shownNumber.current = null
+      setNumber(finalNumber)
+      try {
+        await saveExpense({ id: editingId ?? undefined, number: finalNumber, date, categoryId, amount: value, notes })
+      } catch (err) {
+        if (fromSeries) {
+          // Nothing was saved under this number: it goes back, so a failed save leaves no gap.
+          await releaseExpenseNumber(finalNumber)
+          shownNumber.current = { number: finalNumber, preview: true }
+        }
+        throw err
+      }
+    })()
       .then(() => {
         setOpen(false)
+        setEditingId(null)
         setMessage('Expense saved.')
         load()
       })
@@ -101,6 +162,7 @@ export default function ExpensePage() {
 
   return (
     <BookChrome title="Expenses" hint="Categories are shared with Lab Settings.">
+      {confirmDialog}
       <div className={`${limsPanelClass} space-y-3 p-3 sm:p-4`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button type="button" className="min-h-10" onClick={startNew}>Add New Expense</Button>
@@ -119,6 +181,7 @@ export default function ExpensePage() {
                   <th className="py-2 pr-3">Date</th>
                   <th className="py-2 pr-3">Category</th>
                   <th className="py-2 pr-3 text-right">Amount</th>
+                  <th className="py-2 pr-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -128,6 +191,12 @@ export default function ExpensePage() {
                     <td className="py-2 pr-3">{bookDate(row.expense_date)}</td>
                     <td className="py-2 pr-3">{row.category_name || '—'}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">{bookMoney(row.amount)}</td>
+                    <td className="py-2 pr-3">
+                      <div className="flex justify-end gap-2">
+                        <Button type="button" variant="outline" size="sm" className="min-h-9" onClick={() => startEdit(row)}>Edit</Button>
+                        <Button type="button" variant="outline" size="sm" className="min-h-9" onClick={() => remove(row)}>Delete</Button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

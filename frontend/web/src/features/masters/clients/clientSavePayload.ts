@@ -3,7 +3,8 @@
  * "Add New Client" dialog (Quotation / Finance / BIS / Sample Receiving), so a client
  * added from either place stores the same columns with the same rules.
  */
-import { isValidIndianMobile, isValidPan } from '@/lib/indiaValidators'
+import { gstStateCodeForName } from '@/lib/indiaGstStates'
+import { isValidIndianMobile, isValidPan, panFromGstin, panMatchesGstin } from '@/lib/indiaValidators'
 import {
   emptyClientContacts,
   emptyClientSites,
@@ -30,6 +31,7 @@ export const CLIENT_OPTIONAL_COLUMNS = [
   'city',
   'landline',
   'ceo_name',
+  'is_vendor',
 ]
 
 export function missingColumnName(error: { message?: string } | null) {
@@ -54,6 +56,7 @@ export function clientFormIsValid(form: ClientForm): boolean {
     isValidGst(form.gstNumber) &&
     isValidIndianMobile(form.mobile, form.countryCode) &&
     isValidPan(form.pan) &&
+    panMatchesGstin(form.pan, form.gstNumber) &&
     isValidEmail(form.email) &&
     isValidPostalCode(form.pinCode, form.country) &&
     isValidLongitude(form.longitude) &&
@@ -71,6 +74,7 @@ export function buildClientRowPayload(form: ClientForm): Record<string, unknown>
     name: companyName,
     gst_number: form.gstNumber.trim().toUpperCase() || null,
     company_type: form.companyType,
+    is_vendor: form.isVendor === true,
     company_scale: form.companyScale,
     company_name: companyName,
     contact_person_name: personName,
@@ -106,7 +110,12 @@ export function buildClientRowPayload(form: ClientForm): Record<string, unknown>
     is_women_entrepreneur: form.womenEntrepreneur.trim().toLowerCase() === 'yes',
     women_entrepreneur: form.womenEntrepreneur.trim() || 'No',
     gst_registration_type: form.gstRegistrationType.trim() || null,
-    gst_state_code: form.gstStateCode.trim() || null,
+    // The GSTIN names the state; without one, the state of the address does.
+    gst_state_code:
+      (panFromGstin(form.gstNumber) ? form.gstNumber.trim().slice(0, 2) : '') ||
+      gstStateCodeForName(form.state) ||
+      form.gstStateCode.trim() ||
+      null,
     client_status: form.clientStatus,
     lead_source: form.leadSource.trim() || null,
     referred_by: form.referredBy.trim() || null,

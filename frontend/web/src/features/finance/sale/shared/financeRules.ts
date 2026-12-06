@@ -1,4 +1,5 @@
 import { gstinStateCode, isValidGstin } from '@/lib/indiaValidators'
+import { gstStateCodeForName, gstStateCodeInAddress } from '@/lib/indiaGstStates'
 import type { QuotationForm, QuotationLineForm } from '../quotation/types'
 
 export type GstSupplyMode = 'intra' | 'inter'
@@ -9,6 +10,44 @@ export function gstSupplyMode(supplierGstin: string, recipientGstin: string): Gs
   const recipient = recipientGstin.trim()
   if (!supplier || !recipient || !isValidGstin(supplier) || !isValidGstin(recipient)) return 'intra'
   return gstinStateCode(supplier) === gstinStateCode(recipient) ? 'intra' : 'inter'
+}
+
+export type PartyStateInput = {
+  gstin?: string | null
+  /** State name from the master ("Chhattisgarh"). */
+  state?: string | null
+  /** Postal address; the state named in it is the last resort. */
+  address?: string | null
+}
+
+/**
+ * GST state code of a party: from a valid GSTIN, else the state in the master, else the state named in
+ * the address. An unregistered customer in another state is still an inter-state supply, so the GSTIN
+ * alone cannot decide it. Empty when nothing names a state.
+ */
+export function partyStateCode(party: PartyStateInput): string {
+  const gstin = String(party.gstin ?? '').trim()
+  if (gstin && isValidGstin(gstin)) return gstinStateCode(gstin)
+  return gstStateCodeForName(party.state) || gstStateCodeInAddress(party.address)
+}
+
+/** Our own state, with the registered state name as the fallback when no GSTIN is saved. */
+export function companyStateCode(companyGstin: string, companyState = ''): string {
+  return partyStateCode({ gstin: companyGstin, state: companyState })
+}
+
+/** Place of supply of a sale: the one chosen on the document, else the customer's own state. */
+export function resolvePlaceOfSupply(chosen: string | null | undefined, recipient: PartyStateInput): string {
+  const picked = String(chosen ?? '').trim()
+  return picked || partyStateCode(recipient)
+}
+
+/** CGST + SGST inside our state, IGST outside it. Stays intra-state while either state is unknown. */
+export function supplyModeForStates(supplierState: string, otherState: string): GstSupplyMode {
+  const a = supplierState.trim()
+  const b = otherState.trim()
+  if (!a || !b) return 'intra'
+  return a === b ? 'intra' : 'inter'
 }
 
 export const DEFAULT_CONSULTANCY_SAC = '998393'
@@ -23,6 +62,14 @@ export function chargesLineGst(kind: string): boolean {
     kind === 'creditNote' ||
     kind === 'salesDebitNote'
   )
+}
+
+/**
+ * The code a line without one is given: the consultancy SAC, except for goods from the product
+ * master (item code P-…), which must carry their own HSN and are never given a service code.
+ */
+export function defaultHsnSacForLine(itemCode: string | null | undefined): string {
+  return /^P-/i.test(String(itemCode ?? '').trim()) ? '' : DEFAULT_CONSULTANCY_SAC
 }
 
 /** GST rate a new line starts with on this document kind. */
@@ -43,7 +90,7 @@ export function linesForDocumentKind(kind: string, lines: QuotationLineForm[]): 
       const entered = typed !== '' && Number.isFinite(rate) && rate >= 0
       return {
         ...line,
-        hsnSac: line.hsnSac.trim() || DEFAULT_CONSULTANCY_SAC,
+        hsnSac: line.hsnSac.trim() || defaultHsnSacForLine(line.itemCode),
         gstPercent: entered ? line.gstPercent : DEFAULT_CONSULTANCY_GST,
       }
     })

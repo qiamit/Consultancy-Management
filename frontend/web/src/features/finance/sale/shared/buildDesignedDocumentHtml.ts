@@ -6,15 +6,20 @@ import {
   type FinanceDesignId,
   type FinanceDocumentTemplate,
 } from '@/features/settings/lab-settings/documentTemplateTypes'
-import { DEFAULT_CONSULTANCY_GST } from './financeRules'
+import {
+  againstDocument,
+  placeOfSupplyText,
+  printForm,
+  printLineForms,
+  taxRateRows,
+  vendorInvoiceText,
+} from './documentPrintModel'
 import { amountInIndianRupeesWords } from '../quotation/amountInIndianRupeesWords'
 import {
   computeLineTaxBreakdowns,
   computeQuotationTotals,
   formatDate,
   formatMoney,
-  type QuotationForm,
-  type QuotationLineForm,
   type QuotationRow,
 } from '../quotation/types'
 
@@ -31,6 +36,7 @@ export type DesignedDocumentAssets = {
   bank: { bankName: string; branchName: string; accountNumber: string; ifsc: string; upi: string }
   signatureUrl: string | null
   companyName: string
+  companyGstin: string
   template: FinanceDocumentTemplate
 }
 
@@ -98,26 +104,6 @@ function wordsFor(kind: BookDocumentKind): KindWords {
 // The document model
 // ---------------------------------------------------------------------------------------------------------------
 
-function lineToForm(l: NonNullable<QuotationRow['line_items']>[number]): QuotationLineForm {
-  const storedGst = Number(l.gst_percent ?? 0)
-  return {
-    key: String(l.id ?? ''),
-    description: String(l.description ?? ''),
-    details: String(l.details ?? ''),
-    make: String(l.make ?? ''),
-    hsnSac: String(l.hsn_sac ?? ''),
-    itemCode: '',
-    quantity: String(l.quantity ?? 0),
-    unit: String(l.unit ?? ''),
-    rate: String(l.rate ?? 0),
-    discountPercent: String(l.discount_percent ?? 0),
-    // The same rule as the classic layout: a line saved without a rate prints at the consultancy default.
-    gstPercent: String(Number.isFinite(storedGst) && storedGst > 0 ? storedGst : DEFAULT_CONSULTANCY_GST),
-    lineRemarks: '',
-    deliveryPeriod: '',
-  }
-}
-
 type TotalRow = { label: string; value: number; grand?: boolean }
 
 type Model = {
@@ -157,16 +143,8 @@ function buildModel(row: QuotationRow, tpl: FinanceDocumentTemplate, kind: BookD
   const showIgst = savedMode ? savedMode === 'inter' : tpl.showIgst
 
   const source = row.line_items ?? []
-  const forms = source.map((l) => (isMoney ? { ...lineToForm(l), gstPercent: '0' } : lineToForm(l)))
-  const form = {
-    lines: forms,
-    discountAmount: String(row.discount_amount ?? 0),
-    discountPercent: String(row.discount_percent ?? 0),
-    transportationCharges: String(row.transportation_charges ?? 0),
-    packagingCharges: String(row.packaging_charges ?? 0),
-    chargesGst: row.charges_gst === true,
-    gstPercent: String(DEFAULT_CONSULTANCY_GST),
-  } as QuotationForm
+  const forms = printLineForms(row, isMoney)
+  const form = printForm(row, forms)
   const totals = computeQuotationTotals(form, gstMode)
   const splits = computeLineTaxBreakdowns(form, gstMode)
   const grandTotal = isMoney ? Number(row.grand_total) || 0 : totals.grandTotal
@@ -206,9 +184,7 @@ function buildModel(row: QuotationRow, tpl: FinanceDocumentTemplate, kind: BookD
       totalRows.push({ label: 'Packaging Charge', value: totals.packagingCharges })
     }
     if (tpl.showGstAmount) totalRows.push({ label: 'GST Amount', value: totals.gstAmount })
-    if (showCgst && totals.cgstAmount > 0) totalRows.push({ label: 'CGST', value: totals.cgstAmount })
-    if (showSgst && totals.sgstAmount > 0) totalRows.push({ label: 'SGST', value: totals.sgstAmount })
-    if (showIgst && totals.igstAmount > 0) totalRows.push({ label: 'IGST', value: totals.igstAmount })
+    totalRows.push(...taxRateRows(form, gstMode, { cgst: showCgst, sgst: showSgst, igst: showIgst }))
   } else if (Number(row.tds_amount) > 0) {
     totalRows.push({
       label: `TDS Deducted${row.tds_section ? ` (${row.tds_section})` : ''}`,
@@ -245,7 +221,9 @@ function brandHtml({ tpl, assets }: Ctx): string {
   if (!tpl.showLetterHeader || assets.headerUrl) return ''
   return `<div class="brand">${
     assets.logoUrl ? `<img src="${esc(assets.logoUrl)}" alt="" />` : ''
-  }<span>${esc(assets.companyName.trim() || 'Company Name')}</span></div>`
+  }<span>${esc(assets.companyName.trim() || 'Company Name')}${
+    assets.companyGstin.trim() ? `<small>GSTIN: ${esc(assets.companyGstin.trim())}</small>` : ''
+  }</span></div>`
 }
 
 function metaPairs({ row, m }: Ctx): Array<[string, string]> {
@@ -258,7 +236,13 @@ function metaPairs({ row, m }: Ctx): Array<[string, string]> {
     if (has(row.reference_no)) pairs.push(['Against', row.reference_no])
   } else {
     if (has(row.valid_until)) pairs.push([m.words.due, formatDate(row.valid_until)])
-    if (has(row.reference_no)) pairs.push(['Reference', row.reference_no])
+    const against = againstDocument(row, m.kind)
+    if (against) pairs.push([against.label, against.value])
+    else if (has(row.reference_no)) pairs.push(['Reference', row.reference_no])
+    const vendorInvoice = vendorInvoiceText(row, m.kind)
+    if (vendorInvoice) pairs.push(['Vendor Invoice', vendorInvoice])
+    const placeOfSupply = placeOfSupplyText(row, m.kind)
+    if (placeOfSupply) pairs.push(['Place of Supply', placeOfSupply])
   }
   return pairs
 }
@@ -646,6 +630,7 @@ export function designedStylesCss(tpl: FinanceDocumentTemplate, design: Design):
   .cap { font-size: ${Math.max(size - 2, 6.5)}pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #6b7280; margin-bottom: 1.2mm; }
   .brand { display: flex; align-items: center; gap: 3mm; font-size: ${size + 4}pt; font-weight: 700; color: #111827; margin-bottom: 2mm; }
   .brand img { max-height: 14mm; max-width: 45mm; object-fit: contain; }
+  .brand small { display: block; font-size: ${size - 1}pt; font-weight: 400; letter-spacing: 0; margin-top: 0.6mm; }
   .title { font-size: ${size + 10}pt; font-weight: 700; letter-spacing: 0.02em; line-height: 1.1; color: ${accent}; }
   .head { margin-bottom: 4mm; }
   .head-split { display: flex; justify-content: space-between; align-items: flex-end; gap: 6mm; }
