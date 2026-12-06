@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useConfirmDialog } from '@/components/ui/useConfirmDialog'
 import { limsDarkBarGlowStyle, limsPageShellClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
-import { activePickerClients, getPickerClients, type PickerClientRow } from '@/lib/clientsCache'
+import { activePickerClients, getPickerClients, isVendorClient, type PickerClientRow } from '@/lib/clientsCache'
 import { supabase } from '@/lib/supabaseClient'
 import { UNSAVED_CLOSE_MESSAGE, useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard'
 import { useFormDialogOpenChange } from '@/lib/formDialogOpenChange'
@@ -113,8 +113,13 @@ function defaultStatus(kind: SaleDocumentKind): QuotationStatus {
       return 'Proforma'
     case 'invoice':
       return 'Invoice'
+    // A note or a purchase bill is entered when it is issued or received, so it starts in the books.
+    // Draft keeps it out of every figure until it is finalized.
+    case 'creditNote':
+    case 'salesDebitNote':
     case 'purchase':
-      return 'Draft'
+    case 'debitNote':
+      return 'Finalized'
     default:
       return 'Draft'
   }
@@ -232,7 +237,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         .filter((c) => {
           if (!isVendorParty) return true
           if (c.id === form.clientId) return true
-          return c.company_type === 'Vendor' || c.company_type === 'Both'
+          return isVendorClient(c)
         })
         .map((c) => ({
           id: String(c.id),

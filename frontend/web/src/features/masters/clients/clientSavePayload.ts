@@ -31,6 +31,7 @@ export const CLIENT_OPTIONAL_COLUMNS = [
   'city',
   'landline',
   'ceo_name',
+  'is_vendor',
 ]
 
 export function missingColumnName(error: { message?: string } | null) {
@@ -73,6 +74,7 @@ export function buildClientRowPayload(form: ClientForm): Record<string, unknown>
     name: companyName,
     gst_number: form.gstNumber.trim().toUpperCase() || null,
     company_type: form.companyType,
+    is_vendor: form.isVendor === true,
     company_scale: form.companyScale,
     company_name: companyName,
     contact_person_name: personName,

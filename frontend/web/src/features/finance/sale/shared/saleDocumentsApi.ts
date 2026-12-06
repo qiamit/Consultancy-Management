@@ -661,7 +661,7 @@ async function saveReceipt(kind: SaleDocumentKind, form: QuotationForm, editingI
   const money = MONEY_BOOK[kind] ?? { flow: 'in' as const, book: '' }
   const amount = Math.max(0, parseMoney(String(form.paymentAmount ?? '')))
   const method = normalizePaymentMethod(form.paymentMethod)
-  const percent = kind === 'paymentReceipt' && Number.isFinite(Number(form.tdsPercent)) && Number(form.tdsPercent) > 0 && Number(form.tdsPercent) <= 100
+  const percent = (kind === 'paymentReceipt' || kind === 'paymentMade') && Number.isFinite(Number(form.tdsPercent)) && Number(form.tdsPercent) > 0 && Number(form.tdsPercent) <= 100
     ? Number(form.tdsPercent)
     : null
   const tdsPercent = percent

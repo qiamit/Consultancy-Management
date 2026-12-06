@@ -256,6 +256,9 @@ async function loadClientForForm(id: string): Promise<ClientRow> {
     .eq('id', id)
     .maybeSingle()
   if (!manakExtras.error && manakExtras.data) row = { ...row, ...(manakExtras.data as object) } as ClientRow
+  // Vendor flag: read on its own, so a database without the column still opens the form.
+  const vendor = await supabase.from('clients').select('is_vendor').eq('id', id).maybeSingle()
+  if (!vendor.error && vendor.data) row = { ...row, ...(vendor.data as object) } as ClientRow
   if (!('manak_user_id' in row)) {
     const manak = await supabase.from('clients').select('manak_user_id, manak_password_set').eq('id', id).maybeSingle()
     if (!manak.error && manak.data) return { ...row, ...(manak.data as { manak_user_id?: string | null; manak_password_set?: boolean | null }) }
@@ -315,6 +318,7 @@ function rowToClientForm(row: ClientRow): ClientFormType {
   return {
     gstNumber: row.gst_number ?? '',
     companyType: row.company_type,
+    isVendor: row.is_vendor === true,
     companyScale: row.company_scale,
     companyName: row.company_name ?? '',
     contactPersonName: row.contact_person_name || String((row as { ceo_name?: string | null }).ceo_name ?? ''),

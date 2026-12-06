@@ -485,3 +485,108 @@ export async function listGstSalesRegister(from: string, to: string): Promise<Gs
     }
   })
 }
+
+export type GstPurchaseRegisterRow = {
+  document_type: string
+  document_date: string
+  document_number: string
+  vendor_invoice_no: string
+  vendor_invoice_date: string
+  against_bill: string
+  party_name: string
+  party_gstin: string
+  supply_mode: string
+  taxable_value: number
+  cgst: number
+  sgst: number
+  igst: number
+  tax_total: number
+  document_total: number
+}
+
+/** GST purchase register (vendor GSTIN, vendor invoice, CGST / SGST / IGST). Null when the database does not have it yet. */
+export async function listGstPurchaseRegister(from: string, to: string): Promise<GstPurchaseRegisterRow[] | null> {
+  const { data, error } = await supabase.rpc('finance_gst_purchase_register', { p_from: from, p_to: to })
+  if (error) {
+    if (missingRelation(error) || error.code === '42883' || error.code === 'PGRST202') return null
+    throw error
+  }
+  const text = (v: unknown) => (v == null ? '' : String(v))
+  return (Array.isArray(data) ? data : []).map((raw) => {
+    const row = raw as Record<string, unknown>
+    return {
+      document_type: text(row.document_type),
+      document_date: text(row.document_date),
+      document_number: text(row.document_number),
+      vendor_invoice_no: text(row.vendor_invoice_no),
+      vendor_invoice_date: text(row.vendor_invoice_date).slice(0, 10),
+      against_bill: text(row.against_bill),
+      party_name: text(row.party_name),
+      party_gstin: text(row.party_gstin),
+      supply_mode: text(row.supply_mode),
+      taxable_value: Number(row.taxable_value) || 0,
+      cgst: Number(row.cgst) || 0,
+      sgst: Number(row.sgst) || 0,
+      igst: Number(row.igst) || 0,
+      tax_total: Number(row.tax_total) || 0,
+      document_total: Number(row.document_total) || 0,
+    }
+  })
+}
+
+export type HsnSummaryRow = {
+  hsn_sac: string
+  gst_rate: number
+  unit: string
+  quantity: number
+  taxable_value: number
+  cgst: number
+  sgst: number
+  igst: number
+  tax_total: number
+  total_value: number
+}
+
+/** Outward supplies per SAC / HSN, GST rate and unit. Null when the database does not have it yet. */
+export async function listHsnSummary(from: string, to: string): Promise<HsnSummaryRow[] | null> {
+  const { data, error } = await supabase.rpc('finance_hsn_summary', { p_from: from, p_to: to })
+  if (error) {
+    if (missingRelation(error) || error.code === '42883' || error.code === 'PGRST202') return null
+    throw error
+  }
+  return (Array.isArray(data) ? data : []).map((raw) => {
+    const row = raw as Record<string, unknown>
+    return {
+      hsn_sac: String(row.hsn_sac ?? ''),
+      gst_rate: Number(row.gst_rate) || 0,
+      unit: String(row.unit ?? ''),
+      quantity: Number(row.quantity) || 0,
+      taxable_value: Number(row.taxable_value) || 0,
+      cgst: Number(row.cgst) || 0,
+      sgst: Number(row.sgst) || 0,
+      igst: Number(row.igst) || 0,
+      tax_total: Number(row.tax_total) || 0,
+      total_value: Number(row.total_value) || 0,
+    }
+  })
+}
+
+/** TDS deducted on payments made, in the columns of the TDS return list. Empty when the database does not have it yet. */
+export async function listFinanceTdsPayableReport(from: string, to: string): Promise<FinanceTdsReportRow[]> {
+  const { data, error } = await supabase.rpc('finance_tds_payable_report', { p_from: from, p_to: to })
+  if (error) {
+    if (missingRelation(error) || error.code === '42883' || error.code === 'PGRST202') return []
+    throw error
+  }
+  return (Array.isArray(data) ? data : []).map((raw) => {
+    const row = raw as Record<string, unknown>
+    return {
+      txn_date: String(row.txn_date ?? '').slice(0, 10),
+      pan: String(row.pan ?? ''),
+      party_name: String(row.party_name ?? ''),
+      tds_section: String(row.tds_section ?? ''),
+      taxable_amount: Number(row.taxable_amount) || 0,
+      tds_amount: Number(row.tds_amount) || 0,
+    }
+  })
+}

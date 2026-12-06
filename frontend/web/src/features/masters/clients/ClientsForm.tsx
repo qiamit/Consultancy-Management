@@ -661,8 +661,18 @@ export function ClientsForm({
             </Select>
           </div>
 
-          <div className={cn('min-w-0', compact ? 'space-y-1' : 'space-y-2')}>
+          <div className={cn('relative min-w-0', compact ? 'space-y-1' : 'space-y-2')}>
             <Label htmlFor="company-type" className="text-xs">Company Type</Label>
+            <label className="absolute right-0 top-[2px] !mt-0 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase leading-none tracking-wide text-stone-600">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5"
+                checked={form.isVendor === true || form.companyType === 'Vendor' || form.companyType === 'Both'}
+                disabled={form.companyType === 'Vendor' || form.companyType === 'Both'}
+                onChange={(e) => onChange({ ...form, isVendor: e.target.checked })}
+              />
+              Vendor
+            </label>
             <Dialog open={companyTypeDialogOpen} onOpenChange={setCompanyTypeDialogOpen}>
               <LimsFieldWithAdd
                 addButton={

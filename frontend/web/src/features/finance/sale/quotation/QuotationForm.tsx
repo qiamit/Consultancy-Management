@@ -109,13 +109,13 @@ import { supabase } from '@/lib/supabaseClient'
 import { toast } from 'sonner'
 import { listBankAccounts, type BankAccountRow } from '@/features/finance/books/booksApi'
 
-function ReceiptTdsSummary({ gross, taxableBase, percent }: { gross: string; taxableBase: string; percent: string }) {
+function ReceiptTdsSummary({ gross, taxableBase, percent, paid = false }: { gross: string; taxableBase: string; percent: string; paid?: boolean }) {
   const deducted = tdsAmount(parseMoney(taxableBase || gross), percent)
   const net = Math.round((parseMoney(gross) - deducted) * 100) / 100
   return (
     <div className="flex min-w-0 flex-col justify-end space-y-1 text-sm text-stone-800">
       <span>TDS amount: {getCurrencySymbol()} {formatMoney(deducted)}</span>
-      <span>Net received: {getCurrencySymbol()} {formatMoney(net)}</span>
+      <span>{paid ? 'Net paid' : 'Net received'}: {getCurrencySymbol()} {formatMoney(net)}</span>
     </div>
   )
 }
@@ -443,8 +443,10 @@ export function QuotationFormView({
   const linksPurchase = documentKind === 'paymentMade' || documentKind === 'debitNote'
   const linksReceipt = documentKind === 'refund'
   const showReceiptTds = documentKind === 'paymentReceipt' || (isPaymentReceipt && !documentKind)
+  // TDS is deducted by the customer on a receipt and by us on a payment made.
+  const showTds = showReceiptTds || documentKind === 'paymentMade'
   const tdsRate = Number(form.tdsPercent)
-  const canSaveReceipt = !showReceiptTds || !form.tdsPercent || (
+  const canSaveReceipt = !showTds || !form.tdsPercent || (
     Number.isFinite(tdsRate) && tdsRate > 0 && tdsRate <= 100 &&
     parseMoney(form.tdsTaxableAmount) >= 0 && Boolean(form.tdsSection.trim())
   )
@@ -1248,7 +1250,7 @@ export function QuotationFormView({
             </Select>
             <p className="text-xs text-stone-600">
               {form.clientId
-                ? 'The gross amount reduces this purchase bill. TDS is not deducted on purchase.'
+                ? 'The gross amount reduces this purchase bill. TDS stays on the payment.'
                 : 'Select a vendor to see open purchase bills.'}
             </p>
           </div>
@@ -1325,7 +1327,7 @@ export function QuotationFormView({
               value={form.paymentAmount}
               onChange={(v) => set('paymentAmount', v)}
             />
-            {showReceiptTds ? (
+            {showTds ? (
             <div className="flex min-w-0 flex-col space-y-2">
               <Label htmlFor="payment-tds">TDS</Label>
               <Select value={form.tdsPercent ? (form.tdsPercent === '2' || form.tdsPercent === '10' ? form.tdsPercent : 'custom') : '0'} onValueChange={setTdsRate}>
@@ -1373,14 +1375,14 @@ export function QuotationFormView({
               ) : null}
             </div>
             ) : null}
-            {showReceiptTds ? (
+            {showTds ? (
               <datalist id="tds-section-options">
                 {TDS_SECTIONS.map((section) => (
                   <option key={section} value={section} />
                 ))}
               </datalist>
             ) : null}
-            {showReceiptTds ? <ReceiptTdsSummary gross={form.paymentAmount} taxableBase={form.tdsTaxableAmount} percent={form.tdsPercent} /> : null}
+            {showTds ? <ReceiptTdsSummary gross={form.paymentAmount} taxableBase={form.tdsTaxableAmount} percent={form.tdsPercent} paid={documentKind === 'paymentMade'} /> : null}
             {showReceiptTds ? (
             <CurrencyBalanceField
               label="Balance After Payment"
@@ -2994,6 +2996,8 @@ export function QuotationFormView({
           if (!open) setAddClientInitialName('')
         }}
         initialCompanyName={addClientInitialName}
+        vendor={isVendorParty}
+        title={isVendorParty ? 'Add New Vendor' : 'Add New Client'}
         onSaved={(id) => {
           void (async () => {
             const result = await onReloadClients()
