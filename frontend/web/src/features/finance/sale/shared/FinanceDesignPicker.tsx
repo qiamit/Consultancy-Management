@@ -106,9 +106,6 @@ export function FinanceDesignPicker({
       <aside className="flex max-h-[44dvh] w-full shrink-0 flex-col overflow-hidden border border-stone-400 bg-card md:max-h-none md:w-[330px]">
         <div className="shrink-0 border-b border-stone-300 px-3 py-2">
           <p className="text-sm font-semibold text-foreground">Choose a Design</p>
-          <p className="text-[11px] leading-snug text-muted-foreground">
-            The chosen design is used for print, PDF and e-mail of this section.
-          </p>
         </div>
 
         <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto p-2">
@@ -147,9 +144,6 @@ export function FinanceDesignPicker({
                 <span className="flex items-center gap-1 text-xs font-semibold text-foreground">
                   {on ? <Check size={13} className="shrink-0 text-amber-700" aria-hidden /> : null}
                   {d.name}
-                </span>
-                <span data-keep-case className="line-clamp-3 text-[10px] leading-snug text-muted-foreground">
-                  {d.description}
                 </span>
               </button>
             )
