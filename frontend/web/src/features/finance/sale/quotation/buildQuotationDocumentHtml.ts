@@ -255,9 +255,10 @@ function quotationStylesCss(tpl: FinanceDocumentTemplate): string {
     width: 100%; height: ${headerHpx}px; text-align: center; vertical-align: middle;
     border-bottom: ${hairSoft};
   }
+  /* Letterhead pictures span the full width at their own proportions (owner, 6 Dec 2026); the height setting is
+     the least room the band takes, it no longer shrinks the picture. */
   .letter-header img {
-    width: 100%; max-width: ${contentWpx}px; height: ${headerHpx}px;
-    object-fit: contain; object-position: center; display: block;
+    width: 100%; max-width: ${contentWpx}px; height: auto; display: block; margin: 0 auto;
   }
   .letter-header .ph { font-size: 12px; font-weight: 700; color: #333; }
   .letter-header .brand {
@@ -455,8 +456,7 @@ function quotationStylesCss(tpl: FinanceDocumentTemplate): string {
   }
   .letter-footer { width: 100%; height: ${footerHpx}px; text-align: center; vertical-align: middle; }
   .letter-footer img {
-    width: 100%; max-width: ${contentWpx}px; height: ${footerHpx}px;
-    object-fit: contain; object-position: center; display: block;
+    width: 100%; max-width: ${contentWpx}px; height: auto; display: block; margin: 0 auto;
   }
   .letter-footer .ph { font-size: 11px; color: #333; font-weight: 700; }
   `

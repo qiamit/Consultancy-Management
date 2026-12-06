@@ -634,9 +634,12 @@ export function designedStylesCss(tpl: FinanceDocumentTemplate, design: Design):
     /* 1 mm slack: an exact fit can overflow by a sub-pixel and add a blank page. */
     .page { width: auto; min-height: calc(${pageH - padT - padB}mm - 1mm); }
   }
-  .lh img, .lf img { display: block; width: 100%; object-fit: contain; object-position: center; }
-  .lh img { height: ${headerH}px; }
-  .lf img { height: ${footerH}px; }
+  /* The letterhead pictures always span the full width of the sheet, at their own proportions (owner, 6 Dec 2026):
+     a fixed height used to shrink a tall header so it no longer reached the edges. The height settings only
+     reserve room while a picture loads. */
+  .lh img, .lf img { display: block; width: 100%; height: auto; }
+  .lh { min-height: ${headerH}px; }
+  .lf { min-height: ${footerH}px; }
   .lh { margin-bottom: 3mm; }
   .lf { margin-top: auto; padding-top: 3mm; break-inside: avoid; page-break-inside: avoid; }
 
@@ -775,8 +778,9 @@ export function designedStylesCss(tpl: FinanceDocumentTemplate, design: Design):
     .sign-for { font-style: italic; font-weight: 400; }
     `,
     sideStripe: `
-    .sheet { padding-left: 9mm; }
-    .sheet::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4mm; background: ${accent}; }
+    /* The stripe runs beside the document only, so the letterhead above and below keeps the full width. */
+    .sheet-body { position: relative; padding-left: 9mm; }
+    .sheet-body::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4mm; background: ${accent}; }
     .head-split { align-items: stretch; }
     .hs-l { display: flex; flex-direction: column; justify-content: flex-end; }
     .title { display: inline-block; align-self: flex-start; background: #111827; color: #fff; padding: 2.5mm 5mm; font-size: ${size + 9}pt; text-transform: uppercase; letter-spacing: 0.08em; }
