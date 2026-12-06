@@ -2,6 +2,7 @@ import { resolveNamedLetterheadTemplates } from '@/features/sample-handling/repo
 import { getCurrencySymbol } from '@/lib/appCurrency'
 import {
   documentMetaFieldLabels,
+  isMoneyBookKind,
   isPaymentReceiptDocumentTitle,
   templateForBook,
   type BookDocumentKind,
@@ -9,6 +10,17 @@ import {
 } from '@/features/settings/lab-settings/documentTemplateTypes'
 import { fetchLabDocumentTemplates } from '@/features/settings/lab-settings/documentTemplatesConfig'
 import { supabase } from '@/lib/supabaseClient'
+import { buildDesignedDocumentHtml, designedStylesCss } from '../shared/buildDesignedDocumentHtml'
+import { designForKind } from '../shared/documentDesigns'
+import {
+  againstDocument,
+  partyHeading,
+  placeOfSupplyText,
+  vendorInvoiceText,
+  printForm,
+  printLineForms,
+  taxRateRows,
+} from '../shared/documentPrintModel'
 import { amountInIndianRupeesWords } from './amountInIndianRupeesWords'
 import {
   fetchLabCompanySignContext,
@@ -19,9 +31,7 @@ import {
   computeQuotationTotals,
   formatDate,
   formatMoney,
-  quotationStatusLabel,
-  type QuotationForm,
-  type QuotationLineForm,
+  statusLabelForKind,
   type QuotationRow,
 } from './types'
 
@@ -34,6 +44,8 @@ export type QuotationBankDetails = {
   accountNumber: string
   ifsc: string
   upi: string
+  /** Our own GSTIN, read with the bank details (the same Lab Settings row). */
+  gstin: string
 }
 
 export type PreparedQuotationDocument = {
@@ -63,7 +75,7 @@ function cell(value: string | null | undefined): string {
 export async function fetchQuotationBankDetails(): Promise<QuotationBankDetails> {
   const { data } = await supabase
     .from('lab_settings')
-    .select('bank_name, branch_name, account_number, ifsc, upi')
+    .select('bank_name, branch_name, account_number, ifsc, upi, gst_number')
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
@@ -73,6 +85,7 @@ export async function fetchQuotationBankDetails(): Promise<QuotationBankDetails>
     account_number?: string | null
     ifsc?: string | null
     upi?: string | null
+    gst_number?: string | null
   } | null
   return {
     bankName: String(row?.bank_name ?? '').trim(),
@@ -80,25 +93,7 @@ export async function fetchQuotationBankDetails(): Promise<QuotationBankDetails>
     accountNumber: String(row?.account_number ?? '').trim(),
     ifsc: String(row?.ifsc ?? '').trim(),
     upi: String(row?.upi ?? '').trim(),
-  }
-}
-
-function lineToForm(l: NonNullable<QuotationRow['line_items']>[number]): QuotationLineForm {
-  const storedGst = Number(l.gst_percent ?? 0)
-  return {
-    key: String(l.id ?? Math.random()),
-    description: String(l.description ?? ''),
-    details: String(l.details ?? ''),
-    make: String(l.make ?? ''),
-    hsnSac: String(l.hsn_sac ?? ''),
-    itemCode: '',
-    quantity: String(l.quantity ?? 0),
-    unit: String(l.unit ?? ''),
-    rate: String(l.rate ?? 0),
-    discountPercent: String(l.discount_percent ?? 0),
-    gstPercent: String(Number.isFinite(storedGst) && storedGst > 0 ? storedGst : 18),
-    lineRemarks: '',
-    deliveryPeriod: '',
+    gstin: String(row?.gst_number ?? '').trim(),
   }
 }
 
@@ -253,11 +248,13 @@ function quotationStylesCss(tpl: FinanceDocumentTemplate): string {
     width: 100%; height: ${headerHpx}px; text-align: center; vertical-align: middle;
     border-bottom: ${hairSoft};
   }
+  /* Letterhead pictures span the full width at their own proportions (owner, 6 Dec 2026); the height setting is
+     the least room the band takes, it no longer shrinks the picture. */
   .letter-header img {
-    width: 100%; max-width: ${contentWpx}px; height: ${headerHpx}px;
-    object-fit: contain; object-position: center; display: block;
+    width: 100%; max-width: ${contentWpx}px; height: auto; display: block; margin: 0 auto;
   }
   .letter-header .ph { font-size: 12px; font-weight: 700; color: #333; }
+  .letter-header .ph small { display: block; font-size: 10px; font-weight: 400; }
   .letter-header .brand {
     display: flex; align-items: center; justify-content: center; gap: 12px; height: 100%;
   }
@@ -342,7 +339,7 @@ function quotationStylesCss(tpl: FinanceDocumentTemplate): string {
   .items col.col-sr { width: 7mm; }
   .items col.col-desc { width: auto; }
   .items col.col-make { width: 18mm; }
-  .items col.col-hsn { width: 16mm; }
+  .items col.col-hsn { width: 19mm; }
   .items col.col-qty { width: 8mm; }
   .items col.col-unit { width: 9mm; }
   .items col.col-rate { width: 24mm; }
@@ -453,8 +450,7 @@ function quotationStylesCss(tpl: FinanceDocumentTemplate): string {
   }
   .letter-footer { width: 100%; height: ${footerHpx}px; text-align: center; vertical-align: middle; }
   .letter-footer img {
-    width: 100%; max-width: ${contentWpx}px; height: ${footerHpx}px;
-    object-fit: contain; object-position: center; display: block;
+    width: 100%; max-width: ${contentWpx}px; height: auto; display: block; margin: 0 auto;
   }
   .letter-footer .ph { font-size: 11px; color: #333; font-weight: 700; }
   `
@@ -469,12 +465,20 @@ function buildOneQuotationHtml(
     bank: QuotationBankDetails
     signatureUrl: string | null
     companyName: string
+    companyGstin: string
     template: FinanceDocumentTemplate
   },
+  documentKind: BookDocumentKind,
 ): string {
   const tpl = opts.template
-  const metaLabels = documentMetaFieldLabels(tpl.documentTitle || 'Document')
-  const isPaymentReceipt = isPaymentReceiptDocumentTitle(tpl.documentTitle || '')
+  // A voucher (receipt, payment made, refund) has no lines: it prints the amount, the mode and what it is against.
+  const isPaymentReceipt = isMoneyBookKind(documentKind) || isPaymentReceiptDocumentTitle(tpl.documentTitle || '')
+  const moneyAmountLabel =
+    documentKind === 'paymentMade' ? 'Amount Paid' : documentKind === 'refund' ? 'Amount Refunded' : 'Amount Received'
+  const moneyAgainstLabel =
+    documentKind === 'paymentMade' ? 'Against Bill' : documentKind === 'refund' ? 'Against Receipt' : 'Against Invoice'
+  const titleLabels = documentMetaFieldLabels(tpl.documentTitle || 'Document')
+  const metaLabels = isPaymentReceipt ? { ...titleLabels, dueDate: 'Payment Mode', status: moneyAmountLabel } : titleLabels
   const savedSupplyMode =
     row.gst_supply_mode === 'intra' || row.gst_supply_mode === 'inter' ? row.gst_supply_mode : null
   const gstMode: 'intra' | 'inter' =
@@ -483,24 +487,13 @@ function buildOneQuotationHtml(
   const showSgst = savedSupplyMode ? savedSupplyMode === 'intra' : tpl.showSgst
   const showIgst = savedSupplyMode ? savedSupplyMode === 'inter' : tpl.showIgst
 
-  const lineForms = (row.line_items ?? []).map((l) =>
-    isPaymentReceipt ? { ...lineToForm(l), gstPercent: '0' } : lineToForm(l),
-  )
-  const totals = computeQuotationTotals(
-    {
-      lines: lineForms,
-      discountAmount: String(row.discount_amount ?? 0),
-      discountPercent: String(row.discount_percent ?? 0),
-      transportationCharges: String(row.transportation_charges ?? 0),
-      packagingCharges: String(row.packaging_charges ?? 0),
-      chargesGst: row.charges_gst === true,
-      gstPercent: '18',
-    } as QuotationForm,
-    gstMode,
-  )
-  const cgstTotal = totals.cgstAmount
-  const sgstTotal = totals.sgstAmount
-  const igstTotal = totals.igstAmount
+  // The rates the saved totals were made with, so the print always agrees with the saved document.
+  const form = printForm(row, printLineForms(row, isPaymentReceipt))
+  const totals = computeQuotationTotals(form, gstMode)
+  const placeOfSupply = placeOfSupplyText(row, documentKind)
+  const against = againstDocument(row, documentKind)
+  const vendorInvoice = vendorInvoiceText(row, documentKind)
+  const tdsAmount = Number(row.tds_amount) || 0
   const displayGstAmount = isPaymentReceipt ? 0 : totals.gstAmount
   const displayGrandTotal = isPaymentReceipt ? Number(row.grand_total) || 0 : totals.grandTotal
 
@@ -593,24 +586,17 @@ function buildOneQuotationHtml(
       `<div class="tr"><span class="k">GST Amount</span><span class="sep">:</span><span class="v">${getCurrencySymbol()} ${esc(formatMoney(displayGstAmount))}</span></div>`,
     )
   }
-  if (showCgst && cgstTotal > 0) {
-    totalRows.push(
-      `<div class="tr"><span class="k">CGST</span><span class="sep">:</span><span class="v">${getCurrencySymbol()} ${esc(formatMoney(cgstTotal))}</span></div>`,
-    )
-  }
-  if (showSgst && sgstTotal > 0) {
-    totalRows.push(
-      `<div class="tr"><span class="k">SGST</span><span class="sep">:</span><span class="v">${getCurrencySymbol()} ${esc(formatMoney(sgstTotal))}</span></div>`,
-    )
-  }
-  if (showIgst && igstTotal > 0) {
-    totalRows.push(
-      `<div class="tr"><span class="k">IGST</span><span class="sep">:</span><span class="v">${getCurrencySymbol()} ${esc(formatMoney(igstTotal))}</span></div>`,
-    )
+  if (!isPaymentReceipt) {
+    // One set of rows for each GST rate on the document, each naming its rate.
+    for (const tax of taxRateRows(form, gstMode, { cgst: showCgst, sgst: showSgst, igst: showIgst })) {
+      totalRows.push(
+        `<div class="tr"><span class="k">${esc(tax.label)}</span><span class="sep">:</span><span class="v">${getCurrencySymbol()} ${esc(formatMoney(tax.value))}</span></div>`,
+      )
+    }
   }
   if (tpl.showGrandTotal) {
     totalRows.push(
-      `<div class="tr grand"><span class="k">${isPaymentReceipt ? 'Amount Received' : 'Grand Total'}</span><span class="sep">:</span><span class="v">${getCurrencySymbol()} ${esc(formatMoney(displayGrandTotal))}</span></div>`,
+      `<div class="tr grand"><span class="k">${isPaymentReceipt ? moneyAmountLabel : 'Grand Total'}</span><span class="sep">:</span><span class="v">${getCurrencySymbol()} ${esc(formatMoney(displayGrandTotal))}</span></div>`,
     )
   }
 
@@ -630,7 +616,9 @@ function buildOneQuotationHtml(
                   opts.logoUrl
                     ? `<img class="logo" src="${esc(opts.logoUrl)}" alt="" />`
                     : ''
-                }<span class="ph">${esc(opts.companyName.trim() || 'Company Name')}</span></div>`
+                }<span class="ph">${esc(opts.companyName.trim() || 'Company Name')}${
+                  opts.companyGstin.trim() ? `<small>GSTIN: ${esc(opts.companyGstin.trim())}</small>` : ''
+                }</span></div>`
           }</td></tr></table>`
         : ''
     }
@@ -642,7 +630,7 @@ function buildOneQuotationHtml(
         ${
           tpl.showClientDetails
             ? `<td class="meta-client"${tpl.showDocumentMeta ? '' : ' colspan="2" style="border-right:none;width:100%;"'}>
-          <div class="lbl">Client Details</div>
+          <div class="lbl">${esc(partyHeading(documentKind))}</div>
           <p class="client-line"><b>${cell(row.client_name)}</b></p>
           ${row.client_address ? `<p class="client-line">${esc(row.client_address)}</p>` : ''}
           ${
@@ -672,14 +660,29 @@ function buildOneQuotationHtml(
             <tr><td class="k">${esc(metaLabels.date)}</td><td class="sep">:</td><td class="v">${esc(formatDate(row.quotation_date))}</td></tr>
             <tr><td class="k">${esc(metaLabels.dueDate)}</td><td class="sep">:</td><td class="v">${
               isPaymentReceipt
-                ? cell(row.reference_no)
+                ? cell(row.payment_method || 'Bank')
                 : esc(formatDate(row.valid_until))
             }</td></tr>
             <tr><td class="k">${esc(metaLabels.status)}</td><td class="sep">:</td><td class="v">${
               isPaymentReceipt
                 ? `${getCurrencySymbol()} ${esc(formatMoney(displayGrandTotal))}`
-                : esc(quotationStatusLabel(row.status))
+                : esc(statusLabelForKind(documentKind, row.status))
             }</td></tr>
+            ${
+              placeOfSupply
+                ? `<tr><td class="k">Place of Supply</td><td class="sep">:</td><td class="v">${esc(placeOfSupply)}</td></tr>`
+                : ''
+            }
+            ${
+              against
+                ? `<tr><td class="k">${esc(against.label)}</td><td class="sep">:</td><td class="v">${esc(against.value)}</td></tr>`
+                : ''
+            }
+            ${
+              vendorInvoice
+                ? `<tr><td class="k">Vendor Invoice</td><td class="sep">:</td><td class="v">${esc(vendorInvoice)}</td></tr>`
+                : ''
+            }
           </table>
         </td>`
             : ''
@@ -693,10 +696,15 @@ function buildOneQuotationHtml(
         <div style="margin-bottom:4px;"><b>Payment Mode:</b> ${cell(row.payment_method || 'Bank')}</div>
         ${
           row.reference_no?.trim()
-            ? `<div style="margin-bottom:4px;"><b>Against Invoice:</b> ${cell(row.reference_no)}</div>`
+            ? `<div style="margin-bottom:4px;"><b>${moneyAgainstLabel}:</b> ${cell(row.reference_no)}</div>`
             : ''
         }
-        <div style="font-size:1.05em;font-weight:700;margin-bottom:4px;">Amount Received: ${getCurrencySymbol()} ${esc(formatMoney(displayGrandTotal))}</div>
+        <div style="font-size:1.05em;font-weight:700;margin-bottom:4px;">${moneyAmountLabel}: ${getCurrencySymbol()} ${esc(formatMoney(displayGrandTotal))}</div>
+        ${
+          tdsAmount > 0
+            ? `<div style="margin-bottom:4px;"><b>TDS Deducted${row.tds_section?.trim() ? ` (${esc(row.tds_section.trim())})` : ''}:</b> ${getCurrencySymbol()} ${esc(formatMoney(tdsAmount))} &nbsp; <b>${documentKind === 'paymentReceipt' ? 'Net Received' : 'Net Amount'}:</b> ${getCurrencySymbol()} ${esc(formatMoney(Math.max(0, displayGrandTotal - tdsAmount)))}</div>`
+            : ''
+        }
         ${
           row.subject?.trim()
             ? `<div style="font-size:0.9em;color:#333;"><b>Towards:</b> ${esc(row.subject.trim())}</div>`
@@ -722,7 +730,7 @@ function buildOneQuotationHtml(
           <th class="c"><span class="sr-stack"><span>Sr.</span><span>No.</span></span></th>
           <th>Description</th>
           ${tpl.lineShowMake ? '<th class="c">Make</th>' : ''}
-          ${tpl.lineShowHsn ? '<th class="c">HSN</th>' : ''}
+          ${tpl.lineShowHsn ? '<th class="c">HSN/SAC</th>' : ''}
           ${tpl.lineShowQty ? '<th class="c">Qty</th>' : ''}
           ${tpl.lineShowUnit ? '<th class="c">Unit</th>' : ''}
           ${tpl.lineShowRate ? '<th class="c">Rate</th>' : ''}
@@ -799,45 +807,66 @@ function buildOneQuotationHtml(
   `
 }
 
-/** Full document HTML using Lab document_templates for the given kind. */
-export async function prepareQuotationDocumentHtml(
-  rows: QuotationRow[],
-  documentKind: BookDocumentKind = 'quotation',
-  templateOverride?: FinanceDocumentTemplate,
-): Promise<PreparedQuotationDocument> {
-  const docs = await fetchLabDocumentTemplates()
-  const template = templateOverride ?? templateForBook(docs, documentKind)
+/** What every document of one print run shares: letterhead pictures, our name, logo, bank and default seal. */
+export type DocumentPrintAssets = {
+  headerUrl: string | null
+  footerUrl: string | null
+  logoUrl: string | null
+  bank: QuotationBankDetails
+  companyName: string
+  /** Our GSTIN, printed with our name when the page carries no letterhead picture. */
+  companyGstin: string
+  /** Lab Settings seal, used by a document that carries no signature of its own. */
+  sealSignPath: string | null
+}
 
+export async function loadDocumentPrintAssets(template: FinanceDocumentTemplate): Promise<DocumentPrintAssets> {
   const headerName = template.headerTemplateName || QUOTATION_LETTER_HEADER_NAME
   const footerName = template.footerTemplateName || QUOTATION_LETTER_FOOTER_NAME
-
   const [letterhead, bank, companySign] = await Promise.all([
     resolveNamedLetterheadTemplates(headerName, footerName),
     fetchQuotationBankDetails(),
     fetchLabCompanySignContext(),
   ])
+  return {
+    headerUrl: letterhead.headerUrl,
+    footerUrl: letterhead.footerUrl,
+    logoUrl: await resolveSignatureSignedUrl(companySign.logoPath),
+    bank,
+    companyName: companySign.labName,
+    companyGstin: bank.gstin,
+    sealSignPath: companySign.sealSignPath || null,
+  }
+}
 
-  const logoUrl = await resolveSignatureSignedUrl(companySign.logoPath)
-  const signatureUrls = await Promise.all(
-    rows.map((r) =>
-      resolveSignatureSignedUrl(
-        quotationSealStoragePath(r.signature_image_path, r.signature_text, companySign.sealSignPath),
-      ),
-    ),
-  )
-
+/**
+ * The whole print document, in the template's design. Needs no network, so the Templates screen can draw every
+ * design from one set of assets. `signatureUrls` runs parallel to `rows`.
+ */
+export function renderDocumentHtml(
+  rows: QuotationRow[],
+  documentKind: BookDocumentKind,
+  template: FinanceDocumentTemplate,
+  assets: DocumentPrintAssets,
+  signatureUrls: Array<string | null>,
+): string {
+  const design = designForKind(documentKind, template.designId).id
   const body = rows
-    .map((row, i) =>
-      buildOneQuotationHtml(row, {
-        headerUrl: template.showLetterHeader ? letterhead.headerUrl : null,
-        footerUrl: template.showLetterFooter ? letterhead.footerUrl : null,
-        logoUrl,
-        bank,
+    .map((row, i) => {
+      const one = {
+        headerUrl: template.showLetterHeader ? assets.headerUrl : null,
+        footerUrl: template.showLetterFooter ? assets.footerUrl : null,
+        logoUrl: assets.logoUrl,
+        bank: assets.bank,
         signatureUrl: signatureUrls[i] ?? null,
-        companyName: companySign.labName,
+        companyName: assets.companyName,
+        companyGstin: assets.companyGstin,
         template,
-      }),
-    )
+      }
+      return design === 'classic'
+        ? buildOneQuotationHtml(row, one, documentKind)
+        : buildDesignedDocumentHtml(row, one, documentKind, design)
+    })
     .join('<div style="page-break-after:always;height:0;"></div>')
 
   const title =
@@ -845,20 +874,37 @@ export async function prepareQuotationDocumentHtml(
       ? `${template.documentTitle || 'Document'} ${rows[0]?.quotation_number ?? ''}`.trim()
       : template.documentTitle || 'Documents'
 
-  const html = `<!doctype html>
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <title>${esc(title)}</title>
-<style>${quotationStylesCss(template)}</style>
+<style>${design === 'classic' ? quotationStylesCss(template) : designedStylesCss(template, design)}</style>
 </head>
 <body>
 ${body}
 </body>
 </html>`
+}
+
+/** Full document HTML using Lab document_templates for the given kind. */
+export async function prepareQuotationDocumentHtml(
+  rows: QuotationRow[],
+  documentKind: BookDocumentKind = 'quotation',
+  templateOverride?: FinanceDocumentTemplate,
+): Promise<PreparedQuotationDocument> {
+  const template = templateOverride ?? templateForBook(await fetchLabDocumentTemplates(), documentKind)
+  const assets = await loadDocumentPrintAssets(template)
+  const signatureUrls = await Promise.all(
+    rows.map((r) =>
+      resolveSignatureSignedUrl(
+        quotationSealStoragePath(r.signature_image_path, r.signature_text, assets.sealSignPath ?? ''),
+      ),
+    ),
+  )
 
   return {
-    html,
+    html: renderDocumentHtml(rows, documentKind, template, assets, signatureUrls),
     template,
     margins: {
       top: template.pageMarginTopMm,

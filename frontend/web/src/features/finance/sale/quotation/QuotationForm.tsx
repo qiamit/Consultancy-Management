@@ -69,7 +69,7 @@ import {
   lineTaxableAmount,
   lineAmount,
   parseMoney,
-  QUOTATION_STATUS_LABELS,
+  statusLabelForKind,
   statusOptionsForDocumentKind,
   PAYMENT_METHOD_OPTIONS,
   type QuotationForm as QuotationFormType,
@@ -78,7 +78,18 @@ import {
   type PaymentMethod,
 } from './types'
 import { amountInIndianRupeesWords } from './amountInIndianRupeesWords'
-import { defaultLineGstForKind, formForDocumentKind, gstSupplyMode, tdsAmount } from '@/features/finance/sale/shared/financeRules'
+import {
+  chargesLineGst,
+  companyStateCode,
+  defaultHsnSacForLine,
+  defaultLineGstForKind,
+  formForDocumentKind,
+  partyStateCode,
+  resolvePlaceOfSupply,
+  supplyModeForStates,
+  tdsAmount,
+} from '@/features/finance/sale/shared/financeRules'
+import { INDIA_GST_STATES } from '@/lib/indiaGstStates'
 import {
   listClientInvoiceBalances,
   listClientReceipts,
@@ -93,18 +104,18 @@ import {
 } from '@/features/finance/sale/shared/invoiceBalanceApi'
 import { parseLabSettingsRow } from '@/features/settings/lab-settings/labSettingsDb'
 import { computeClientSaleBalance } from '@/features/finance/sale/shared/clientSaleBalance'
-import { refreshSaleLedgerCache } from '@/features/finance/sale/shared/saleDocumentsApi'
+import { invoicePlaceOfSupply, refreshSaleLedgerCache } from '@/features/finance/sale/shared/saleDocumentsApi'
 import { supabase } from '@/lib/supabaseClient'
 import { toast } from 'sonner'
 import { listBankAccounts, type BankAccountRow } from '@/features/finance/books/booksApi'
 
-function ReceiptTdsSummary({ gross, taxableBase, percent }: { gross: string; taxableBase: string; percent: string }) {
+function ReceiptTdsSummary({ gross, taxableBase, percent, paid = false }: { gross: string; taxableBase: string; percent: string; paid?: boolean }) {
   const deducted = tdsAmount(parseMoney(taxableBase || gross), percent)
   const net = Math.round((parseMoney(gross) - deducted) * 100) / 100
   return (
     <div className="flex min-w-0 flex-col justify-end space-y-1 text-sm text-stone-800">
       <span>TDS amount: {getCurrencySymbol()} {formatMoney(deducted)}</span>
-      <span>Net received: {getCurrencySymbol()} {formatMoney(net)}</span>
+      <span>{paid ? 'Net paid' : 'Net received'}: {getCurrencySymbol()} {formatMoney(net)}</span>
     </div>
   )
 }
@@ -115,6 +126,8 @@ export type QuotationClientContact = {
   contactMobile: string
   gstNumber: string
   address: string
+  /** State name from the client master; decides the place of supply when there is no GSTIN. */
+  state?: string
   openingBalance: number
   balanceType: 'Dr' | 'Cr'
 }
@@ -133,6 +146,9 @@ export type QuotationProductDetails = {
 const fieldClass = 'h-10 rounded-none'
 /** Line-item inputs: ~10% shorter than form default h-10 (40px → 36px). */
 const lineFieldClass = '!h-9 rounded-none border-stone-500 bg-white'
+/** Sections under which customers commonly deduct tax on a lab or consultancy bill. */
+const TDS_SECTIONS = ['194C', '194J', '194H', '194I', '194Q', '194O']
+
 const sectionTitleClass =
   'border-b border-stone-300 pb-1.5 text-xs font-bold uppercase tracking-wide text-stone-800'
 
@@ -399,6 +415,8 @@ export function QuotationFormView({
   const [descOpenByKey, setDescOpenByKey] = useState<Record<string, boolean>>({})
   const [descQueryByKey, setDescQueryByKey] = useState<Record<string, string>>({})
   const [rateFocusedKey, setRateFocusedKey] = useState<string | null>(null)
+  /** An earlier line opened for correction; the last line is always open. */
+  const [editLineKey, setEditLineKey] = useState<string | null>(null)
   const [addProductLineKey, setAddProductLineKey] = useState<string | null>(null)
   const [addProductInitialName, setAddProductInitialName] = useState('')
   const [visibleLineColumns, setVisibleLineColumns] = useState<Record<LineColumnKey, boolean>>(
@@ -425,8 +443,10 @@ export function QuotationFormView({
   const linksPurchase = documentKind === 'paymentMade' || documentKind === 'debitNote'
   const linksReceipt = documentKind === 'refund'
   const showReceiptTds = documentKind === 'paymentReceipt' || (isPaymentReceipt && !documentKind)
+  // TDS is deducted by the customer on a receipt and by us on a payment made.
+  const showTds = showReceiptTds || documentKind === 'paymentMade'
   const tdsRate = Number(form.tdsPercent)
-  const canSaveReceipt = !showReceiptTds || !form.tdsPercent || (
+  const canSaveReceipt = !showTds || !form.tdsPercent || (
     Number.isFinite(tdsRate) && tdsRate > 0 && tdsRate <= 100 &&
     parseMoney(form.tdsTaxableAmount) >= 0 && Boolean(form.tdsSection.trim())
   )
@@ -551,6 +571,7 @@ export function QuotationFormView({
     upi: '',
   })
   const [companyGstin, setCompanyGstin] = useState('')
+  const [companyState, setCompanyState] = useState('')
 
   const isVendorParty =
     documentKind === 'purchase' ||
@@ -558,13 +579,17 @@ export function QuotationFormView({
     documentKind === 'debitNote' ||
     documentKind === 'purchaseOrder'
   const purchaseGst = documentKind === 'purchase' || documentKind === 'debitNote'
-  const saleGst =
-    documentKind === 'invoice' || documentKind === 'creditNote' || documentKind === 'salesDebitNote'
+  // A quotation is an offer, not a tax document: its CGST / SGST / IGST rows stay a manual choice.
+  const saleGst = chargesLineGst(documentKind) && documentKind !== 'quotation'
   const placeOfSupply = purchaseGst || saleGst
+  // The same rule as the save (saleDocumentsApi): our state against the place of supply, or the vendor's state.
+  const ourStateCode = companyStateCode(companyGstin, companyState)
+  const partyState = { gstin: form.clientGstNumber, address: form.clientAddress }
+  const placeOfSupplyCode = saleGst ? resolvePlaceOfSupply(form.placeOfSupply, partyState) : ''
   const supplyMode: 'intra' | 'inter' = placeOfSupply
     ? purchaseGst
-      ? gstSupplyMode(form.clientGstNumber, companyGstin)
-      : gstSupplyMode(companyGstin, form.clientGstNumber)
+      ? supplyModeForStates(partyStateCode(partyState), ourStateCode)
+      : supplyModeForStates(ourStateCode, placeOfSupplyCode)
     : showIgstRow && !showCgstRow && !showSgstRow
       ? 'inter'
       : 'intra'
@@ -704,7 +729,7 @@ export function QuotationFormView({
       try {
         const { data, error } = await supabase
           .from('lab_settings')
-          .select('bank_name, branch_name, account_number, ifsc, upi, gst_number')
+          .select('bank_name, branch_name, account_number, ifsc, upi, gst_number, state')
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle()
@@ -712,6 +737,7 @@ export function QuotationFormView({
         if (cancelled) return
         const parsed = parseLabSettingsRow((data ?? {}) as Record<string, unknown>)
         setCompanyGstin(parsed.gstNumber)
+        setCompanyState(parsed.state)
         setBankDetails({
           bankName: parsed.bankName,
           branchName: parsed.branchName,
@@ -776,9 +802,7 @@ export function QuotationFormView({
     const unit = 'unit' in product ? product.unit : ''
     const salePrice = 'salePrice' in product ? product.salePrice : 0
     const gstPercent =
-      'gstPercent' in product && typeof product.gstPercent === 'number'
-        ? product.gstPercent
-        : 0
+      'gstPercent' in product && typeof product.gstPercent === 'number' ? product.gstPercent : null
     const description =
       itemName.trim() || form.lines.find((l) => l.key === lineKey)?.description || ''
     const details = itemDescription.trim()
@@ -786,13 +810,15 @@ export function QuotationFormView({
       description,
       details,
       make: make || 'QIRLPL',
-      hsnSac: hsnCode.trim(),
+      hsnSac: hsnCode.trim() || (chargesLineGst(documentKind) ? defaultHsnSacForLine(itemCode) : ''),
       itemCode: itemCode.trim(),
       unit: unit.trim() || form.lines.find((l) => l.key === lineKey)?.unit || 'Nos',
       rate: String(Number.isFinite(salePrice) ? salePrice : 0),
-      // A product with no GST rate in the master keeps the line's own rate (18% by default on sale
-      // documents). 0% is charged only when it is typed in the GST % column.
-      ...(Number.isFinite(gstPercent) && gstPercent > 0 ? { gstPercent: String(gstPercent) } : {}),
+      // The master's rate is the line's rate, 0% included (a nil-rated or exempt item, or a
+      // reimbursement at cost). Purchase orders carry no GST on their lines.
+      ...(gstPercent != null && Number.isFinite(gstPercent) && gstPercent >= 0 && documentKind !== 'purchaseOrder'
+        ? { gstPercent: String(gstPercent) }
+        : {}),
     })
     const combined = joinLineItemText(description, details)
     setDescQueryByKey((prev) => ({ ...prev, [lineKey]: combined }))
@@ -800,6 +826,7 @@ export function QuotationFormView({
   }
 
   const addLine = () => {
+    setEditLineKey(null)
     onChange({ ...form, lines: [...form.lines, emptyQuotationLine(defaultLineGstForKind(documentKind))] })
   }
 
@@ -836,6 +863,12 @@ export function QuotationFormView({
       contactMobile: contact?.contactMobile ?? '',
       clientAddress: contact?.address ?? '',
       clientGstNumber: contact?.gstNumber ?? '',
+      // The new party's own state; it can still be changed on the form.
+      placeOfSupply: partyStateCode({
+        gstin: contact?.gstNumber,
+        state: contact?.state,
+        address: contact?.address,
+      }),
     }))
   }
 
@@ -855,6 +888,7 @@ export function QuotationFormView({
       contactMobile: '',
       clientAddress: '',
       clientGstNumber: '',
+      placeOfSupply: '',
     }))
   }
 
@@ -954,13 +988,13 @@ export function QuotationFormView({
                   ))}
                   {!statusOptions.some((o) => o.value === form.status) ? (
                     <SelectItem value={form.status}>
-                      {QUOTATION_STATUS_LABELS[form.status] ?? form.status}
+                      {statusLabelForKind(documentKind, form.status)}
                     </SelectItem>
                   ) : null}
                 </SelectContent>
               </Select>
             </div>
-            {form.paymentMethod === 'Bank' ? (
+            {isPaymentReceipt && form.paymentMethod === 'Bank' ? (
               <div className="flex min-w-0 flex-col space-y-2">
                 <Label htmlFor="payment-bank-account">Bank Account</Label>
                 <Select value={form.bankAccountId || 'none'} onValueChange={(value) => set('bankAccountId', value === 'none' ? '' : value)}>
@@ -1006,6 +1040,29 @@ export function QuotationFormView({
                   className={fieldClass}
                 />
               </div>
+            ) : null}
+            {documentKind === 'purchase' ? (
+              <>
+                <div className="flex min-w-0 flex-col space-y-2">
+                  <Label htmlFor="vendor-invoice-no">Vendor Invoice Number</Label>
+                  <Input
+                    id="vendor-invoice-no"
+                    value={form.vendorInvoiceNo}
+                    onChange={(e) => set('vendorInvoiceNo', e.target.value)}
+                    className={fieldClass}
+                  />
+                </div>
+                <div className="flex min-w-0 flex-col space-y-2">
+                  <Label htmlFor="vendor-invoice-date">Vendor Invoice Date</Label>
+                  <Input
+                    id="vendor-invoice-date"
+                    type="date"
+                    value={form.vendorInvoiceDate}
+                    onChange={(e) => set('vendorInvoiceDate', e.target.value)}
+                    className={fieldClass}
+                  />
+                </div>
+              </>
             ) : null}
           </div>
         </section>
@@ -1067,6 +1124,30 @@ export function QuotationFormView({
                 <p className="text-xs text-stone-600">Only Clients Marked Vendor or Both Are Listed.</p>
               ) : null}
             </div>
+            {saleGst ? (
+              <div className="flex min-w-0 flex-col space-y-2 sm:col-span-2">
+                <Label htmlFor="place-of-supply">Place of Supply</Label>
+                <Select
+                  value={placeOfSupplyCode || 'none'}
+                  onValueChange={(value) => set('placeOfSupply', value === 'none' ? '' : value)}
+                >
+                  <SelectTrigger id="place-of-supply" className={cn(fieldClass, 'w-full')}>
+                    <SelectValue placeholder="Select State" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Select State</SelectItem>
+                    {placeOfSupplyCode && !INDIA_GST_STATES.some((state) => state.code === placeOfSupplyCode) ? (
+                      <SelectItem value={placeOfSupplyCode}>{placeOfSupplyCode}</SelectItem>
+                    ) : null}
+                    {INDIA_GST_STATES.map((state) => (
+                      <SelectItem key={state.code} value={state.code}>
+                        {state.code} - {state.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
             {(form.clientId ||
               form.clientAddress ||
               form.clientGstNumber ||
@@ -1102,7 +1183,16 @@ export function QuotationFormView({
             <Label htmlFor="against-invoice">Tax Invoice</Label>
             <Select
               value={form.referenceNo.trim() || 'none'}
-              onValueChange={(value) => set('referenceNo', value === 'none' ? '' : value)}
+              onValueChange={(value) => {
+                const referenceNo = value === 'none' ? '' : value
+                set('referenceNo', referenceNo)
+                if (!referenceNo || !saleGst) return
+                // The note is taxed as the invoice was: same place of supply.
+                void invoicePlaceOfSupply(referenceNo, form.clientId).then((code) => {
+                  if (!code) return
+                  onChange((prev) => (prev.referenceNo === referenceNo ? { ...prev, placeOfSupply: code } : prev))
+                })
+              }}
             >
               <SelectTrigger id="against-invoice" className={cn(fieldClass, 'w-full min-h-10')}>
                 <SelectValue placeholder="Not Linked to an Invoice" />
@@ -1160,7 +1250,7 @@ export function QuotationFormView({
             </Select>
             <p className="text-xs text-stone-600">
               {form.clientId
-                ? 'The gross amount reduces this purchase bill. TDS is not deducted on purchase.'
+                ? 'The gross amount reduces this purchase bill. TDS stays on the payment.'
                 : 'Select a vendor to see open purchase bills.'}
             </p>
           </div>
@@ -1237,7 +1327,7 @@ export function QuotationFormView({
               value={form.paymentAmount}
               onChange={(v) => set('paymentAmount', v)}
             />
-            {showReceiptTds ? (
+            {showTds ? (
             <div className="flex min-w-0 flex-col space-y-2">
               <Label htmlFor="payment-tds">TDS</Label>
               <Select value={form.tdsPercent ? (form.tdsPercent === '2' || form.tdsPercent === '10' ? form.tdsPercent : 'custom') : '0'} onValueChange={setTdsRate}>
@@ -1278,13 +1368,21 @@ export function QuotationFormView({
                   className={cn(fieldClass, 'w-full')}
                   maxLength={32}
                   placeholder="TDS Section (e.g. 194C)"
+                  list="tds-section-options"
                   value={form.tdsSection}
                   onChange={(event) => set('tdsSection', event.target.value)}
                 />
               ) : null}
             </div>
             ) : null}
-            {showReceiptTds ? <ReceiptTdsSummary gross={form.paymentAmount} taxableBase={form.tdsTaxableAmount} percent={form.tdsPercent} /> : null}
+            {showTds ? (
+              <datalist id="tds-section-options">
+                {TDS_SECTIONS.map((section) => (
+                  <option key={section} value={section} />
+                ))}
+              </datalist>
+            ) : null}
+            {showTds ? <ReceiptTdsSummary gross={form.paymentAmount} taxableBase={form.tdsTaxableAmount} percent={form.tdsPercent} paid={documentKind === 'paymentMade'} /> : null}
             {showReceiptTds ? (
             <CurrencyBalanceField
               label="Balance After Payment"
@@ -1318,7 +1416,8 @@ export function QuotationFormView({
         {/* Cards — ≤~10″ / below xl (1280px) */}
         <div className="space-y-2.5 xl:hidden">
           {form.lines.map((line, index) => {
-            const isLast = index === form.lines.length - 1
+            const isLastRow = index === form.lines.length - 1
+            const isLast = isLastRow || line.key === editLineKey
             const descOpen = Boolean(descOpenByKey[line.key])
             const combined = joinLineItemText(line.description, line.details)
             const descValue = descOpen ? (descQueryByKey[line.key] ?? combined) : combined
@@ -1355,7 +1454,7 @@ export function QuotationFormView({
                           <ChevronDown size={14} />
                         </button>
                       </div>
-                      {isLast ? (
+                      {isLastRow ? (
                         <Button
                           type="button"
                           size="sm"
@@ -1443,7 +1542,11 @@ export function QuotationFormView({
                             ]}
                           />
                         ) : (
-                          <p className="whitespace-pre-wrap break-words text-sm font-semibold text-[#1c1917]">
+                          <p
+                            className="cursor-pointer whitespace-pre-wrap break-words text-sm font-semibold text-[#1c1917]"
+                            title="Edit Line"
+                            onClick={() => setEditLineKey(line.key)}
+                          >
                             {combined || '—'}
                           </p>
                         )}
@@ -1820,7 +1923,8 @@ export function QuotationFormView({
             </thead>
             <tbody className="bg-[#f7f3eb]">
               {form.lines.map((line, index) => {
-                const isLast = index === form.lines.length - 1
+                const isLastRow = index === form.lines.length - 1
+                const isLast = isLastRow || line.key === editLineKey
                 const descOpen = Boolean(descOpenByKey[line.key])
                 const combined = joinLineItemText(line.description, line.details)
                 const descValue = descOpen ? (descQueryByKey[line.key] ?? combined) : combined
@@ -1832,7 +1936,16 @@ export function QuotationFormView({
                 return (
                   <tr
                     key={line.key}
-                    className="align-middle border-t border-stone-300"
+                    className={cn('align-middle border-t border-stone-300', !isLast && 'cursor-pointer')}
+                    title={isLast ? undefined : 'Edit Line'}
+                    onClick={
+                      isLast
+                        ? undefined
+                        : (e) => {
+                            if ((e.target as HTMLElement).closest('button')) return
+                            setEditLineKey(line.key)
+                          }
+                    }
                   >
                     <td className="sticky left-0 z-[1] w-12 bg-[#f7f3eb] align-middle px-0.5 py-1.5">
                       <div className="flex items-center justify-center gap-0">
@@ -2105,18 +2218,31 @@ export function QuotationFormView({
                           </td>
                         ) : null}
                         <td className="align-middle px-2 py-1.5 text-center">
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 rounded-none text-amber-800 hover:bg-amber-500/15 hover:text-amber-950"
-                            onClick={addLine}
-                            disabled={!line.description.trim()}
-                            aria-label="Add Line"
-                            title="Add Line"
-                          >
-                            <Plus size={16} strokeWidth={2.25} />
-                          </Button>
+                          {isLastRow ? (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 rounded-none text-amber-800 hover:bg-amber-500/15 hover:text-amber-950"
+                              onClick={addLine}
+                              disabled={!line.description.trim()}
+                              aria-label="Add Line"
+                              title="Add Line"
+                            >
+                              <Plus size={16} strokeWidth={2.25} />
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 rounded-none text-destructive hover:bg-destructive/10"
+                              onClick={() => removeLine(line.key)}
+                              aria-label="Remove Line"
+                            >
+                              <Trash2 size={14} />
+                            </Button>
+                          )}
                         </td>
                       </>
                     ) : (
@@ -2468,7 +2594,9 @@ export function QuotationFormView({
           {placeOfSupply ? (
             <p className="text-xs text-stone-600">
               Place of supply: {supplyMode === 'inter' ? 'other state, IGST' : 'same state, CGST + SGST'}.
-              {!companyGstin.trim() || !form.clientGstNumber.trim() ? ' GSTIN missing, so this stays intra-state.' : ''}
+              {!ourStateCode || !(purchaseGst ? partyStateCode(partyState) : placeOfSupplyCode)
+                ? ' State not known, so this stays intra-state.'
+                : ''}
             </p>
           ) : null}
 
@@ -2868,6 +2996,8 @@ export function QuotationFormView({
           if (!open) setAddClientInitialName('')
         }}
         initialCompanyName={addClientInitialName}
+        vendor={isVendorParty}
+        title={isVendorParty ? 'Add New Vendor' : 'Add New Client'}
         onSaved={(id) => {
           void (async () => {
             const result = await onReloadClients()

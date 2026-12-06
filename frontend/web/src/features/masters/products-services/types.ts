@@ -68,6 +68,19 @@ export function normalizeText(value: string): string {
   return value.trim()
 }
 
+/**
+ * What is wrong with an HSN / SAC code, or null when it can go on a tax invoice. Empty is allowed.
+ * HSN (goods) is 4, 6 or 8 digits; SAC (services) is 4 or 6 digits and always starts with 99.
+ */
+export function hsnSacProblem(itemType: ItemType, code: string): string | null {
+  const value = code.trim()
+  if (!value) return null
+  if (itemType === 'Service') {
+    return /^99(\d{2}|\d{4})$/.test(value) ? null : 'SAC code must be 4 or 6 digits starting with 99.'
+  }
+  return /^(\d{4}|\d{6}|\d{8})$/.test(value) ? null : 'HSN code must be 4, 6 or 8 digits.'
+}
+
 /** Strip currency formatting noise (symbols, commas, spaces) before parse. */
 export function sanitizeMoneyInput(value: string): string {
   const cleaned = stripCurrencyNoise(value)

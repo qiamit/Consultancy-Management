@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { FilterCombobox } from '@/features/sample-handling/receiving/FilterCombobox'
 import { limsFieldAddBtnClass } from '@/lib/limsThemeUi'
 import { supabase } from '@/lib/supabaseClient'
-import { isValidGstin as isValidGst, isValidPan } from '@/lib/indiaValidators'
+import { isValidGstin as isValidGst, isValidPan, panMatchesGstin } from '@/lib/indiaValidators'
 import { ClientManageDialogContent } from './ClientManageDialogContent'
 import type { ClientCertificateFile, ClientCertificateInput } from './clientsApi'
 import { todayLocalIso } from '@/lib/localDate'
@@ -240,7 +240,8 @@ export function ClientIdentitySections({
                 const documentNumber = linkedGst ? gstNumber : linkedPan ? pan : ownDocumentNumber
                 const numberInvalid =
                   documentNumber.trim().length > 0 &&
-                  ((linkedGst && !isValidGst(documentNumber)) || (linkedPan && !isValidPan(documentNumber)))
+                  ((linkedGst && !isValidGst(documentNumber)) ||
+                    (linkedPan && (!isValidPan(documentNumber) || !panMatchesGstin(documentNumber, gstNumber))))
                 const hasFile = Boolean(saved?.storage_path)
                 return (
                   <div key={entry.key} className="grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-2 border border-stone-300 bg-white p-2 xl:grid-cols-[2.5rem_minmax(0,1.2fr)_minmax(0,1.2fr)_11rem_minmax(0,1fr)_8.75rem_6rem] xl:gap-0 xl:border-0 xl:p-0">

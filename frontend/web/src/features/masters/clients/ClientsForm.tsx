@@ -16,7 +16,7 @@ import { formatMoneyInput, sanitizeMoneyInput } from '@/features/masters/product
 import { cn } from '@/lib/utils'
 import { ClientManageDialogContent } from './ClientManageDialogContent'
 import { clientRegistryFormClass } from './clientsFormUi'
-import { gstinStateCode, isValidPan } from '@/lib/indiaValidators'
+import { gstinStateCode, isValidPan, panMatchesGstin } from '@/lib/indiaValidators'
 import { ClientIdentitySections } from './ClientIdentitySections'
 import { revealClientPortalPassword } from './clientPortalSecretApi'
 import type { ClientAddressDirectory, ClientCertificateFile, ClientCertificateInput } from './clientsApi'
@@ -397,10 +397,14 @@ export function ClientsForm({
       ...form,
       gstNumber,
       ...(derivedPan ? { pan: derivedPan, panFromGstin: true } : {}),
-      ...(code && !form.gstStateCode.trim() ? { gstStateCode: code } : {}),
+      ...(code ? { gstStateCode: code } : {}),
     })
   }
-  const panError = isValidPan(form.pan) ? null : 'Invalid PAN'
+  const panError = !isValidPan(form.pan)
+    ? 'Invalid PAN'
+    : panMatchesGstin(form.pan, form.gstNumber)
+      ? null
+      : 'PAN does not match GST Number'
   const foreign = isForeignCountry(form.country)
   const mobileError = foreign || form.countryCode.trim() !== '+91' || isValidMobile(form.mobile) ? null : 'Mobile number must be 10 digits'
   const emailError = isValidEmail(form.email) ? null : 'Invalid email address'
@@ -657,8 +661,18 @@ export function ClientsForm({
             </Select>
           </div>
 
-          <div className={cn('min-w-0', compact ? 'space-y-1' : 'space-y-2')}>
+          <div className={cn('relative min-w-0', compact ? 'space-y-1' : 'space-y-2')}>
             <Label htmlFor="company-type" className="text-xs">Company Type</Label>
+            <label className="absolute right-0 top-[2px] !mt-0 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase leading-none tracking-wide text-stone-600">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5"
+                checked={form.isVendor === true || form.companyType === 'Vendor' || form.companyType === 'Both'}
+                disabled={form.companyType === 'Vendor' || form.companyType === 'Both'}
+                onChange={(e) => onChange({ ...form, isVendor: e.target.checked })}
+              />
+              Vendor
+            </label>
             <Dialog open={companyTypeDialogOpen} onOpenChange={setCompanyTypeDialogOpen}>
               <LimsFieldWithAdd
                 addButton={

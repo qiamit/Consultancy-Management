@@ -17,18 +17,51 @@ export type BookDocumentKind =
   | 'refund'
   | 'salesDebitNote'
 
+/** Every finance section keeps its own template (owner, 5 Dec 2026: a Templates button in each section). */
 export function templateForBook(
   docs: LabDocumentTemplates,
   kind: BookDocumentKind,
 ): FinanceDocumentTemplate {
-  if (kind === 'purchase') return { ...docs.invoice, documentTitle: 'Purchase Bill' }
-  if (kind === 'purchaseOrder') return { ...docs.invoice, documentTitle: 'Purchase Order', showGstAmount: false, showCgst: false, showSgst: false, showIgst: false }
-  if (kind === 'debitNote') return { ...docs.invoice, documentTitle: 'Debit Note' }
-  if (kind === 'salesDebitNote') return { ...docs.invoice, documentTitle: 'Sales Debit Note' }
-  if (kind === 'paymentMade') return { ...docs.paymentReceipt, documentTitle: 'Payment Made' }
-  if (kind === 'refund') return { ...docs.paymentReceipt, documentTitle: 'Refund Voucher' }
   return docs[kind] ?? docs.quotation
 }
+
+export const BOOK_DOCUMENT_KIND_LABELS: Record<BookDocumentKind, string> = {
+  quotation: 'Quotation',
+  proformaInvoice: 'Proforma Invoice',
+  invoice: 'Invoice',
+  creditNote: 'Credit Note',
+  paymentReceipt: 'Payment Receipt',
+  purchase: 'Purchase Bill',
+  purchaseOrder: 'Purchase Order',
+  debitNote: 'Debit Note',
+  salesDebitNote: 'Sales Debit Note',
+  paymentMade: 'Payment Made',
+  refund: 'Refund',
+}
+
+/** Sections that record money in or out (a voucher), not a list of items. */
+export function isMoneyBookKind(kind: BookDocumentKind): boolean {
+  return kind === 'paymentReceipt' || kind === 'paymentMade' || kind === 'refund'
+}
+
+/**
+ * The look of the printed document. 'classic' is the original double-border layout; the others are drawn by
+ * buildDesignedDocumentHtml. The same content switches (letter header, bank details, columns …) apply to all.
+ */
+export const FINANCE_DESIGN_IDS = [
+  'classic',
+  'modernBand',
+  'minimal',
+  'gstGrid',
+  'elegant',
+  'sideStripe',
+  'compact',
+  'voucher',
+  'slip',
+] as const
+export type FinanceDesignId = (typeof FINANCE_DESIGN_IDS)[number]
+
+export const DEFAULT_FINANCE_ACCENT = '#1d4ed8'
 
 export const DOCUMENT_TEMPLATE_KIND_OPTIONS: ReadonlyArray<{
   kind: DocumentTemplateKind
@@ -68,6 +101,10 @@ export type DocumentPageOrientation = 'portrait' | 'landscape'
 export type DocumentPrintQuality = 'draft' | 'normal' | 'high'
 
 export type FinanceDocumentTemplate = {
+  /** Which design prints this document. */
+  designId: FinanceDesignId
+  /** Colour of the bands, headings and totals of the designs other than 'classic' (#rrggbb). */
+  accentColor: string
   /** Centre title on the document (e.g. Quotation) */
   documentTitle: string
   showLetterHeader: boolean
@@ -124,15 +161,11 @@ export type FinanceDocumentTemplate = {
   baseFontSizePt: number
 }
 
-export type LabDocumentTemplates = {
-  quotation: FinanceDocumentTemplate
-  proformaInvoice: FinanceDocumentTemplate
-  invoice: FinanceDocumentTemplate
-  creditNote: FinanceDocumentTemplate
-  paymentReceipt: FinanceDocumentTemplate
-}
+export type LabDocumentTemplates = Record<BookDocumentKind, FinanceDocumentTemplate>
 
 export const DEFAULT_QUOTATION_TEMPLATE: FinanceDocumentTemplate = {
+  designId: 'classic',
+  accentColor: DEFAULT_FINANCE_ACCENT,
   documentTitle: 'Quotation',
   showLetterHeader: true,
   showLetterFooter: true,
@@ -211,12 +244,38 @@ export const DEFAULT_PAYMENT_RECEIPT_TEMPLATE: FinanceDocumentTemplate = {
   showPackagingCharge: false,
 }
 
+/**
+ * The purchase-side and voucher sections had no template of their own: they printed with the Invoice / Payment
+ * Receipt template under another title. Until one of them is saved, it still starts from that template.
+ */
+function borrowedTemplates(
+  invoice: FinanceDocumentTemplate,
+  paymentReceipt: FinanceDocumentTemplate,
+): Pick<LabDocumentTemplates, 'purchase' | 'purchaseOrder' | 'debitNote' | 'salesDebitNote' | 'paymentMade' | 'refund'> {
+  return {
+    purchase: { ...invoice, documentTitle: 'Purchase Bill' },
+    purchaseOrder: {
+      ...invoice,
+      documentTitle: 'Purchase Order',
+      showGstAmount: false,
+      showCgst: false,
+      showSgst: false,
+      showIgst: false,
+    },
+    debitNote: { ...invoice, documentTitle: 'Debit Note' },
+    salesDebitNote: { ...invoice, documentTitle: 'Sales Debit Note' },
+    paymentMade: { ...paymentReceipt, documentTitle: 'Payment Made' },
+    refund: { ...paymentReceipt, documentTitle: 'Refund Voucher' },
+  }
+}
+
 export const DEFAULT_LAB_DOCUMENT_TEMPLATES: LabDocumentTemplates = {
   quotation: { ...DEFAULT_QUOTATION_TEMPLATE },
   proformaInvoice: { ...DEFAULT_PROFORMA_TEMPLATE },
   invoice: { ...DEFAULT_INVOICE_TEMPLATE },
   creditNote: { ...DEFAULT_CREDIT_NOTE_TEMPLATE },
   paymentReceipt: { ...DEFAULT_PAYMENT_RECEIPT_TEMPLATE },
+  ...borrowedTemplates(DEFAULT_INVOICE_TEMPLATE, DEFAULT_PAYMENT_RECEIPT_TEMPLATE),
 }
 
 function asBool(value: unknown, fallback: boolean): boolean {
@@ -236,6 +295,16 @@ function asNumber(value: unknown, fallback: number, min = 0, max = 40): number {
 const PAPER_SIZES: DocumentPaperSize[] = ['A4', 'A5', 'Letter', 'Legal']
 const ORIENTATIONS: DocumentPageOrientation[] = ['portrait', 'landscape']
 const PRINT_QUALITIES: DocumentPrintQuality[] = ['draft', 'normal', 'high']
+
+function asDesignId(value: unknown, fallback: FinanceDesignId): FinanceDesignId {
+  return typeof value === 'string' && (FINANCE_DESIGN_IDS as readonly string[]).includes(value)
+    ? (value as FinanceDesignId)
+    : fallback
+}
+
+function asHexColour(value: unknown, fallback: string): string {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value.trim()) ? value.trim().toLowerCase() : fallback
+}
 
 function asPaperSize(value: unknown, fallback: DocumentPaperSize): DocumentPaperSize {
   return typeof value === 'string' && PAPER_SIZES.includes(value as DocumentPaperSize)
@@ -272,6 +341,8 @@ export function parseFinanceDocumentTemplate(
     documentTitle = defaults.documentTitle
   }
   return {
+    designId: asDesignId(o.designId, defaults.designId),
+    accentColor: asHexColour(o.accentColor, defaults.accentColor),
     documentTitle,
     showLetterHeader: asBool(o.showLetterHeader, defaults.showLetterHeader),
     showLetterFooter: asBool(o.showLetterFooter, defaults.showLetterFooter),
@@ -334,18 +405,24 @@ export function parseFinanceDocumentTemplate(
 
 export function parseLabDocumentTemplates(raw: unknown): LabDocumentTemplates {
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const invoice = parseFinanceDocumentTemplate(o.invoice, DEFAULT_INVOICE_TEMPLATE)
+  const paymentReceipt = parseFinanceDocumentTemplate(o.paymentReceipt, DEFAULT_PAYMENT_RECEIPT_TEMPLATE)
+  const borrowed = borrowedTemplates(invoice, paymentReceipt)
   return {
     quotation: parseFinanceDocumentTemplate(o.quotation, DEFAULT_QUOTATION_TEMPLATE),
     proformaInvoice: parseFinanceDocumentTemplate(
       o.proformaInvoice,
       DEFAULT_PROFORMA_TEMPLATE,
     ),
-    invoice: parseFinanceDocumentTemplate(o.invoice, DEFAULT_INVOICE_TEMPLATE),
+    invoice,
     creditNote: parseFinanceDocumentTemplate(o.creditNote, DEFAULT_CREDIT_NOTE_TEMPLATE),
-    paymentReceipt: parseFinanceDocumentTemplate(
-      o.paymentReceipt,
-      DEFAULT_PAYMENT_RECEIPT_TEMPLATE,
-    ),
+    paymentReceipt,
+    purchase: parseFinanceDocumentTemplate(o.purchase, borrowed.purchase),
+    purchaseOrder: parseFinanceDocumentTemplate(o.purchaseOrder, borrowed.purchaseOrder),
+    debitNote: parseFinanceDocumentTemplate(o.debitNote, borrowed.debitNote),
+    salesDebitNote: parseFinanceDocumentTemplate(o.salesDebitNote, borrowed.salesDebitNote),
+    paymentMade: parseFinanceDocumentTemplate(o.paymentMade, borrowed.paymentMade),
+    refund: parseFinanceDocumentTemplate(o.refund, borrowed.refund),
   }
 }
 

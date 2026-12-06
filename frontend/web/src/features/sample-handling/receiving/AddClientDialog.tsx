@@ -439,6 +439,7 @@ export function AddClientDialog({
   onOpenChange,
   onSaved,
   initialCompanyName,
+  vendor = false,
   nested = false,
   title = 'Add New Client',
 }: {
@@ -446,6 +447,8 @@ export function AddClientDialog({
   onOpenChange: (open: boolean) => void
   onSaved: (id: string) => void
   initialCompanyName?: string
+  /** Opened from a purchase form: the new party starts marked as a vendor. */
+  vendor?: boolean
   nested?: boolean
   title?: string
 }) {
@@ -462,6 +465,10 @@ export function AddClientDialog({
     if (!name) return
     setForm((prev) => ({ ...prev, companyName: name }))
   }, [open, initialCompanyName, setForm])
+
+  useEffect(() => {
+    if (open && vendor) setForm((prev) => (prev.isVendor ? prev : { ...prev, isVendor: true }))
+  }, [open, vendor, setForm])
 
   const handleSave = async (force = false) => {
     setSaveMessage(null)

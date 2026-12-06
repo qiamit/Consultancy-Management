@@ -21,6 +21,7 @@ import {
   emptyProductServiceForm,
   formatMoney,
   formatMoneyInput,
+  hsnSacProblem,
   isValidNumberOrEmpty,
   nextItemCode,
   normalizeText,
@@ -238,7 +239,8 @@ export default function ProductsServicesMasterPage() {
     isValidNumberOrEmpty(form.gstPercent) &&
     isValidNumberOrEmpty(form.discount) &&
     isValidNumberOrEmpty(form.openingStock) &&
-    isValidNumberOrEmpty(form.lowStockAlert)
+    isValidNumberOrEmpty(form.lowStockAlert) &&
+    !hsnSacProblem(form.itemType, form.hsnCode)
 
   const loadRows = useCallback(async () => {
     setListLoading(true)

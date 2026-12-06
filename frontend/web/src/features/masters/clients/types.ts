@@ -54,6 +54,8 @@ export type ClientRow = {
   id: string
   gst_number: string | null
   company_type: CompanyType
+  /** Purchase documents can be raised on this party, whatever its Company Type. */
+  is_vendor?: boolean | null
   company_scale: CompanyScale
   company_name: string
   contact_person_name: string | null
@@ -80,6 +82,8 @@ export type ClientRow = {
 export type ClientForm = {
   gstNumber: string
   companyType: CompanyType
+  /** Marked as a vendor (purchase side), whatever the Company Type. */
+  isVendor?: boolean
   companyScale: CompanyScale
   companyName: string
   contactPersonName: string

@@ -1,8 +1,9 @@
 import { fetchAllRows } from '@/lib/fetchAllRows'
 import { supabase } from '@/lib/supabaseClient'
 
-const PICKER_SELECT =
+const PICKER_SELECT_BASE =
   'id, company_name, company_type, contact_person_name, email, country_code, mobile, gst_number, address, district, pin_code, state, country, opening_balance, balance_type, archived_at'
+const PICKER_SELECT = `${PICKER_SELECT_BASE}, is_vendor`
 
 const TTL_MS = 10 * 60 * 1000
 
@@ -10,6 +11,7 @@ export type PickerClientRow = {
   id: string
   company_name?: string | null
   company_type?: string | null
+  is_vendor?: boolean | null
   contact_person_name?: string | null
   email?: string | null
   country_code?: string | null
@@ -34,6 +36,11 @@ export function activePickerClients(
   return rows.filter((row) => !row.archived_at || (keep !== '' && row.id === keep))
 }
 
+/** A party purchase documents can be raised on: marked Vendor, or Company Type Vendor / Both. */
+export function isVendorClient(row: { is_vendor?: boolean | null; company_type?: string | null }): boolean {
+  return row.is_vendor === true || row.company_type === 'Vendor' || row.company_type === 'Both'
+}
+
 let cached: { at: number; rows: PickerClientRow[] } | null = null
 let inflight: Promise<PickerClientRow[]> | null = null
 let generation = 0
@@ -51,19 +58,30 @@ export function getPickerClients(): Promise<PickerClientRow[]> {
   const started = generation
   const promise = (async () => {
     await supabase.auth.getSession()
-    const rows = await fetchAllRows<PickerClientRow>(
-      (from, to) =>
-        supabase
-          .from('clients')
-          .select(PICKER_SELECT)
-          .order('company_name', { ascending: true })
-          .order('id', { ascending: true })
-          .range(from, to),
-      {
-        concurrency: 4,
-        count: () => supabase.from('clients').select('id', { count: 'exact', head: true }),
-      },
-    )
+    const load = (columns: string) =>
+      fetchAllRows<PickerClientRow>(
+        async (from, to) => {
+          const { data, error } = await supabase
+            .from('clients')
+            .select(columns)
+            .order('company_name', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to)
+          return { data: data as unknown as PickerClientRow[] | null, error }
+        },
+        {
+          concurrency: 4,
+          count: () => supabase.from('clients').select('id', { count: 'exact', head: true }),
+        },
+      )
+    let rows: PickerClientRow[]
+    try {
+      rows = await load(PICKER_SELECT)
+    } catch (err) {
+      // A database without the Vendor flag yet: the list still loads, by Company Type alone.
+      if (!/is_vendor/i.test(String((err as { message?: string } | null)?.message ?? err))) throw err
+      rows = await load(PICKER_SELECT_BASE)
+    }
     if (started === generation) cached = { at: Date.now(), rows }
     return rows
   })()

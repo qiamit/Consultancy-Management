@@ -18,6 +18,7 @@ const TABS = [
   { id: 'cash', label: 'Cash' },
   { id: 'bank:unassigned', label: 'Unassigned Bank' },
   { id: 'tds_receivable', label: 'TDS Receivable' },
+  { id: 'tds_payable', label: 'TDS Payable' },
   { id: 'other', label: 'Other Accounts' },
 ]
 
@@ -95,10 +96,10 @@ export default function LedgerPage() {
       query = bankId === 'unassigned'
         ? query.in('mode_of_payment', ['bank', 'neft_rtgs']).is('bank_account_id', null)
         : query.eq('bank_account_id', bankId)
-    } else if (tab === 'tds_receivable' || tab === 'debtors' || tab === 'both' || tab === 'creditors') {
+    } else if (tab === 'tds_receivable' || tab === 'tds_payable' || tab === 'debtors' || tab === 'both' || tab === 'creditors') {
       // A "party not linked" row has no party id: its entries are the ones with no client.
       query = row.party_id ? query.eq('client_id', row.party_id) : query.is('client_id', null)
-      query = query.eq('payment_flow', tab === 'creditors' ? 'out' : 'in')
+      query = query.eq('payment_flow', tab === 'creditors' || tab === 'tds_payable' ? 'out' : 'in')
     }
     void (async () => {
       try {
