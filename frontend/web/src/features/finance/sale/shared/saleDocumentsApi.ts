@@ -578,7 +578,7 @@ async function saveHeaderDocument(
 ): Promise<void> {
   const cfg = HEADER_TABLES[kind]
   const prepared: QuotationForm = formForDocumentKind(kind, form)
-  const purchaseSide = kind === 'purchase' || kind === 'debitNote'
+  const purchaseSide = kind === 'purchase' || kind === 'debitNote' || kind === 'purchaseOrder'
   const saleSide = chargesLineGst(kind)
   const party = { gstin: form.clientGstNumber, address: form.clientAddress }
   let supplyMode: GstSupplyMode = 'intra'

@@ -254,14 +254,7 @@ function borrowedTemplates(
 ): Pick<LabDocumentTemplates, 'purchase' | 'purchaseOrder' | 'debitNote' | 'salesDebitNote' | 'paymentMade' | 'refund'> {
   return {
     purchase: { ...invoice, documentTitle: 'Purchase Bill' },
-    purchaseOrder: {
-      ...invoice,
-      documentTitle: 'Purchase Order',
-      showGstAmount: false,
-      showCgst: false,
-      showSgst: false,
-      showIgst: false,
-    },
+    purchaseOrder: { ...invoice, documentTitle: 'Purchase Order' },
     debitNote: { ...invoice, documentTitle: 'Debit Note' },
     salesDebitNote: { ...invoice, documentTitle: 'Sales Debit Note' },
     paymentMade: { ...paymentReceipt, documentTitle: 'Payment Made' },
