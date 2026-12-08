@@ -578,7 +578,7 @@ export function QuotationFormView({
     documentKind === 'paymentMade' ||
     documentKind === 'debitNote' ||
     documentKind === 'purchaseOrder'
-  const purchaseGst = documentKind === 'purchase' || documentKind === 'debitNote'
+  const purchaseGst = documentKind === 'purchase' || documentKind === 'debitNote' || documentKind === 'purchaseOrder'
   // A quotation is an offer, not a tax document: its CGST / SGST / IGST rows stay a manual choice.
   const saleGst = chargesLineGst(documentKind) && documentKind !== 'quotation'
   const placeOfSupply = purchaseGst || saleGst
@@ -815,8 +815,8 @@ export function QuotationFormView({
       unit: unit.trim() || form.lines.find((l) => l.key === lineKey)?.unit || 'Nos',
       rate: String(Number.isFinite(salePrice) ? salePrice : 0),
       // The master's rate is the line's rate, 0% included (a nil-rated or exempt item, or a
-      // reimbursement at cost). Purchase orders carry no GST on their lines.
-      ...(gstPercent != null && Number.isFinite(gstPercent) && gstPercent >= 0 && documentKind !== 'purchaseOrder'
+      // reimbursement at cost).
+      ...(gstPercent != null && Number.isFinite(gstPercent) && gstPercent >= 0
         ? { gstPercent: String(gstPercent) }
         : {}),
     })

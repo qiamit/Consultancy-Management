@@ -544,7 +544,11 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         hsnSac: DEFAULT_CONSULTANCY_SAC,
         gstPercent: DEFAULT_CONSULTANCY_GST,
       }))
-    } else if (config.documentKind === 'purchase' || config.documentKind === 'debitNote') {
+    } else if (
+      config.documentKind === 'purchase' ||
+      config.documentKind === 'debitNote' ||
+      config.documentKind === 'purchaseOrder'
+    ) {
       draft.gstPercent = DEFAULT_CONSULTANCY_GST
       draft.lines = draft.lines.map((line) => ({
         ...line,
@@ -557,9 +561,6 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         hsnSac: DEFAULT_CONSULTANCY_SAC,
         gstPercent: DEFAULT_CONSULTANCY_GST,
       }))
-    } else if (config.documentKind === 'purchaseOrder') {
-      draft.gstPercent = '0'
-      draft.lines = draft.lines.map((line) => ({ ...line, gstPercent: '0' }))
     }
     setForm({
       ...draft,

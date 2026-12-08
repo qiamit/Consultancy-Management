@@ -80,7 +80,7 @@ export function defaultLineGstForKind(kind: string): string {
 /**
  * Sale documents that charge GST default a line with NO rate to 18% (consultancy SAC).
  * A rate that was entered stands, including 0 (a nil-rated or exempt line, or a reimbursement at cost).
- * Payment receipts and purchase orders stay without GST on the lines.
+ * Payment receipts stay without GST on the lines.
  */
 export function linesForDocumentKind(kind: string, lines: QuotationLineForm[]): QuotationLineForm[] {
   if (chargesLineGst(kind)) {
@@ -95,8 +95,9 @@ export function linesForDocumentKind(kind: string, lines: QuotationLineForm[]): 
       }
     })
   }
-  if (kind === 'purchase' || kind === 'debitNote') return lines
-  if (kind === 'paymentReceipt' || kind === 'purchaseOrder') {
+  // Purchase side: the vendor's rate on each line stands as entered.
+  if (kind === 'purchase' || kind === 'debitNote' || kind === 'purchaseOrder') return lines
+  if (kind === 'paymentReceipt') {
     return lines.map((line) => ({ ...line, gstPercent: '0' }))
   }
   return lines
@@ -109,7 +110,12 @@ export function linesForDocumentKind(kind: string, lines: QuotationLineForm[]): 
  */
 export function formForDocumentKind(kind: string, form: QuotationForm): QuotationForm {
   const keepsHeaderGst =
-    kind === 'invoice' || kind === 'creditNote' || kind === 'purchase' || kind === 'debitNote' || kind === 'salesDebitNote'
+    kind === 'invoice' ||
+    kind === 'creditNote' ||
+    kind === 'purchase' ||
+    kind === 'purchaseOrder' ||
+    kind === 'debitNote' ||
+    kind === 'salesDebitNote'
   // Receipts, payments made and refunds are money documents: their amount is typed, not built from lines.
   if (kind === 'paymentReceipt' || kind === 'paymentMade' || kind === 'refund') return form
   return {
