@@ -65,5 +65,7 @@ export function dummyObservedValue(requirement: string, seed = ''): string {
     if (d === 0 && limit < 10) d = 1
     return value.toFixed(d)
   }
+  // A declared size with no tolerance ("300 mm (As Agreed)"): the measured size is that size.
+  if (nums.length === 1 && /^\d/.test(text)) return nums[0]!
   return 'Complies'
 }

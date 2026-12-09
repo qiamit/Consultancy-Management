@@ -136,7 +136,8 @@ export function BisQuickTools({
       >
         <BookOpen size={15} aria-hidden />
       </button>
-      <IsLibraryFilesDialog open={filesOpen} onOpenChange={setFilesOpen} isCodeId={codeId || null} title={number} />
+      {/* "above": these tools sit in module windows on the "top" layer (e.g. Factory Test Report); "stacked" opened behind them. */}
+      <IsLibraryFilesDialog open={filesOpen} onOpenChange={setFilesOpen} isCodeId={codeId || null} title={number} layer="above" />
       <button
         type="button"
         className={toolBtn}

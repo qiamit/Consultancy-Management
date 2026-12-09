@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Download, FolderOpen, Plus, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, type DialogLayer } from '@/components/ui/dialog'
 import { limsDarkBarGlowStyle, limsDialogClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import { askStandards } from './isLibraryAsk'
@@ -36,12 +36,14 @@ function AddReferenceDialog({
   isCodeId,
   have,
   onAdded,
+  layer,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   isCodeId: string
   have: Set<string>
   onAdded: () => void
+  layer: DialogLayer
 }) {
   const [text, setText] = useState('')
   const [hits, setHits] = useState<LibraryStandardHit[]>([])
@@ -93,7 +95,7 @@ function AddReferenceDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent layer="stacked" aria-describedby={undefined} className={cn(limsDialogClass, 'w-[min(36rem,calc(100vw-1.5rem))] gap-3 bg-white p-4')}>
+      <DialogContent layer={layer} aria-describedby={undefined} className={cn(limsDialogClass, 'w-[min(36rem,calc(100vw-1.5rem))] gap-3 bg-white p-4')}>
         <DialogHeader className="text-left">
           <DialogTitle className="text-base font-semibold">Add Reference Standard</DialogTitle>
         </DialogHeader>
@@ -149,11 +151,14 @@ export function IsLibraryFilesDialog({
   onOpenChange,
   isCodeId,
   title,
+  layer = 'stacked',
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   isCodeId: string | null
   title: string
+  /** Above the window it is opened from: module windows sit on the "top" layer (Factory Test Report), so their IS Files uses "above". */
+  layer?: DialogLayer
 }) {
   const [files, setFiles] = useState<{ id: string; data: IsLibraryFiles; key: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -220,7 +225,7 @@ export function IsLibraryFilesDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         persistOnFocusLoss
-        layer="stacked"
+        layer={layer}
         aria-describedby={undefined}
         className={cn(
           limsDialogClass,
@@ -346,6 +351,7 @@ export function IsLibraryFilesDialog({
         </div>
         {isCodeId ? (
           <AddReferenceDialog
+            layer={layer}
             open={addOpen}
             onOpenChange={setAddOpen}
             isCodeId={isCodeId}
