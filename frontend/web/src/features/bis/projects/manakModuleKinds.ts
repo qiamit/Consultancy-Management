@@ -29,3 +29,6 @@ export const AIR_KIND = 'application-air' as BisPrintDocumentKind
 /** bis_project_files doc_kind of the signed AIR Nomination Letter. */
 export const AIR_NOMINATION_DOC_KIND = 'air-nomination-letter'
 export const AIR_RESIDENCY_OPTIONS = ['Resident Indian', "Resident Indian Working in Applicant's Organisation or Group Company"] as const
+
+/** FMCS: bis_project_files doc_kind of the in-house test report (Form IV) PDF that Manak's Option 1 step 6 asks for. */
+export const FMCS_FORM_IV_DOC_KIND = 'fmcs-form-iv-test-report'

@@ -52,6 +52,37 @@
   document.addEventListener("qe-newapp-alerts", newAppAlertCapture, true);
 
   /**
+   * FMCS raw material Save (addRawMatrialDetails) asks two confirms before posting. newapp-fill.js sets
+   * data-qe-newapp-confirms="2" just before it clicks Save: that many confirms answer OK, then the native one is back.
+   * Only on /FMCS/ pages, and only for the Save the extension clicks.
+   */
+  document.addEventListener(
+    "qe-newapp-confirm",
+    () => {
+      if (!/\/FMCS\//i.test(location.pathname)) return;
+      const root = document.documentElement;
+      let left = Math.min(2, Number(root.getAttribute("data-qe-newapp-confirms") || "0"));
+      root.removeAttribute("data-qe-newapp-confirms");
+      if (!left) return;
+      const native = window.confirm;
+      window.confirm = function (msg) {
+        if (left > 0 && /save|sure/i.test(String(msg))) {
+          left -= 1;
+          if (!left) window.confirm = native;
+          return true;
+        }
+        window.confirm = native;
+        return native.call(window, msg);
+      };
+      // Not used within a few seconds (Save not clicked) → back to the native confirm.
+      setTimeout(() => {
+        if (left > 0) window.confirm = native;
+      }, 5000);
+    },
+    true,
+  );
+
+  /**
    * New Application fill (newapp-fill.js, isolated world) marks a field it changed and asks
    * the page's own jQuery to fire "change", so Manak's onchange handlers / select2 update.
    */

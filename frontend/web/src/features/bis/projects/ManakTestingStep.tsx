@@ -15,7 +15,7 @@ import {
   type LaboratoryOslInfo,
 } from '@/features/masters/laboratories/laboratoriesApi'
 import { ManakWarnings } from './ManakStepPages'
-import type { BisProjectRow } from './types'
+import { isFmcsProject, type BisProjectRow } from './types'
 
 type Rec = Record<string, unknown>
 type Payload = Rec | null | undefined
@@ -41,8 +41,19 @@ function useLabOslInfo(ids: string[]): Map<string, LaboratoryOslInfo> | null {
   return loaded?.key === key ? loaded.map : null
 }
 
+/**
+ * FMCS Step 5 "Name of the lab / group co. / CM/L-no. with whom sharing is intended" — Manak's lab type. For a BIS lab or a
+ * BIS approved lab the lab is picked from Manak's list (OSL code); for a licensee lab or a lab of the same group of
+ * companies the name is typed in ("Name of Lab").
+ */
+export const FMCS_LAB_TYPES = ['BIS approved/empaneled lab', 'BIS lab', 'BIS licensee lab', 'Lab of same group of company'] as const
+/** Lab types whose lab is typed in, not picked from Manak's lab list. */
+export const fmcsLabTyped = (labType: unknown) => /licensee|same group/i.test(str(labType))
+
 /** Why Manak's lab drop-down cannot be matched for this row (it is matched on the OSL code), or null. */
 function labCodeProblem(row: Rec, labs: Map<string, LaboratoryOslInfo> | null): { label: string; detail: string } | null {
+  // FMCS group / licensee labs are typed in on Manak: no OSL code is needed.
+  if (fmcsLabTyped(row.labType)) return null
   const id = str(row.laboratoryId)
   if (!id) return str(row.laboratoryName) ? { label: 'Not from master', detail: 'Typed in — pick the lab from the Laboratory Master' } : null
   if (!labs) return null
@@ -55,6 +66,7 @@ function labCodeProblem(row: Rec, labs: Map<string, LaboratoryOslInfo> | null): 
 function LabOslCode({ row, labs }: { row: Rec; labs: Map<string, LaboratoryOslInfo> | null }) {
   const lab = labs?.get(str(row.laboratoryId))
   const problem = labCodeProblem(row, labs)
+  if (fmcsLabTyped(row.labType)) return <span className="text-xs text-stone-500">Not needed</span>
   if (problem) {
     return (
       <span className="whitespace-nowrap text-xs font-medium text-amber-800" title={problem.detail}>
@@ -93,6 +105,7 @@ export function ManakTestingStep({
   selection?: { has: (kind: BisPrintDocumentKind) => boolean; set: (kind: BisPrintDocumentKind, selected: boolean) => void }
 }) {
   const projectId = projectRow.id
+  const fmcs = isFmcsProject(projectRow)
   const saved = payloads[TESTING_COMPONENTS_KIND]
   const [pendingInHouse, setPendingInHouse] = useState<YesNo | null>(null)
   const inHouse: YesNo = pendingInHouse ?? (saved?.inHouseTesting === 'No' ? 'No' : 'Yes')
@@ -181,9 +194,11 @@ export function ManakTestingStep({
           fields={[
             { key: 'clauseNo', label: 'Clause No. of IS', width: '9rem', placeholder: 'Clause No.' },
             { key: 'testName', label: 'Test to be Sub-Contracted', alignLeft: true },
+            // FMCS: Manak asks first what kind of lab it is (own group lab, licensee lab, BIS / BIS approved lab).
+            ...(fmcs ? [{ key: 'labType', label: 'Type of Lab', options: [...FMCS_LAB_TYPES], width: '12rem' }] : []),
             {
               key: 'laboratoryName',
-              label: 'Name of Lab (BIS Recognised / Empanelled)',
+              label: fmcs ? 'Name of Lab (pick a BIS / approved lab, or type the group / licensee lab)' : 'Name of Lab (BIS Recognised / Empanelled)',
               alignLeft: true,
               lookup: { search: searchLaboratoryOslOptions, idKey: 'laboratoryId', placeholder: 'Search lab name, OSL code or district' },
             },
@@ -203,7 +218,7 @@ export function ManakTestingStep({
               renderDraft: () => <SharedProjectFileButton projectId={projectId} docKind="consent-letter" label="Consent Letter" />,
             },
           ]}
-          blank={() => ({ clauseNo: '', testName: '', laboratoryName: '', laboratoryId: '' })}
+          blank={() => ({ clauseNo: '', testName: '', ...(fmcs ? { labType: FMCS_LAB_TYPES[0] } : {}), laboratoryName: '', laboratoryId: '' })}
           saved={rowsOf(payloads['subcontracted-tests'])}
           payload={payloads['subcontracted-tests']}
           onChanged={onChanged}

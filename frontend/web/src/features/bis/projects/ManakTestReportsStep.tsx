@@ -5,8 +5,9 @@ import type { BisPrintDocumentKind } from '../print/printBisDocument'
 import { fetchBisModulePayload, saveBisModulePayload } from './bisModuleDataApi'
 import { EditableRows } from './ManakManagementStep'
 import { ManakComponentsTable, type StepComponent, type YesNo } from './ManakComponentsTable'
-import { LONG_DURATION_TESTS_KIND, TEST_REPORT_COMPONENTS_KIND } from './manakModuleKinds'
+import { FMCS_FORM_IV_DOC_KIND, LONG_DURATION_TESTS_KIND, TEST_REPORT_COMPONENTS_KIND } from './manakModuleKinds'
 import { fileColumn } from './rowFileColumn'
+import { SharedProjectFileButton } from './RowFileAttachment'
 import { searchLaboratoryMasterOptions } from '@/features/masters/laboratories/laboratoriesApi'
 import { formatDisplayDate, isCodeDisplayLabel, isFmcsProject, type BisProjectRow } from './types'
 import { ScrollText } from 'lucide-react'
@@ -21,6 +22,55 @@ type Rec = Record<string, unknown>
 type Payload = Rec | null | undefined
 
 const rowsOf = (p: Payload, key = 'rows'): Rec[] => (Array.isArray(p?.[key]) ? (p?.[key] as Rec[]) : [])
+
+/** A labelled Yes / No saved straight into the Test Report components payload (FMCS raw-material questions). */
+function ComponentsYesNo({
+  projectId,
+  payload,
+  field,
+  label,
+  fallback,
+  onChanged,
+}: {
+  projectId: string
+  payload: Payload
+  field: string
+  label: string
+  fallback: YesNo
+  onChanged: () => void
+}) {
+  const [pending, setPending] = useState<YesNo | null>(null)
+  const savedValue = payload?.[field]
+  const value: YesNo = pending ?? (savedValue === 'Yes' || savedValue === 'No' ? savedValue : fallback)
+  const save = async (next: YesNo) => {
+    setPending(next)
+    try {
+      const current = (await fetchBisModulePayload(projectId, TEST_REPORT_COMPONENTS_KIND)) ?? {}
+      await saveBisModulePayload(projectId, TEST_REPORT_COMPONENTS_KIND, { ...current, [field]: next })
+      onChanged()
+    } catch (err) {
+      setPending(null)
+      toast.error(err instanceof Error ? err.message : 'Could not save')
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border border-[#e7e0d4] bg-[#f7f3eb] px-3 py-2">
+      <span className="max-w-3xl text-sm font-bold text-stone-800">
+        {label}
+        <span className="text-red-600">*</span>
+      </span>
+      <Select value={value} onValueChange={(v) => void save(v as YesNo)}>
+        <SelectTrigger className="h-8 w-28 rounded-none border-stone-400 bg-white text-sm" aria-label={label}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="Yes">Yes</SelectItem>
+          <SelectItem value="No">No</SelectItem>
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
 
 /** Long duration tests: the relaxation choice above the table of tests in progress. */
 function LongDurationTests({
@@ -215,11 +265,22 @@ export function ManakTestReportsStep({
       defaultApplicable: 'Yes',
       // Same generator as Sample Offer Letter → Test Report → Generate Report.
       popup: () => (
-        <FactoryTestReportsList
-          samplesPayload={payloads['osl-sample-requirements']}
-          reportsPayload={payloads['factory-test-report']}
-          onGenerate={(sampleRowId) => setGenerateSampleId(sampleRowId)}
-        />
+        <div className="space-y-3">
+          {fmcs ? (
+            // Manak (FMCS, Option 1) takes one PDF: "A) In House Test Report for the product, in the format of Form IV".
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-[#e7e0d4] bg-[#f7f3eb] px-3 py-2">
+              <span className="max-w-3xl text-sm font-bold text-stone-800">
+                In-House Test Report (Form IV) PDF uploaded on Manak — one PDF with every report<span className="text-red-600">*</span>
+              </span>
+              <SharedProjectFileButton projectId={projectId} docKind={FMCS_FORM_IV_DOC_KIND} label="Form IV Test Report" />
+            </div>
+          ) : null}
+          <FactoryTestReportsList
+            samplesPayload={payloads['osl-sample-requirements']}
+            reportsPayload={payloads['factory-test-report']}
+            onGenerate={(sampleRowId) => setGenerateSampleId(sampleRowId)}
+          />
+        </div>
       ),
     },
     {
@@ -239,6 +300,17 @@ export function ManakTestReportsStep({
       importTable: { kind: 'raw-material-test-reports', rowsKey: 'rows', idKeys: ['description'] },
       popup: () => (
         <div className="space-y-3">
+          {fmcs ? (
+            // Manak (FMCS) asks a second question once the IS needs raw-material conformity (this row = Yes).
+            <ComponentsYesNo
+              projectId={projectId}
+              payload={payloads[TEST_REPORT_COMPONENTS_KIND]}
+              field="rawMaterialEstablished"
+              label="Raw material conformity is already established by the firm"
+              fallback="Yes"
+              onChanged={onChanged}
+            />
+          ) : null}
           <EditableRows
             projectId={projectId}
             kind="raw-material-test-reports"

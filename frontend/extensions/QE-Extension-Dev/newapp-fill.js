@@ -1,5 +1,5 @@
 /**
- * QE Consultancy — Manak "Apply for new licence" fill (New Application section).
+ * QE Consultancy — Manak "Apply for new licence" fill (New Application section), domestic /MANAK/ and FMCS /FMCS/.
  *
  * Armed by Manak Assist in Consultancy Pro (background: qeManakNewApp → after captcha sign-in
  * qeManakNewAppEnabled). Payload: chrome.storage.local.newAppFill (kind QE_MANAK_NEWAPP_V1,
@@ -15,6 +15,9 @@
 
   const NEVER_CLICK = /proceed\s*to\s*pay|pay\s*(fee|now)?$|make\s*payment|final\s*submit|^submit$|next|save\s*&\s*next|delete|remove/i;
   const ADD_LABEL = /^\s*(\+\s*)?add(\s*(more|details|row|new))?\s*\+?\s*$/i;
+
+  /** Foreign manufacturer (FMCS) portal: same 9 steps under /FMCS/, Option 1 only, a few fields of its own. */
+  const FMCS = /\/FMCS\//i.test(location.pathname);
 
   const norm = (v) => String(v == null ? "" : v).replace(/\s+/g, " ").trim();
   const low = (v) => norm(v).toLowerCase();
@@ -33,6 +36,17 @@
     { id: "manufacturing", title: "3 · Manufacturing", names: [/^rawMaterial0$/, /^docId909$/, /^isOutsource$/], text: /raw\s*material/i },
     { id: "packaging", title: "4 · Packaging / Brand", names: [/^markingMethod$/, /^packagingNature$/], text: /method\s*of\s*marking/i },
     { id: "testing", title: "5 · Testing", names: [/^isInhouseTesting$/], text: /in[\s-]*house\s*testing/i },
+  ];
+
+  // FMCS step pages are named; the name is the surest marker (field names repeat across steps).
+  const FMCS_PAGES = [
+    [/FMCS_GeneralInfomationForm/i, "general"],
+    [/FMCS_ManagementDetails/i, "management"],
+    [/FMCS_ManufacturingProcess|addRawMatrialDetails/i, "manufacturing"],
+    [/FMCS_PackagingDetails/i, "packaging"],
+    [/FMCS_TestingInspection/i, "testing"],
+    [/FMCS_TestReport/i, "test-reports"],
+    [/FMCS_Declaration/i, "declaration"],
   ];
 
   function visible(el) {
@@ -55,6 +69,11 @@
     const hasName = (re) => all.some((el) => re.test(el.name || "") || re.test(el.id || ""));
     const pageText = document.body ? document.body.innerText || "" : "";
     if (STEPS[0].text.test(pageText) && !fields().some((el) => el.type !== "checkbox" && visible(el))) return STEPS[0];
+    if (FMCS) {
+      const hit = FMCS_PAGES.find(([re]) => re.test(location.pathname));
+      const step = hit && STEPS.find((s) => s.id === hit[1]);
+      if (step && fields().length > 0) return { ...step, title: `FMCS ${step.title}` };
+    }
     for (const step of STEPS.slice(1)) {
       if ((step.names || []).some((re) => hasName(re))) return step;
     }
@@ -281,7 +300,7 @@
    * certificate, a PNG photo, or carry a name whose extension does not match its content — so the type is read from
    * the bytes, the file is converted when Manak wants another type, and the name always ends in the real extension.
    */
-  const SLOT_WANTS = { "staff-education": "pdf", "staff-photo": "jpg" };
+  const SLOT_WANTS = { "staff-education": "pdf", "staff-photo": "jpg", "air-nomination": "pdf", "form-iv": "pdf", "rm-test-report": "pdf", consent: "pdf" };
   const EXT_RE = /\.(pdf|jpe?g|png|gif|webp|bmp|tiff?|heic|docx?|xlsx?)$/i;
 
   function sniffType(bytes) {
@@ -452,7 +471,10 @@
     variety: { names: [/productVarit.*file|productVaritiesFile/i], labels: [/supporting\s*doc/i] },
     "staff-education": { names: [/qualification.*(file|doc)|education/i], labels: [/qualification\s*(doc|certificate|file)|education/i] },
     "staff-photo": { names: [/photo/i], labels: [/photo/i] },
-    consent: { names: [/consent/i], labels: [/consent/i] },
+    consent: { names: [/^docId306$/, /consent/i], labels: [/consent/i] },
+    // FMCS
+    "air-nomination": { names: [/^allIndiaRepresentativeDetailsNominationLetterDocumentFile0$/], labels: [/nomination/i] },
+    "form-iv": { names: [/^docId913$/], labels: [/in\s*house\s*test\s*report/i] },
   };
 
   function scalar(key, value, names, labels, extra) {
@@ -468,8 +490,14 @@
     const dc = d.declaration || {};
     const plan = [];
     const files = (slot) => (d.files || []).filter((f) => f.slot === slot);
+    // FMCS data from the app; a payload without scheme (older app) on an /FMCS/ page is still treated as FMCS.
+    const fm = FMCS || d.scheme === "fmcs";
 
-    if (stepId === "general") {
+    if (stepId === "general" && fm) {
+      // FMCS: the BIS SIT is a radio list (sitselect#) — choosing it accepts the SIT; there is no own-SIT upload.
+      plan.push({ kind: "fmcs-sit", key: "SIT document" });
+    }
+    if (stepId === "general" && !fm) {
       plan.push(scalar("SIT accepted", g.sitAccept, [/sitBISSelect/i], [/scheme\s*of\s*inspection|sit/i]));
       // "No" (Own SIT) reveals sitApplicantFileUpload — the app sends its generated CMPF-311 PDF.
       if (g.sitAccept === "No") {
@@ -477,6 +505,8 @@
       }
       // "Yes" reveals selectSIT, the BIS SIT document list (e.g. "PM/ 14650/3Nov2023"): pick it.
       if (g.sitAccept === "Yes") plan.push({ kind: "sit-doc", key: "SIT document" });
+    }
+    if (stepId === "general") {
       // Manak renders variety row 0 (productVarities0 / productVaritiesFile0); "+" (addproductVarities())
       // appends the next blank row, so add first, then fill row i.
       (g.varieties || []).forEach((v, i) =>
@@ -510,6 +540,28 @@
           ],
         }),
       );
+      if (fm) {
+        const a = m.air;
+        if (!a) plan.push({ kind: "note-empty", key: "AIR details (Step 2 AIR panel)" });
+        else {
+          // AIR Details (Single): one fixed row …0, no "+"; then the nomination form PDF and the residency tick.
+          plan.push({
+            kind: "indexed",
+            key: "AIR",
+            index: 0,
+            add: /qe-no-add-button/,
+            cells: [
+              { key: "Name", value: a.name, idPrefix: "allIndiaRepresentativeDetailsPersonName" },
+              { key: "Designation", value: a.designation, idPrefix: "allIndiaRepresentativeDetailsPersonDesignation" },
+              { key: "Contact", value: a.mobile, idPrefix: "allIndiaRepresentativeDetailsPersonContactNumber" },
+              { key: "Email", value: a.email, idPrefix: "allIndiaRepresentativeDetailsPersonEmailId" },
+              { key: "DIN", value: a.din, idPrefix: "allIndiaRepresentativeDetailsPersonDIN", optional: true },
+            ],
+            files: files("air-nomination").map((f) => ({ ...f, idPrefix: "allIndiaRepresentativeDetailsNominationLetterDocumentFile" })),
+          });
+          plan.push({ kind: "fmcs-air-residency", key: "AIR residency status", value: a.residency });
+        }
+      }
       const c = m.correspondence || {};
       plan.push(scalar("Correspondence address", c.addressType, [/^correspondenceCommunication$/], []));
       plan.push(scalar("Correspondence contact person", c.name, [/^correspondencePersonName$/], []));
@@ -536,7 +588,14 @@
       );
     }
 
-    if (stepId === "manufacturing") {
+    if (stepId === "manufacturing" && fm) {
+      // FMCS: one input row (…0) saved by its own Save (addRawMatrialData(): two confirms, then the page reloads with the
+      // row in the "Raw Material Details Saved" table). Raw materials go first, one per page load.
+      plan.push({ kind: "fmcs-raw-materials", rows: mf.rawMaterials || [] });
+      // "Units of Production (as per Marking Fee)": a number; "1 Unit =" is the IS unit (Manak lists one).
+      plan.push(scalar("Units of production (per year)", mf.productionQuantity, [/^productionUnit$/], []));
+    }
+    if (stepId === "manufacturing" && !fm) {
       // ManufacturingProcess: numbered rows; "+" = addrawMaterial() (alerts "Enter Raw Material"
       // unless the last row is filled, so fill row i before adding row i+1).
       (mf.rawMaterials || []).forEach((r, i) =>
@@ -554,6 +613,8 @@
           ],
         }),
       );
+    }
+    if (stepId === "manufacturing") {
       plan.push(scalar("Outsourcing", mf.outsourcing, [/^isOutsource$/], []));
       plan.push(scalar("Hygienic conditions", mf.hygiene, [/^isHyygenicCondition$/, /hygien/i], []));
       plan.push(scalar("Production unit", mf.productionUnit, [/^unit$/], [], { single: true }));
@@ -601,7 +662,12 @@
       plan.push(scalar("In-house testing", t.inHouse, [/^isInhouseTesting$/], []));
       // docId305 (equipment .xlsx) is required in both cases ("Upload List of Testing Equipment").
       files("equipment").forEach((f) => plan.push({ kind: "file", key: "Testing equipment list", slot: "equipment", file: f }));
-      if (t.inHouse !== "Yes") {
+      if (fm && t.inHouse !== "Yes") {
+        // FMCS: one consent letter (docId306) and rows with a lab type (labCombo) and, for a group / licensee lab, its name.
+        files("consent").forEach((f) => plan.push({ kind: "file", key: "Consent letter", slot: "consent", file: f }));
+        plan.push({ kind: "fmcs-lab-rows", rows: t.subcontracted || [] });
+      }
+      if (!fm && t.inHouse !== "Yes") {
         (t.subcontracted || []).forEach((r, i) =>
           plan.push({
             kind: "indexed",
@@ -621,7 +687,35 @@
       }
     }
 
-    if (stepId === "test-reports") {
+    if (stepId === "test-reports" && fm) {
+      // FMCS Option 1: A) in-house test report (Form IV, docId913); B) raw material — does the IS require it, is it
+      // established by the firm (Yes shows the rows), then rows of description, certificate, complete, conformity.
+      const o1 = d.optionOne || { rawMaterialRequired: "No", rawMaterialEstablished: "No", rows: [] };
+      files("form-iv").forEach((f) => plan.push({ kind: "file", key: "In-house test report (Form IV)", slot: "form-iv", file: f }));
+      plan.push(scalar("IS requires raw material conformity", o1.rawMaterialRequired, [/^optionOneRawMaterial1Flag$/], []));
+      if (o1.rawMaterialRequired === "Yes") {
+        plan.push(scalar("Raw material conformity established by the firm", o1.rawMaterialEstablished, [/^optionOneRawMaterial2Flag$/], []));
+      }
+      if (o1.rawMaterialRequired === "Yes" && o1.rawMaterialEstablished === "Yes") {
+        (o1.rows || []).forEach((r, i) =>
+          plan.push({
+            kind: "indexed",
+            key: `Raw material report ${i + 1}`,
+            index: i,
+            add: /addrawMaterial/i,
+            cells: [
+              { key: "Raw material", value: r.description, idPrefix: "optionOneRawMaterial" },
+              { key: "Report complete", value: r.complete, idPrefix: "optionOneTestReportComplete" },
+              { key: "Conformity", value: r.conformity, idPrefix: "optionOneConformityRawMaterial" },
+            ],
+            files: files("rm-test-report")
+              .filter((f) => f.row === i)
+              .map((f) => ({ ...f, idPrefix: "optionOneTestReportFile" })),
+          }),
+        );
+      }
+    }
+    if (stepId === "test-reports" && !fm) {
       // TestReport: one input row (productVarirtyDescription, qrCode by value, testReportComplete,
       // conformitySample) + #addDetails (addDetail()) appends it to the table. Lab report is pulled by QR.
       // The rows are laid out on the page (planReportRows), where Manak's variety list is known.
@@ -973,6 +1067,161 @@
     }
   }
 
+  /* ───────── FMCS ───────── */
+
+  const byId = (id) => document.getElementById(id);
+
+  /** Sets one element found by id; reports like the table runner. Returns true when the value is in place. */
+  async function setById(id, value, report, label, opts) {
+    const el = byId(id);
+    if (!norm(value)) {
+      if (!(opts && opts.optional)) report.empty.push(label);
+      return false;
+    }
+    if (!el) {
+      report.missing.push(label);
+      return false;
+    }
+    const byValue = opts && opts.optionValue && el.tagName === "SELECT" && Array.from(el.options).find((o) => o.value === opts.optionValue);
+    let res;
+    if (byValue) {
+      res = el.value === byValue.value ? "same" : "filled";
+      if (res === "filled") {
+        el.value = byValue.value;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        nudgePage(el);
+      }
+    } else {
+      // Disabled by the page (e.g. textBox "NA" for a BIS lab) — not ours to change.
+      if (el.disabled) return true;
+      res = setValue(el, value);
+    }
+    if (res === "filled") report.filled.push(label);
+    else if (res === "no-option") {
+      report.missing.push(`${label} (no option "${value}")`);
+      return false;
+    } else if (String(res).startsWith("too-long")) {
+      report.missing.push(`${label} is ${String(value).length} characters — Manak allows ${String(res).split(":")[1]}`);
+      return false;
+    }
+    if (el.tagName === "SELECT" && res === "filled") await sleep(400);
+    return true;
+  }
+
+  /** Step 1: tick the BIS SIT radio (sitselect#). More than one listed → the first, and the panel says so. */
+  function fmcsSit(report) {
+    const radios = Array.from(document.querySelectorAll("input[type=radio][name='sitselect']"));
+    if (!radios.length) {
+      report.missing.push("SIT document (Manak lists no Scheme of Inspection and Testing — pick it yourself)");
+      return;
+    }
+    const on = radios.find((r) => r.checked);
+    const text = (r) => norm((r.closest("tr") || r.parentElement || {}).innerText || r.value).slice(0, 60);
+    if (on) {
+      report.skipped.push(`SIT document (already ${text(on)})`);
+      return;
+    }
+    radios[0].click();
+    report.filled.push(`SIT document (${text(radios[0])})${radios.length > 1 ? ` — Manak lists ${radios.length}, check it` : ""}`);
+  }
+
+  /** Step 2: AIR residency — two tick boxes; tick the one that matches the app, untick the other. */
+  function fmcsAirResidency(value, report) {
+    const boxes = [byId("allIndiaRepresentativeDetailsResidentStatus1"), byId("allIndiaRepresentativeDetailsResidentStatus2")];
+    if (!boxes[0] || !boxes[1]) {
+      report.missing.push("AIR residency status");
+      return;
+    }
+    const want = /working|organi[sz]ation|group/i.test(String(value || "")) ? 1 : 0;
+    let changed = false;
+    boxes.forEach((box, i) => {
+      if (box.checked !== (i === want)) {
+        box.click();
+        changed = true;
+      }
+    });
+    if (changed) report.filled.push(`AIR residency status (${want ? "working in applicant's organisation / group" : "Resident Indian"})`);
+  }
+
+  /**
+   * Step 3 raw materials: Manak keeps one input row and saves it with its own Save (two confirms, then the page
+   * reloads with the row listed under "Raw Material Details Saved"). Fill the first raw material not yet saved and save
+   * it; the next page load does the next one. Returns true when a save was started (the page is about to reload).
+   */
+  async function fmcsRawMaterials(rows, report) {
+    const savedText = Array.from(document.querySelectorAll("#tablogic tbody tr")).map((tr) => low(tr.innerText));
+    const isSaved = (r) => savedText.some((t) => t.includes(low(r.rawMaterial)));
+    const list = (rows || []).filter((r) => norm(r.rawMaterial));
+    if (!list.length) {
+      if (!savedText.length) report.empty.push("Raw materials (Step 3 Raw Material table)");
+      return false;
+    }
+    list.filter(isSaved).forEach((r) => report.skipped.push(`Raw material ${r.rawMaterial} (saved)`));
+    const pending = list.filter((r) => !isSaved(r));
+    if (!pending.length) return false;
+    const r = pending[0];
+    const tryKey = `qeFmcsRawTry|${low(r.rawMaterial)}`;
+    if (Number(sessionStorage.getItem(tryKey) || "0") >= 1) {
+      report.missing.push(`Raw material "${r.rawMaterial}" — Manak did not list it after Save; check the row and click Save yourself`);
+      return false;
+    }
+    const p = `Raw material ${list.indexOf(r) + 1}: `;
+    const ok = [
+      await setById("rawMaterial0", r.rawMaterial, report, `${p}Raw material / grade`),
+      await setById("nameSupplier0", r.supplierName, report, `${p}Supplier`),
+      await setById("supplierCountryId0", r.supplierCountry, report, `${p}Supplier country`),
+      await setById("conformityMaterial0", r.conformity, report, `${p}Conformity`),
+      await setById("naturePackage0", r.batches, report, `${p}Received mode / nature of package`),
+      await setById("recordMaintained0", r.recordsMaintained || "Yes", report, `${p}Records maintained`),
+    ].every(Boolean);
+    const save = byId("save1");
+    if (!ok || !save) {
+      if (!save) report.missing.push(`${p}Save button`);
+      report.missing.push(`${p}not saved — complete it in Consultancy Pro or on Manak`);
+      return false;
+    }
+    sessionStorage.setItem(tryKey, "1");
+    // addRawMatrialData() asks "You Are Going To Save!!" and "Are You Sure!!" — page-hook.js answers OK to both.
+    document.documentElement.setAttribute("data-qe-newapp-confirms", "2");
+    document.dispatchEvent(new CustomEvent("qe-newapp-confirm"));
+    await sleep(200);
+    save.click();
+    report.filled.push(`${p}Save clicked (${pending.length - 1} more after this)`);
+    report.reloading = true;
+    return true;
+  }
+
+  /** Step 5 sub-contract rows: clause, test, lab type (labCombo), then the lab name (typed) or Manak's lab (OSL code). */
+  async function fmcsLabRows(rows, report) {
+    for (let i = 0; i < rows.length; i += 1) {
+      const r = rows[i];
+      const p = `Sub-contracted test ${i + 1}: `;
+      if (!byId(`clauseNumber${i}`)) {
+        const add = Array.from(document.querySelectorAll("[onclick]")).find((e) => /addTestingInspectionDetails/.test(e.getAttribute("onclick") || ""));
+        if (add) {
+          add.click();
+          await sleep(900);
+        }
+        if (!byId(`clauseNumber${i}`)) {
+          report.missing.push(`${p}row (Manak did not add it — fill the row above completely)`);
+          return;
+        }
+      }
+      await setById(`clauseNumber${i}`, r.clauseNo, report, `${p}IS clause`);
+      await setById(`testSubContract${i}`, r.testName, report, `${p}Test`);
+      // Row 0's lab type and name boxes have no number (surveyItemTypeName, textBox); added rows do (…1, …2).
+      const typeId = i === 0 && byId("surveyItemTypeName") ? "surveyItemTypeName" : `surveyItemTypeName${i}`;
+      const textId = i === 0 && byId("textBox") ? "textBox" : `textBox${i}`;
+      const type = r.labType || "BIS approved/empaneled lab";
+      await setById(typeId, type, report, `${p}Type of lab`);
+      if (/licensee|same group/i.test(type)) {
+        await setById(textId, r.laboratoryName, report, `${p}Name of lab`);
+      } else {
+        await setById(`labSubContract${i}`, r.laboratoryName, report, `${p}BIS recognised lab`, { optionValue: r.laboratoryCode });
+      }
+    }
+  }
+
   async function runStepInner(step, data) {
     document.querySelectorAll("input, select, textarea").forEach((el) => {
       el.__qeUsed = false;
@@ -990,6 +1239,17 @@
         await runCells(item.cells, root, report, `${item.key}: `);
       } else if (item.kind === "sit-doc") {
         await fillSitDocument(report);
+      } else if (item.kind === "fmcs-sit") {
+        fmcsSit(report);
+      } else if (item.kind === "fmcs-air-residency") {
+        fmcsAirResidency(item.value, report);
+      } else if (item.kind === "note-empty") {
+        report.empty.push(item.key);
+      } else if (item.kind === "fmcs-raw-materials") {
+        // A save reloads the page: the rest of this step is filled on the next load.
+        if (await fmcsRawMaterials(item.rows, report)) return report;
+      } else if (item.kind === "fmcs-lab-rows") {
+        await fmcsLabRows(item.rows, report);
       } else if (item.kind === "report-rows") {
         const rows = planReportRows(item.samples, document.getElementById("productVarirtyDescription"));
         if (rows.extra) report.filled.push(rows.extra);
@@ -1048,7 +1308,9 @@
         }
         for (const cell of item.cells) {
           const el = document.getElementById(`${cell.idPrefix}${i}`);
-          if (!norm(cell.value)) report.empty.push(`${prefix}${cell.key}`);
+          if (!norm(cell.value)) {
+            if (!cell.optional) report.empty.push(`${prefix}${cell.key}`);
+          }
           else if (!el) report.missing.push(`${prefix}${cell.key}`);
           else if (cell.optionValue && el.tagName === "SELECT" && Array.from(el.options).some((o) => o.value === cell.optionValue)) {
             // Exact option by code (e.g. lab OSL code) — names are ambiguous on Manak.
@@ -1147,6 +1409,8 @@
     let html = `<div class="mut">${esc(data.isNumber || "")}${data.applicationNumber ? ` · App ${esc(data.applicationNumber)}` : ""}</div>`;
     if (!step) {
       html += `<p>${report && report.note ? esc(report.note) : "Opening Draft Applications / Apply for new licence for this IS…"}</p>`;
+    } else if (busy && report && report.note) {
+      html += `<p><b>${esc(step.title)}</b> — ${esc(report.note)}</p>${list(report.filled, "ok")}`;
     } else if (step.id === "preview") {
       html += `<p><b>Preview reached — New Application is now OFF.</b> Check every row and file on this page, then click <b>Proceed to Payment</b> yourself. The extension never pays or submits.</p>`;
     } else if (busy) {
@@ -1158,7 +1422,7 @@
       if (report.missing.length) html += `<div class="miss">Not found / needs you:</div>${list(report.missing, "miss")}`;
       if (report.skipped.length) html += `<div class="mut">Already on page:</div>${list(report.skipped, "mut")}`;
       if (report.empty.length) html += `<div class="mut">No data in Consultancy Pro:</div>${list(report.empty, "mut")}`;
-      if (step.id === "manufacturing" || step.id === "testing" || step.id === "packaging") {
+      if (["manufacturing", "testing", "packaging", "management", "test-reports"].includes(step.id)) {
         const miss = (data.missingFiles || []).filter((f) => f.step === step.id);
         if (miss.length) html += `<div class="miss">Upload yourself (not stored as a file):</div>${list(miss.map((f) => f.label), "miss")}`;
       }
@@ -1266,7 +1530,46 @@
    * Signed in but not on a licence step: Draft list → open this IS's draft (edit), else
    * Product Certification → Apply for new licence. Returns a panel message.
    */
+  /** FMCS portal: Dashboard → Draft Applications → this draft's Edit, else Dashboard → Apply for new licence. */
+  function autoNavigateFmcs(data) {
+    const path = location.pathname;
+    const isKey = low((data.general && data.general.isLabel) || data.isNumber || "").replace(/\s+/g, "").replace(/:.*$/, "");
+    const appNo = String(data.applicationNumber || "").replace(/\D/g, "");
+    if (/FMCS_ApplicantSaveAsDraft/i.test(path)) {
+      const all = Array.from(document.querySelectorAll("table tbody tr, table tr")).filter((tr) => tr.querySelector("a"));
+      const byApp = appNo ? all.filter((tr) => Array.from(tr.querySelectorAll("td")).some((td) => norm(td.innerText) === appNo)) : [];
+      const rows = byApp.length ? byApp : all.filter((tr) => low(tr.innerText).replace(/\s+/g, "").includes(isKey));
+      if (rows.length > 1) return `More than one draft for ${data.isNumber} — open the right one (Edit) yourself.`;
+      if (rows.length === 1) {
+        const edit = Array.from(rows[0].querySelectorAll("a")).find((a) => /^\s*edit\s*$/i.test(a.innerText || "") || /GeneralInfomationForm/i.test(a.getAttribute("href") || ""));
+        if (!edit) return "Found the draft — click its Edit link.";
+        if (!navBudget()) return "Stopped automatic navigation — open the draft yourself.";
+        edit.click();
+        return `Opening draft ${appNo || data.isNumber}…`;
+      }
+      sessionStorage.setItem("qeNewAppWantNew", "1");
+      if (!navBudget()) return "Stopped automatic navigation — open Apply for new licence yourself.";
+      location.href = "/FMCS/FMCS_ApplicantDashBoard";
+      return "No draft for this IS — opening Apply for new licence…";
+    }
+    if (/FMCS_ApplicantDashBoard/i.test(path) || /\/FMCS\/login\/?$/i.test(path)) {
+      if (sessionStorage.getItem("qeNewAppWantNew") === "1") {
+        const apply = Array.from(document.querySelectorAll("a")).find((a) => /apply\s*for\s*new\s*licen/i.test(a.innerText || ""));
+        if (!apply) return "Click Apply for new licence.";
+        if (!navBudget()) return "Stopped automatic navigation — click Apply for new licence yourself.";
+        sessionStorage.removeItem("qeNewAppWantNew");
+        apply.click();
+        return "Opening Apply for new licence…";
+      }
+      if (!navBudget()) return "Stopped automatic navigation — open Draft Applications yourself.";
+      location.href = "/FMCS/FMCS_ApplicantSaveAsDraft";
+      return "Checking Draft Applications…";
+    }
+    return "";
+  }
+
   function autoNavigate(data) {
+    if (FMCS) return autoNavigateFmcs(data);
     const path = location.pathname;
     const isKey = low((data.general && data.general.isLabel) || data.isNumber || "").replace(/\s+/g, "");
     if (/ApplicantPCSaveAsDraft/i.test(path)) {
@@ -1391,6 +1694,8 @@
       return;
     }
     sessionStorage.removeItem(NAV_KEY);
+    // "Fill this step again": raw materials Manak did not list get one more Save.
+    if (force) Object.keys(sessionStorage).filter((k) => k.startsWith("qeFmcsRawTry|")).forEach((k) => sessionStorage.removeItem(k));
     const key = `qeNewAppDone|${location.pathname}|${step.id}`;
     if (!force && sessionStorage.getItem(key) === "1") {
       renderPanel(data, step, window.__qeNewAppLastReport || null, false);
@@ -1401,6 +1706,11 @@
     try {
       const report = await runStep(step, data);
       window.__qeNewAppLastReport = report;
+      if (report.reloading) {
+        // FMCS raw material saved: Manak reloads this step; the next load carries on (not marked done).
+        renderPanel(data, step, { ...report, note: "Raw material saved — the page reloads and the next one follows." }, true);
+        return;
+      }
       sessionStorage.setItem(key, "1");
       chrome.storage.local.set({
         newAppLog: {

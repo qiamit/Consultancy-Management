@@ -17,9 +17,9 @@ import { relinkModuleFiles } from './bisModuleFileRelink'
 import { loadBisProjectPrintPageSettings } from './bisPrintPageSettingsApi'
 import { parseCmpf311Payload } from './cmpf311Model'
 import { isManakEmail } from './manakChecks'
-import { APPLICATION_DECLARATION_KIND, CORRESPONDENCE_KIND, MANUFACTURING_COMPONENTS_KIND, TESTING_COMPONENTS_KIND, TEST_REPORT_COMPONENTS_KIND } from './manakModuleKinds'
+import { AIR_KIND, AIR_NOMINATION_DOC_KIND, APPLICATION_DECLARATION_KIND, CORRESPONDENCE_KIND, FMCS_FORM_IV_DOC_KIND, MANUFACTURING_COMPONENTS_KIND, TESTING_COMPONENTS_KIND, TEST_REPORT_COMPONENTS_KIND } from './manakModuleKinds'
 import { rawMaterialConformity } from './rawMaterialReferenceModel'
-import { parseBisNotesScope, type BisProjectRow } from './types'
+import { isFmcsProject, parseBisNotesScope, type BisProjectRow } from './types'
 
 type Rec = Record<string, unknown>
 type YesNo = 'Yes' | 'No'
@@ -42,6 +42,12 @@ export type ManakNewAppFileSlot =
   | 'plant-layout'
   | 'machinery'
   | 'equipment'
+  /** FMCS: AIR nomination form (Manak step 2). */
+  | 'air-nomination'
+  /** FMCS: in-house test report in Form IV (Manak step 6, Option 1, docId913). */
+  | 'form-iv'
+  /** FMCS: raw-material test report / certificate per Option 1 row (Manak step 6). */
+  | 'rm-test-report'
 
 export type ManakNewAppFile = {
   slot: ManakNewAppFileSlot
@@ -55,6 +61,8 @@ export type ManakNewAppFile = {
 
 export type ManakNewAppPayload = {
   kind: 'QE_MANAK_NEWAPP_V1'
+  /** 'fmcs' = foreign manufacturer (Manak /FMCS/ portal, Option 1); 'domestic' = /MANAK/. */
+  scheme: 'fmcs' | 'domestic'
   projectId: string
   firmName: string
   isNumber: string
@@ -66,12 +74,16 @@ export type ManakNewAppPayload = {
     topManagement: Array<{ name: string; designation: string; mobile: string; email: string; din: string }>
     correspondence: { addressType: string; name: string; designation: string; email: string; mobile: string }
     technicalStaff: Array<{ name: string; designation: string; qualification: string; experienceYears: string }>
+    /** FMCS only: Authorised Indian Representative (single row on Manak). */
+    air: { name: string; designation: string; mobile: string; email: string; din: string; residency: string } | null
   }
   manufacturing: {
     rawMaterials: Array<{ rawMaterial: string; supplierName: string; supplierCountry: string; conformity: string; recordsMaintained: string; batches: string }>
     outsourcing: YesNo
     hygiene: YesNo
     productionUnit: string
+    /** FMCS "Units of Production (as per Marking Fee)": annual production in the IS unit (a number). */
+    productionQuantity: string
     productionValue: string
     installedCapacity: string
   }
@@ -85,10 +97,17 @@ export type ManakNewAppPayload = {
     brands: Array<{ brandName: string; ownedBy: string; registeredStatus: string; registrationDate: string }>
   }
   /** laboratoryCode = OSL code from the Laboratory master; Manak's lab drop-down uses it as the option value. */
-  testing: { inHouse: YesNo; subcontracted: Array<{ clauseNo: string; testName: string; laboratoryName: string; laboratoryCode: string }> }
+  /** labType (FMCS): BIS lab / BIS approved/empaneled lab / BIS licensee lab / Lab of same group of company. */
+  testing: { inHouse: YesNo; subcontracted: Array<{ clauseNo: string; testName: string; labType: string; laboratoryName: string; laboratoryCode: string }> }
   testReports: Array<{ variety: string; qrCode: string; sampleCode: string; complete: string; conformity: string }>
   /** Step 6 switches: long-duration tests and raw-material test reports (Test Reports step "applicable"). */
   testReportOptions: { longDuration: YesNo; rawMaterialReports: YesNo }
+  /** FMCS Option 1 (Manak step 6): raw-material questions and rows; the Form IV PDF and row certificates are in files. */
+  optionOne: {
+    rawMaterialRequired: YesNo
+    rawMaterialEstablished: YesNo
+    rows: Array<{ description: string; complete: string; conformity: string }>
+  } | null
   /** weeklyOffDays: e.g. ["Sunday"]; empty = no weekly off. */
   /** Step 7 from the Declaration & Undertaking module (application-declaration). */
   declaration: {
@@ -109,6 +128,8 @@ export type ManakNewAppPayload = {
 /** Signed links must outlive a full application walk. */
 const LINK_SECONDS = 60 * 60 * 3
 
+const trApplicableOf = (p: Rec | null | undefined): Partial<Record<string, YesNo>> =>
+  ((p?.applicable ?? {}) as Partial<Record<string, YesNo>>) || {}
 const validEmail = (v: string) => (isManakEmail(v) ? v : '')
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim())
 const rowsOf = (p: Rec | null, key = 'rows'): Rec[] =>
@@ -193,17 +214,21 @@ export async function buildManakNewAppPayload(row: BisProjectRow): Promise<Manak
     TEST_REPORT_COMPONENTS_KIND,
     'undertaking-general',
     APPLICATION_DECLARATION_KIND,
+    AIR_KIND,
   ]
   // Data imported from another Application / License may still point at that project's files (staff photos and
   // qualification documents, signatures): give this application its own copies first, so every file can be sent.
   const relinked = await Promise.all(
     (['technical-staff', 'top-management'] as BisPrintDocumentKind[]).map((k) => relinkModuleFiles(row.id, k).catch(() => ({ copied: 0, missing: [] as string[] }))),
   )
-  const [print, projectRes, scopeFiles, consentFiles, ...loaded] = await Promise.all([
+  const fmcs = isFmcsProject(row)
+  const [print, projectRes, scopeFiles, consentFiles, airFiles, formIvFiles, ...loaded] = await Promise.all([
     loadBisPrintData(row),
     supabase.from('bis_projects').select('*').eq('id', row.id).maybeSingle(),
     supabase.from('bis_project_files').select('file_name, storage_path').eq('bis_project_id', row.id).eq('doc_kind', 'manufacturing-scope'),
     supabase.from('bis_project_files').select('file_name, storage_path').eq('bis_project_id', row.id).eq('doc_kind', 'consent-letter'),
+    supabase.from('bis_project_files').select('file_name, storage_path').eq('bis_project_id', row.id).eq('doc_kind', AIR_NOMINATION_DOC_KIND),
+    supabase.from('bis_project_files').select('file_name, storage_path').eq('bis_project_id', row.id).eq('doc_kind', FMCS_FORM_IV_DOC_KIND),
     ...kinds.map((k) => fetchBisModulePayload(row.id, k).catch(() => null)),
   ])
   const p = Object.fromEntries(kinds.map((k, i) => [k, loaded[i] as Rec | null])) as Record<string, Rec | null>
@@ -254,10 +279,16 @@ export async function buildManakNewAppPayload(row: BisProjectRow): Promise<Manak
     const m = SCOPE_TAG.exec(name)
     return m ? (m[1] === 'draft' ? -1 : Number(m[2])) : 0
   }
+  const scopePick = (index: number) => {
+    const own = scopeFileRows.filter((f) => scopeRowOf(str(f.file_name)) === index)
+    return own.find((f) => str(f.file_name).replace(SCOPE_TAG, '').startsWith('Copy of Scope')) ?? own[0]
+  }
+  // Manak asks for a document on every variety row; one scope declaration often lists every variety, so a row
+  // without its own file gets the first row's "Copy of Scope".
+  const sharedScope = varietyList.length ? scopePick(varietyList[0].index) : undefined
   await Promise.all(
     varietyList.map((v, i) => {
-      const own = scopeFileRows.filter((f) => scopeRowOf(str(f.file_name)) === v.index)
-      const pick = own.find((f) => str(f.file_name).replace(SCOPE_TAG, '').startsWith('Copy of Scope')) ?? own[0]
+      const pick = scopePick(v.index) ?? sharedScope
       return pick ? addFile('variety', `Variety ${i + 1} supporting document`, pick.storage_path, str(pick.file_name).replace(SCOPE_TAG, ''), i) : null
     }),
   )
@@ -318,16 +349,19 @@ export async function buildManakNewAppPayload(row: BisProjectRow): Promise<Manak
   const subcontracted = subRows.map((r) => ({
     clauseNo: str(r.clauseNo),
     testName: str(r.testName),
+    labType: fmcs ? str(r.labType) || (str(r.laboratoryId) ? 'BIS approved/empaneled lab' : 'Lab of same group of company') : '',
     laboratoryName: str(r.laboratoryName),
     laboratoryCode: oslById.get(str(r.laboratoryId)) ?? '',
   }))
   const consent = (Array.isArray(consentFiles.data) ? consentFiles.data : [])[0] as { file_name?: string; storage_path?: string } | undefined
   if (inHouse === 'No' && consent) {
-    await Promise.all(subcontracted.map((_, i) => addFile('consent', `Consent letter (test ${i + 1})`, consent.storage_path, consent.file_name, i)))
+    // FMCS has one "Upload Consent Letter" (docId306); the domestic form has one per sub-contracted test.
+    if (fmcs) await addFile('consent', 'Consent letter', consent.storage_path, consent.file_name)
+    else await Promise.all(subcontracted.map((_, i) => addFile('consent', `Consent letter (test ${i + 1})`, consent.storage_path, consent.file_name, i)))
   }
 
   /* Step 6 — Test reports: one row per sample with a QR code (the portal pulls the lab report by QR). */
-  const trApplicable = ((p[TEST_REPORT_COMPONENTS_KIND]?.applicable ?? {}) as Partial<Record<string, YesNo>>) || {}
+  const trApplicable = trApplicableOf(p[TEST_REPORT_COMPONENTS_KIND])
   const testReports = samples
     .filter((r) => str(r.qrCode))
     .map((r) => ({
@@ -340,12 +374,54 @@ export async function buildManakNewAppPayload(row: BisProjectRow): Promise<Manak
       conformity: str(r.conformity),
     }))
 
+  /* FMCS — AIR (step 2) and Option 1 test reports (step 6). */
+  const airRec = p[AIR_KIND]
+  const air =
+    fmcs && airRec && str(airRec.name)
+      ? {
+          name: str(airRec.name),
+          designation: str(airRec.designation),
+          mobile: str(airRec.mobile),
+          email: validEmail(str(airRec.email)),
+          din: str(airRec.din),
+          residency: str(airRec.residency),
+        }
+      : null
+  const firstFile = (res: { data: unknown }) => (Array.isArray(res.data) ? res.data : [])[0] as { file_name?: string; storage_path?: string } | undefined
+  const airFile = firstFile(airFiles)
+  if (fmcs && airFile) await addFile('air-nomination', 'AIR nomination form', airFile.storage_path, airFile.file_name)
+  let optionOne: ManakNewAppPayload['optionOne'] = null
+  if (fmcs) {
+    const formIv = firstFile(formIvFiles)
+    if (formIv) await addFile('form-iv', 'In-house test report (Form IV)', formIv.storage_path, formIv.file_name)
+    const rmRows = rowsOf(p['raw-material-test-reports']).filter((r) => str(r.description))
+    await Promise.all(
+      rmRows.map((r, i) => {
+        const f = r.testReport && typeof r.testReport === 'object' ? (r.testReport as Rec) : null
+        return f ? addFile('rm-test-report', `${str(r.description)} — test certificate`, f.storage_path, f.file_name, i) : null
+      }),
+    )
+    const trc = p[TEST_REPORT_COMPONENTS_KIND] ?? {}
+    // Same defaults as the app's Step 6 for FMCS: raw-material test reports applicable, conformity established.
+    const required: YesNo = trApplicableOf(trc)['raw-material-test-reports'] === 'No' ? 'No' : 'Yes'
+    optionOne = {
+      rawMaterialRequired: required,
+      rawMaterialEstablished: required === 'Yes' && trc.rawMaterialEstablished === 'No' ? 'No' : 'Yes',
+      rows: required === 'Yes' ? rmRows.map((r) => ({ description: str(r.description), complete: str(r.complete) || 'Yes', conformity: str(r.conformity) || 'Yes' })) : [],
+    }
+  }
+
   const missingFiles: ManakNewAppPayload['missingFiles'] = []
+  if (fmcs && !airFile && air) missingFiles.push({ step: 'management', label: 'AIR nomination form (attach it on the AIR row in Step 2)' })
+  if (fmcs && !formIvFiles.data?.length) missingFiles.push({ step: 'test-reports', label: 'In-house test report Form IV PDF (attach it in Step 6)' })
   const SLOT_STEP: Partial<Record<ManakNewAppFileSlot, string>> = {
     variety: 'general',
     'staff-education': 'management',
     'staff-photo': 'management',
     consent: 'testing',
+    'air-nomination': 'management',
+    'form-iv': 'test-reports',
+    'rm-test-report': 'test-reports',
     label: 'packaging',
     brand: 'packaging',
     statutory: 'declaration',
@@ -478,6 +554,7 @@ export async function buildManakNewAppPayload(row: BisProjectRow): Promise<Manak
 
   return {
     kind: 'QE_MANAK_NEWAPP_V1',
+    scheme: fmcs ? 'fmcs' : 'domestic',
     projectId: row.id,
     firmName: c.companyName,
     isNumber: print.isCode.label || print.isCode.isNumber,
@@ -487,7 +564,8 @@ export async function buildManakNewAppPayload(row: BisProjectRow): Promise<Manak
       isDigits: str(print.isCode.isNumber || print.isCode.label).replace(/^IS\s*/i, '').split(/[:\s(]/)[0].replace(/\D/g, ''),
       isLabel: print.isCode.label || print.isCode.isNumber,
       // Consultancy Pro "simplified" = Manak Option 2 (OSL test report); "normal" = Option 1.
-      procedureOption: str(project.application_process ?? row.application_process).toLowerCase() === 'normal' ? 'Option 1' : 'Option 2',
+      // FMCS applies only under Option 1.
+      procedureOption: fmcs || str(project.application_process ?? row.application_process).toLowerCase() === 'normal' ? 'Option 1' : 'Option 2',
       sitAccept,
       varieties: varietyNames.map((name) => ({ name })) },
     management: {
@@ -505,12 +583,14 @@ export async function buildManakNewAppPayload(row: BisProjectRow): Promise<Manak
         qualification: str(r.educationalQualification),
         experienceYears: str(r.experienceYears),
       })),
+      air,
     },
     manufacturing: {
       rawMaterials,
       outsourcing,
       hygiene,
       productionUnit: str(project.production_unit) || print.isCode.unitOfIs,
+      productionQuantity: (str(project.actual_capacity) || str(project.installed_capacity)).replace(/[^\d.]/g, ''),
       productionValue: str(project.production_value),
       installedCapacity: str(project.installed_capacity),
     },
@@ -534,6 +614,7 @@ export async function buildManakNewAppPayload(row: BisProjectRow): Promise<Manak
       longDuration: trApplicable['long-duration'] === 'Yes' ? 'Yes' : 'No',
       rawMaterialReports: trApplicable['raw-material-test-reports'] === 'Yes' ? 'Yes' : 'No',
     },
+    optionOne,
     declaration,
     files,
     missingFiles,

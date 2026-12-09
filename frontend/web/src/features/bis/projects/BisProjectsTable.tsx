@@ -302,6 +302,8 @@ function RowActions({
                 portalUserId: manakLoginFromProject(row).userId,
                 projectId: row.id,
                 newApp,
+                // FMCS applications are filled on the FMCS portal (/FMCS/login).
+                fmcs: isFmcsProject(row),
               }),
             )
             .then(({ extensionUsed }) => {
