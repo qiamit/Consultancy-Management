@@ -70,6 +70,8 @@
     const pageText = document.body ? document.body.innerText || "" : "";
     if (STEPS[0].text.test(pageText) && !fields().some((el) => el.type !== "checkbox" && visible(el))) return STEPS[0];
     if (FMCS) {
+      // FMCS Preview (step 8) repeats every step's fields read-only — never fill it.
+      if (/FMCS_PreviewPage|FMCS_Payment/i.test(location.pathname)) return STEPS[0];
       const hit = FMCS_PAGES.find(([re]) => re.test(location.pathname));
       const step = hit && STEPS.find((s) => s.id === hit[1]);
       if (step && fields().length > 0) return { ...step, title: `FMCS ${step.title}` };
@@ -228,8 +230,11 @@
   }
 
   /** Returns "filled" | "same" | "no-option". */
+  /** Packaging step (domestic and FMCS): lengths Manak's nextfunction() refuses ("Length of … is greater then N"). */
+  const PORTAL_TEXT_LIMITS = { packagingNature: 100, packageQuantity: 50, markingArticle: 100, markingMethodOther: 100, batchCode: 50 };
+
   function setValue(el, raw) {
-    const value = el.type === "date" ? String(raw) : /date/i.test(nameBlobOf(el)) ? toPortalDate(raw) : String(raw);
+    let value = el.type === "date" ? String(raw) : /date/i.test(nameBlobOf(el)) ? toPortalDate(raw) : String(raw);
     if (el.tagName === "SELECT") {
       if (el.multiple) {
         const wants = String(raw).split(/\s*[,;/+]\s*/).filter(Boolean);
@@ -265,9 +270,18 @@
       el.click();
       return "filled";
     }
+    // Contact No. boxes take digits only, 10 at most: "+39 030 2150111" → "0302150111", "+91 98765 43210" →
+    // "9876543210" (country code dropped). Foreign (FMCS) numbers would otherwise stop the step.
+    if (/ContactNumber|MobileNo|PhoneNo/i.test(el.id || el.name || "") && el.maxLength > 0) {
+      const digits = String(value).replace(/\D/g, "");
+      if (digits) value = digits.length > el.maxLength ? digits.slice(-el.maxLength) : digits;
+    }
     if (norm(el.value) === norm(value)) return "same";
     // Setting .value bypasses maxlength; Manak would cut or reject it — let the user shorten it instead.
     if (el.maxLength > 0 && String(value).length > el.maxLength) return `too-long:${el.maxLength}`;
+    // Limits Manak checks only in its Next script (no maxlength on the box).
+    const jsLimit = PORTAL_TEXT_LIMITS[el.id];
+    if (jsLimit && String(value).length > jsLimit) return `too-long:${jsLimit}`;
     setText(el, value);
     nudgePage(el);
     return "filled";
@@ -744,7 +758,8 @@
         const list = files(slot);
         if (list.length) plan.push({ kind: "file-rows", key, prefix, files: list });
       });
-      plan.push(scalar("I agree (undertaking)", "Yes", [/^agree$/], [], { type: "checkbox" }));
+      // FMCS Declaration lists the undertakings as text only — no "I agree" box there.
+      if (!fm) plan.push(scalar("I agree (undertaking)", "Yes", [/^agree$/], [], { type: "checkbox" }));
     }
     return plan;
   }

@@ -414,6 +414,12 @@ export async function buildManakNewAppPayload(row: BisProjectRow): Promise<Manak
   const missingFiles: ManakNewAppPayload['missingFiles'] = []
   if (fmcs && !airFile && air) missingFiles.push({ step: 'management', label: 'AIR nomination form (attach it on the AIR row in Step 2)' })
   if (fmcs && !formIvFiles.data?.length) missingFiles.push({ step: 'test-reports', label: 'In-house test report Form IV PDF (attach it in Step 6)' })
+  // Manak's Packaging Next refuses ("Upload File") a brand row without its document, registered or not.
+  brandRows.forEach((r) => {
+    if (!str(r.trademarkStoragePath) && !str(r.agreementStoragePath)) {
+      missingFiles.push({ step: 'packaging', label: `${str(r.brandName)} — brand document (trademark certificate, or a brand self-declaration if unregistered)` })
+    }
+  })
   const SLOT_STEP: Partial<Record<ManakNewAppFileSlot, string>> = {
     variety: 'general',
     'staff-education': 'management',
