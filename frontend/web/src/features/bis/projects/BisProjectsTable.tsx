@@ -263,7 +263,7 @@ function RowActions({
         variant="ghost"
         className={actionGhostBtnClass}
         aria-label={`Manak Assist for ${client}`}
-        title={isFmcsProject(row) ? 'Manak Assist — Sign In to the FMCS Portal' : 'Manak Assist — login and fill the New Application on Manak'}
+        title={isFmcsProject(row) ? 'Manak Assist — login and fill the FMCS Application on Manak' : 'Manak Assist — login and fill the New Application on Manak'}
         onClick={() => {
           if (inclusionMode || (row.project_kind ?? '').trim().toLowerCase() === 'inclusion') {
             // Inclusion has its own Manak flow (Change in Scope); never the New Application fill.
@@ -278,16 +278,7 @@ function RowActions({
               .catch((err: unknown) => toast.error(err instanceof Error ? err.message : 'Could not prepare the inclusion for Manak'))
             return
           }
-          if (isFmcsProject(row)) {
-            // FMCS applicants use the FMCS portal; the extension does not fill FMCS forms yet, so only sign in.
-            void openManakEbisAssist({ portalUserId: manakLoginFromProject(row).userId, projectId: row.id, fmcs: true })
-              .then(({ extensionUsed }) => {
-                if (extensionUsed) toast.success('Opening the Manak FMCS Login — Type the Captcha to Sign In')
-                else toast.warning('Extension not detected — opened the Manak FMCS login in a new tab', { description: EXTENSION_MISSING_MSG })
-              })
-              .catch((err: unknown) => toast.error(err instanceof Error ? err.message : 'Could not open Manak'))
-            return
-          }
+          // FMCS projects take the same path: the payload carries scheme 'fmcs' and the login opens /FMCS/eBISLogin.
           const preparing = toast.loading('Preparing application data and all documents for Manak — this can take a minute or two…')
           void buildManakNewAppPayload(row)
             .finally(() => toast.dismiss(preparing))
@@ -302,7 +293,7 @@ function RowActions({
                 portalUserId: manakLoginFromProject(row).userId,
                 projectId: row.id,
                 newApp,
-                // FMCS applications are filled on the FMCS portal (/FMCS/login).
+                // FMCS applications are filled on the FMCS portal (/FMCS/eBISLogin).
                 fmcs: isFmcsProject(row),
               }),
             )

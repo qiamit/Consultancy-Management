@@ -340,7 +340,10 @@ function allowedReturnUrl(value) {
 function allowedManakUrl(value) {
   const u = parseUrl(String(value || "").trim());
   if (!u || u.protocol !== "https:" || u.username || u.password) return "";
-  return MANAK_HOSTS.includes(u.hostname.toLowerCase()) ? u.toString() : "";
+  if (!MANAK_HOSTS.includes(u.hostname.toLowerCase())) return "";
+  // /FMCS/login is only the FMCS home page (no login form) — the FMCS sign-in form is /FMCS/eBISLogin.
+  if (/^\/FMCS\/login\/?$/i.test(u.pathname)) u.pathname = "/FMCS/eBISLogin";
+  return u.toString();
 }
 
 function getTab(tabId) {

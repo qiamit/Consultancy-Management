@@ -7,8 +7,11 @@ import type { ManakRenewalPayload } from '../renewals/renewalPayload'
 import type { ManakNewAppPayload } from './manakNewAppPayload'
 
 export const MANAK_EBIS_LOGIN_URL = 'https://www.manakonline.in/MANAK/eBISLogin'
-/** FMCS (foreign manufacturer) applicants sign in on their own Manak portal. */
-export const MANAK_FMCS_LOGIN_URL = 'https://www.manakonline.in/FMCS/login'
+/**
+ * FMCS (foreign manufacturer) applicants sign in on their own Manak portal. /FMCS/login is only the FMCS
+ * home page (no login form); the User ID / Password / captcha form is /FMCS/eBISLogin.
+ */
+export const MANAK_FMCS_LOGIN_URL = 'https://www.manakonline.in/FMCS/eBISLogin'
 export const MANAK_HOME_URL = 'https://www.manakonline.in/MANAK/login'
 export const MANAK_LICENCE_RELATED_RPT_URL =
   'https://www.manakonline.in/MANAK/ApplicationLicenceRelatedrpt'
@@ -52,15 +55,16 @@ export function getManakPdfApiUrl(): string {
   return `${getManakApiOrigin()}/api/osl/manak-pdf`
 }
 
-export function manakEbisLoginHref(portalUserId?: string | null): string {
+/** eBIS login (domestic by default, or base = MANAK_FMCS_LOGIN_URL) with ?userId= for the extension's fill. */
+export function manakEbisLoginHref(portalUserId?: string | null, base: string = MANAK_EBIS_LOGIN_URL): string {
   const userId = String(portalUserId ?? '').trim()
-  if (!userId) return MANAK_EBIS_LOGIN_URL
+  if (!userId) return base
   try {
-    const url = new URL(MANAK_EBIS_LOGIN_URL)
+    const url = new URL(base)
     url.searchParams.set('userId', userId)
     return url.toString()
   } catch {
-    return MANAK_EBIS_LOGIN_URL
+    return base
   }
 }
 
@@ -183,7 +187,7 @@ export async function openManakEbisAssist(options: {
   fmcs?: boolean
 }): Promise<OpenManakEbisResult> {
   const portalUserId = String(options.portalUserId ?? '').trim()
-  const loginUrl = options.fmcs ? MANAK_FMCS_LOGIN_URL : manakEbisLoginHref(portalUserId)
+  const loginUrl = manakEbisLoginHref(portalUserId, options.fmcs ? MANAK_FMCS_LOGIN_URL : MANAK_EBIS_LOGIN_URL)
   const present = await pingExtension()
   if (!present) {
     openManakUrl(loginUrl)
