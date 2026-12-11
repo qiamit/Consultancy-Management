@@ -18,7 +18,7 @@ import type { BisDocumentPrintSettingsPanel } from '../print/bisDocumentPrintPag
 import { BisDocumentPrintSettingsDialog } from './BisDocumentPrintSettingsDialog'
 import { IsCodeRequiredTestsDialog } from '@/features/masters/is-codes/IsCodeRequiredTestsDialog'
 import { fetchRequiredTests, type RequiredTest } from '@/features/masters/is-codes/requiredTestsApi'
-import { suggestSampleRequirements } from './ftrSampleRequirementsAi'
+import { NOT_SPECIFIED_FOR_GRADE, suggestSampleRequirements } from './ftrSampleRequirementsAi'
 import { dummyObservedValue } from './dummyObservedValue'
 import {
   applySampleToFactoryTestReport,
@@ -299,7 +299,7 @@ export function FactoryTestReportModuleFields({
     const keyOf = (p: FactoryTestReportParamRow, i: number) => p.testParameterId || `row-${i}`
     setSampleAiStep('Starting…')
     try {
-      const { results, model } = await suggestSampleRequirements({
+      const { results, model, sources, rejected } = await suggestSampleRequirements({
         isCodeId: isCodeId?.trim() ?? '',
         isLabel: isCodeLabel.trim() || isNumber,
         sample: {
@@ -330,8 +330,13 @@ export function FactoryTestReportModuleFields({
                 parameters: r.parameters.map((p, i) => {
                   const key = keyOf(p, i)
                   const requirement = byKey.get(key)?.trim() || p.specifiedRequirement
-                  const observedValue =
-                    replaceObserved || !p.observedValue.trim() ? dummyObservedValue(requirement, `${key}|${p.testName}`) : p.observedValue
+                  // A test this grade's row gives no value for gets no made-up result.
+                  const notSpecified = requirement === NOT_SPECIFIED_FOR_GRADE
+                  const observedValue = notSpecified
+                    ? '—'
+                    : replaceObserved || !p.observedValue.trim()
+                      ? dummyObservedValue(requirement, `${key}|${p.testName}`)
+                      : p.observedValue
                   return { ...p, specifiedRequirement: requirement, observedValue }
                 }),
               },
@@ -339,10 +344,20 @@ export function FactoryTestReportModuleFields({
       })
       toast.success(
         `${results.length} of ${params.length} Specified Requirements Updated, Dummy Observed Values Filled. Click Save to Keep the Change.`,
-        { description: model ? `AI Model: ${model}` : undefined },
+        {
+          duration: 12_000,
+          description: [
+            `Read: ${sources.join('; ')}`,
+            rejected.length ? `Not Changed (Number Not Found in the Standards): ${rejected.join('; ')}` : '',
+            model ? `AI Model: ${model}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        },
       )
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'AI Could Not Read the Requirements.')
+      // Long enough to read the provider's reason.
+      toast.error(err instanceof Error ? err.message : 'AI Could Not Read the Requirements.', { duration: 20_000 })
     } finally {
       setSampleAiStep(null)
     }

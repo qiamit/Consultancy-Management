@@ -29,7 +29,7 @@ const DialogTrigger = DialogPrimitive.Trigger
 
 const DialogClose = DialogPrimitive.Close
 
-type DialogLayer = 'default' | 'nested' | 'stacked' | 'top' | 'overlay' | 'above'
+export type DialogLayer = 'default' | 'nested' | 'stacked' | 'top' | 'overlay' | 'above'
 
 const dialogLayerZClass = (layer: DialogLayer) => {
   if (layer === 'nested') return 'z-[60]'

@@ -340,7 +340,10 @@ function allowedReturnUrl(value) {
 function allowedManakUrl(value) {
   const u = parseUrl(String(value || "").trim());
   if (!u || u.protocol !== "https:" || u.username || u.password) return "";
-  return MANAK_HOSTS.includes(u.hostname.toLowerCase()) ? u.toString() : "";
+  if (!MANAK_HOSTS.includes(u.hostname.toLowerCase())) return "";
+  // /FMCS/login is only the FMCS home page (no login form) — the FMCS sign-in form is /FMCS/eBISLogin.
+  if (/^\/FMCS\/login\/?$/i.test(u.pathname)) u.pathname = "/FMCS/eBISLogin";
+  return u.toString();
 }
 
 function getTab(tabId) {
@@ -947,12 +950,14 @@ async function findLoggedInManakTab() {
 }
 
 /** Import QR / login flows: only trust content-script confirmed sessions. */
-async function findConfirmedLoggedInManakTab() {
+/** portal: "fmcs" = only tabs on /FMCS/ pages, "domestic" = only tabs that are not; omitted = any. */
+async function findConfirmedLoggedInManakTab(portal) {
   const tabs = await queryManakTabs();
   for (const tab of tabs) {
     if (!tab.id) continue;
     const url = String(tab.url || tab.pendingUrl || "");
     if (isManakApplicantLoginUrl(url) || /ebislogin/i.test(url)) continue;
+    if (portal && /\/FMCS\//i.test(url) !== (portal === "fmcs")) continue;
     const session = await tabSession(tab.id);
     if (session && session.loggedIn) return { tab, session };
   }
@@ -1554,7 +1559,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             ...portal,
           }),
         );
-        const reused = await findConfirmedLoggedInManakTab();
+        // A signed-in tab on the other portal (domestic vs FMCS) cannot fill this application.
+        const reused = await findConfirmedLoggedInManakTab(/\/FMCS\//i.test(loginUrl) ? "fmcs" : "domestic");
         if (reused && reused.tab.id) {
           clearRememberedPortal();
           await chrome.storage.local.set({ qeManakNewAppEnabled: true });
