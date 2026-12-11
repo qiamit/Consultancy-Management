@@ -24,12 +24,14 @@ export function dummyObservedValue(requirement: string, seed = ''): string {
   const f = seeded(seed || text)
 
   // Nominal with an uneven tolerance: "14.20 mm +0.20 mm -0.00 mm", "25 +0.5/-0.2".
-  const u = text.match(new RegExp(`${NUM}\\s*[^\\d+±]{0,8}?\\+\\s*${NUM}\\s*[^\\d+]{0,6}?[-−–]\\s*${NUM}`))
+  const u = text.match(new RegExp(`${NUM}\\s*[^\\d+±]{0,16}?\\+\\s*${NUM}\\s*(%?)[^\\d+]{0,6}?[-−–]\\s*${NUM}\\s*(%?)`))
   if (u) {
     const nominal = Number(u[1])
-    const lo = nominal - Number(u[3])
-    const hi = nominal + Number(u[2])
-    if (hi > lo) return (lo + (hi - lo) * (0.3 + 0.4 * f)).toFixed(decimalsOf(u[1], u[2], u[3]))
+    // "3.39 kg/m + 5 % - 3 %": the tolerance is a share of the nominal value.
+    const percent = u[3] === '%' || u[5] === '%'
+    const lo = nominal - (percent ? (nominal * Number(u[4])) / 100 : Number(u[4]))
+    const hi = nominal + (percent ? (nominal * Number(u[2])) / 100 : Number(u[2]))
+    if (hi > lo) return (lo + (hi - lo) * (0.3 + 0.4 * f)).toFixed(percent ? decimalsOf(u[1]) : decimalsOf(u[1], u[2], u[4]))
   }
 
   // Nominal with a tolerance: "330 mm ± 5 %", "110 mm ± 3.00 mm".
