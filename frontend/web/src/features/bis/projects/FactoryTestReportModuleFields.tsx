@@ -356,7 +356,8 @@ export function FactoryTestReportModuleFields({
         },
       )
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'AI Could Not Read the Requirements.')
+      // Long enough to read the provider's reason.
+      toast.error(err instanceof Error ? err.message : 'AI Could Not Read the Requirements.', { duration: 20_000 })
     } finally {
       setSampleAiStep(null)
     }

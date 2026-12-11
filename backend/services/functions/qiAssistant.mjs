@@ -998,7 +998,8 @@ export function createQiAssistantHandler(deps) {
     const longGeminiTask = provider === 'google' && (isLongExtraction || body.page === 'bis/sample-conformity')
     const chatMaxTokens = reasonedCheck || longClaudeTask || longGeminiTask
       ? 32768
-      : isLongExtraction || agentMode || provider === 'google'
+      // Factory Test Report requirements: one JSON row for every test of the report.
+      : isLongExtraction || agentMode || provider === 'google' || body.page === 'bis/ftr-sample-requirements'
         ? 8192
         : Number.isFinite(maxTokens) ? Math.min(maxTokens, 8192) : 4096
     // Drawing a layout from a sketch wants faithful positions, not creative variety.
