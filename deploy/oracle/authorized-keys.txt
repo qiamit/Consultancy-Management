@@ -1,0 +1,3 @@
+# Public keys (one per line) that may log in to the Oracle server as "ubuntu". deploy.sh adds missing ones on a release.
+# Public halves only: never put a private key here.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAWvfI+4ET4w9fjdAj1kRPb2S2or5uG4Al3Np4VtTYvV standards-mac-2026-12-12
