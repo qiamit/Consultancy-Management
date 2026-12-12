@@ -52,6 +52,23 @@ if [ "${1:-}" != "--no-pull" ]; then
   git reset --quiet --hard origin/main
 fi
 echo "== Deploying $(git log -1 --format='%h %s')"
+
+# Extra logins for this server's "ubuntu" user: every public key line of deploy/oracle/authorized-keys.txt that is not
+# yet in ~/.ssh/authorized_keys is added (never removed here). The GitHub key can only run this script, so this is how
+# a new machine of the owner gets its login.
+if [ -f "$ORACLE/authorized-keys.txt" ]; then
+  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+  touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys"
+  while IFS= read -r KEYLINE; do
+    case "$KEYLINE" in
+      ssh-ed25519\ *|ssh-rsa\ *|ecdsa-sha2-*)
+        if ! grep -qxF "$KEYLINE" "$HOME/.ssh/authorized_keys"; then
+          printf '%s\n' "$KEYLINE" >> "$HOME/.ssh/authorized_keys"
+          echo "Login key added: ${KEYLINE##* }"
+        fi ;;
+    esac
+  done < "$ORACLE/authorized-keys.txt"
+fi
 # Caddy mounts this folder for the preview site; create it as this user before Docker would (as root).
 mkdir -p "$DATA_DIR/preview"
 # Docker creates a missing bind-mount folder as root (it did on the first release with the preview mount):
