@@ -1,5 +1,6 @@
 import { sendQiAssistantMessage } from '@/components/qi-assistant/qiAssistantApi'
 import { supabase } from '@/lib/supabaseClient'
+import { CHECKED_RULE, checkedBlock } from './askReuse'
 import type { IsLibraryFiles, LibraryFile } from './isLibraryFiles'
 
 /**
@@ -144,6 +145,8 @@ export async function askStandards(input: {
   useReferences: boolean
   /** Text of the files attached to this question (read in the browser), if any. */
   attached?: string
+  /** The staff's marked answers on similar questions (askReuse), if any. */
+  checked?: string
 }): Promise<AskAnswer> {
   const own: LibraryFile[] = [...input.files.standards, ...input.files.amendments, ...input.files.manuals]
   const refs = input.useReferences ? input.files.references.flatMap((r) => (r.file ? [r.file] : [])) : []
@@ -209,7 +212,8 @@ export async function askStandards(input: {
       `IS Code: ${input.isLabel}\n` +
       (notes ? `${notes}\n` : '') +
       `STANDARD PAGES (the only source you may use; each block names its file and page):\n\n${context}` +
-      attachedBlock(input.attached),
+      attachedBlock(input.attached) +
+      checkedBlock(input.checked),
     message:
       `${input.question}\n\n` +
       'Rules: Answer only from the STANDARD PAGES above. Cover every standard above that bears on the ' +
@@ -224,7 +228,8 @@ export async function askStandards(input: {
       `outside knowledge or guess. Write the whole answer in ${answerLanguage(input.question)}, even where the pages ` +
       'are in another language, in a plain professional tone (no greeting or slang such as "Bhai"); keep numbers, ' +
       'units and clause numbers exactly as in the standard.' +
-      (input.attached?.trim() ? ATTACHED_RULE : ''),
+      (input.attached?.trim() ? ATTACHED_RULE : '') +
+      (input.checked?.trim() ? CHECKED_RULE : ''),
     history: input.history.slice(-8),
   })
   return { answer: reply, sources, model: model ?? null }
@@ -242,7 +247,7 @@ const FOLLOW_UP = /^(and|or|also|what about|how about|aur|or for|and for|iska|is
  * Ask AI over the whole Standards Library: the Standards Engine's best passages for the question. A follow-up
  * without an IS number ("and for Fe 600?") is asked together with the question before it.
  */
-export async function askLibrary(input: { question: string; history: AskTurn[]; includeOld: boolean; attached?: string }): Promise<AskAnswer> {
+export async function askLibrary(input: { question: string; history: AskTurn[]; includeOld: boolean; attached?: string; checked?: string }): Promise<AskAnswer> {
   const question = input.question.trim()
   const earlier = input.history.filter((t) => t.role === 'user').map((t) => t.content.trim())
   const last = earlier[earlier.length - 1] ?? ''
@@ -276,7 +281,7 @@ export async function askLibrary(input: { question: string; history: AskTurn[]; 
     context:
       (found.weak ? `[SEARCH WARNING: ${found.note || 'The library may not have the answer to this question.'}]\n` : '') +
       (notes ? `${notes}\n` : '') +
-      `STANDARDS LIBRARY EXTRACTS (the only source you may use; each block names its file and page):\n\n${context}${attachedBlock(input.attached)}`,
+      `STANDARDS LIBRARY EXTRACTS (the only source you may use; each block names its file and page):\n\n${context}${attachedBlock(input.attached)}${checkedBlock(input.checked)}`,
     message:
       `${input.question}\n\n` +
       'Rules: Answer only from the STANDARDS LIBRARY EXTRACTS above. For every fact name the standard, the clause or ' +
@@ -297,7 +302,8 @@ export async function askLibrary(input: { question: string; history: AskTurn[]; 
       'in a plain professional tone (no greeting or slang such as "Bhai"); keep numbers, units and clause numbers ' +
       'exactly as written. Write symbols as plain characters (≥, ≤, ±, ×, °C), never LaTeX or $…$ math, which the ' +
       'app shows as raw code.' +
-      (input.attached?.trim() ? ATTACHED_RULE : ''),
+      (input.attached?.trim() ? ATTACHED_RULE : '') +
+      (input.checked?.trim() ? CHECKED_RULE : ''),
     history: input.history.slice(-8),
   })
   return { answer: reply, sources, model: model ?? null }

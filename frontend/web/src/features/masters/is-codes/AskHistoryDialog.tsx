@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Download, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AssistantMessage } from '@/components/qi-assistant/AssistantMessage'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { downloadCsv } from '@/features/bis/shared/downloadCsv'
 import { limsDarkBarGlowStyle, limsDialogClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
-import { listAsks, type AskRecord, type AskVerdict } from './askAiHistoryApi'
+import { listAllAsks, listAsks, type AskRecord, type AskVerdict } from './askAiHistoryApi'
 import { AskVerdictBar } from './AskVerdictBar'
 import { openLibraryFile } from './isLibraryFiles'
 
@@ -14,6 +15,33 @@ type Filter = AskVerdict | 'unmarked' | ''
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+const EXPORT_HEADERS = ['IS Code', 'Question', 'Answer', 'Mark', 'Correct Answer', 'Source Pages', 'Asked By', 'Asked At', 'Marked At', 'AI Model']
+
+/** A cell that a spreadsheet would run as a formula (an answer starting with "=" or "-") is kept as text. */
+const cell = (text: string) => (/^[=+\-@]/.test(text) ? `'${text}` : text)
+
+/** The chats as a CSV file: every question with its Sahi / Galat mark, for the Standards Engine's test list. */
+async function exportAsks(search: string, verdict: Filter): Promise<number> {
+  const rows = await listAllAsks({ search, verdict })
+  downloadCsv(
+    `ask-ai-history-${new Date().toISOString().slice(0, 10)}.csv`,
+    EXPORT_HEADERS,
+    rows.map((r) => ({
+      'IS Code': r.is_label || 'Whole Library',
+      Question: cell(r.question),
+      Answer: cell(r.answer),
+      Mark: r.verdict === 'right' ? 'Sahi' : r.verdict === 'wrong' ? 'Galat' : '',
+      'Correct Answer': cell(r.correction ?? ''),
+      'Source Pages': [...new Set(r.sources.map((s) => `${s.name} p${s.page}`))].join('; '),
+      'Asked By': r.asked_by_name,
+      'Asked At': when(r.asked_at),
+      'Marked At': r.verdict_at ? when(r.verdict_at) : '',
+      'AI Model': r.model ?? '',
+    })),
+  )
+  return rows.length
+}
 
 function HistoryRow({ record, onMark }: { record: AskRecord; onMark: (verdict: AskVerdict | null, correction: string | null) => void }) {
   const [open, setOpen] = useState(false)
@@ -75,6 +103,15 @@ function HistoryList() {
   const [more, setMore] = useState(false)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
+
+  const runExport = () => {
+    setExporting(true)
+    exportAsks(search, filter)
+      .then((n) => toast.success(`${n} Questions Exported.`))
+      .catch((e: unknown) => toast.error(e instanceof Error ? e.message : String(e)))
+      .finally(() => setExporting(false))
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -134,6 +171,15 @@ function HistoryList() {
           <option value="wrong">Galat</option>
           <option value="unmarked">Not Marked</option>
         </select>
+        <button
+          type="button"
+          className="inline-flex h-9 items-center gap-1 border border-stone-300 bg-white px-2 text-sm font-semibold text-stone-800 hover:bg-amber-50 disabled:opacity-50"
+          title="Download These Questions With Their Sahi / Galat Marks (CSV, Opens in Excel)"
+          disabled={exporting || !rows.length}
+          onClick={runExport}
+        >
+          {exporting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download size={14} aria-hidden />} Export
+        </button>
       </div>
       {error ? <p className="text-sm text-red-700">History Could Not Be Loaded: {error}</p> : null}
       <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto">

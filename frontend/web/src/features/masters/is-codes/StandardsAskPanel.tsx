@@ -8,9 +8,10 @@ import { splitQuote, withQuote } from '@/components/qi-assistant/chatQuote'
 import { MessageActions, ReplyQuoteBar, SelectionPopup, type ChatActionHandlers } from '@/components/qi-assistant/QiChatActions'
 import { AUTO_VOICE_LANG, useVoiceInput } from '@/features/bis/shared/useVoiceInput'
 import { cn } from '@/lib/utils'
-import { listAsks, saveAsk, type AskRecord, type AskScope, type AskVerdict } from './askAiHistoryApi'
+import { listAsks, listMarked, saveAsk, type AskRecord, type AskScope, type AskVerdict } from './askAiHistoryApi'
 import { AskVerdictBar } from './AskVerdictBar'
 import { readAskAttachments } from './askAttachments'
+import { findChecked, type Checked } from './askReuse'
 import type { AskAnswer, AskSource, AskTurn } from './isLibraryAsk'
 import { openLibraryFile } from './isLibraryFiles'
 import { useSpeech } from './useSpeech'
@@ -24,6 +25,8 @@ type ChatItem = AskTurn & {
   saved?: { id: string; verdict: AskVerdict | null; correction: string | null }
   /** Who asked and when, on a question from an earlier visit. */
   asked?: string
+  /** On a kept answer shown again in place of a new one: when it was marked Sahi. */
+  reused?: string
 }
 
 /** Earlier chats loaded at a time. */
@@ -133,6 +136,7 @@ function ChatRow({
   return (
     <div className={cn('flex flex-col', own ? 'ml-10 items-end' : 'mr-4 items-start')}>
       {item.asked ? <p className="mb-0.5 text-[10px] text-stone-500">{item.asked}</p> : null}
+      {item.reused ? <p className="mb-0.5 text-[11px] font-semibold text-emerald-800">{item.reused}</p> : null}
       <div className={cn('max-w-full border px-3 py-2 text-sm leading-relaxed', own ? 'border-amber-300 bg-amber-50' : 'w-full border-stone-300 bg-white')}>
         <div ref={bodyRef} data-chat-body className="break-words text-stone-900">
           {own ? (
@@ -192,8 +196,11 @@ export function StandardsAskPanel({
   note?: string
   /** Where this chat's questions are kept, and whose earlier chats it shows. */
   scope: AskScope
-  /** `attached`: the text of the files attached to this question (read in the browser), or ''. */
-  ask: (question: string, history: AskTurn[], flag: boolean, attached: string) => Promise<AskAnswer>
+  /**
+   * `attached`: the text of the files attached to this question (read in the browser), or ''. `checked`: the staff's
+   * marked answers on similar questions, or ''.
+   */
+  ask: (question: string, history: AskTurn[], flag: boolean, attached: string, checked: string) => Promise<AskAnswer>
 }) {
   const [items, setItems] = useState<ChatItem[]>([])
   // Earlier chats of this scope (newest first), shown above this visit's; the search box filters them.
@@ -272,7 +279,8 @@ export function StandardsAskPanel({
 
   const focusBox = () => requestAnimationFrame(() => textRef.current?.focus())
 
-  const ask = async (textOverride?: string, quoteOverride?: string | null): Promise<void> => {
+  /** `fresh`: Ask Again / Send Again, which always get a new answer from the AI. */
+  const ask = async (textOverride?: string, quoteOverride?: string | null, fresh = false): Promise<void> => {
     const q = (textOverride ?? question).trim()
     if (!q || busy) return
     if (typing.listening) typing.stop()
@@ -294,17 +302,39 @@ export function StandardsAskPanel({
         attached = await readAskAttachments(files, (step) => setBusy(step))
       }
       setBusy('Reading the Standards…')
-      const a = await askFn(asked, history, live.current.flag, attached)
-      answer = a.answer
-      const id = nextId.current++
-      setItems((list) => [...list, { id, role: 'assistant', content: a.answer, sources: a.sources, model: a.model }])
-      // Kept after it is shown: a failed save never takes the answer away.
-      saveAsk(scope, { question: asked, answer: a.answer, sources: a.sources, model: a.model, withFiles: files.length > 0 })
-        .then((rowId) => {
-          savedNow.current.add(rowId)
-          setItems((list) => list.map((x) => (x.id === id ? { ...x, saved: { id: rowId, verdict: null, correction: null } } : x)))
-        })
-        .catch((e: unknown) => toast.error(`This Answer Was Not Saved in History: ${e instanceof Error ? e.message : String(e)}`))
+      // What the staff marked before; a failure here never stops the question.
+      const checked: Checked = await listMarked(scope)
+        .then((rows) => findChecked(q, rows, (r) => (scope.kind === 'code' ? r.is_code_id === scope.isCodeId : !r.is_code_id && !r.is_label)))
+        .catch(() => ({ reuse: null, notes: '' }))
+      const kept = !fresh && !quote && !files.length ? checked.reuse : null
+      if (kept) {
+        answer = kept.answer
+        const on = kept.verdict_at ? ` on ${new Date(kept.verdict_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''
+        setItems((list) => [
+          ...list,
+          {
+            id: nextId.current++,
+            role: 'assistant',
+            content: kept.answer,
+            sources: kept.sources,
+            model: kept.model,
+            saved: { id: kept.id, verdict: kept.verdict, correction: kept.correction },
+            reused: `Earlier Answer, Marked Sahi${on} · Use Ask Again for a New Answer`,
+          },
+        ])
+      } else {
+        const a = await askFn(asked, history, live.current.flag, attached, checked.notes)
+        answer = a.answer
+        const id = nextId.current++
+        setItems((list) => [...list, { id, role: 'assistant', content: a.answer, sources: a.sources, model: a.model }])
+        // Kept after it is shown: a failed save never takes the answer away.
+        saveAsk(scope, { question: asked, answer: a.answer, sources: a.sources, model: a.model, withFiles: files.length > 0 })
+          .then((rowId) => {
+            savedNow.current.add(rowId)
+            setItems((list) => list.map((x) => (x.id === id ? { ...x, saved: { id: rowId, verdict: null, correction: null } } : x)))
+          })
+          .catch((e: unknown) => toast.error(`This Answer Was Not Saved in History: ${e instanceof Error ? e.message : String(e)}`))
+      }
     } catch (e) {
       answer = e instanceof Error ? e.message : String(e)
       setItems((list) => [...list, { id: nextId.current++, role: 'assistant', content: answer }])
@@ -373,13 +403,13 @@ export function StandardsAskPanel({
           setQuestion(text)
           focusBox()
         },
-        onSendAgain: () => void ask(text, quote),
+        onSendAgain: () => void ask(text, quote, true),
       }
     }
     const before = shown.slice(0, index).reverse().find((x) => x.role === 'user')
     if (!before) return shared
     const { quote, text } = splitQuote(before.content)
-    return { ...shared, onAskAgain: () => void ask(text, quote) }
+    return { ...shared, onAskAgain: () => void ask(text, quote, true) }
   }
 
   // While searching, only the matching chats are shown.
