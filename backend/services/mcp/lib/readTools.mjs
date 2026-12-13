@@ -196,6 +196,34 @@ async function embedQuery(text) {
   }
 }
 
+/** Ask the Standards Engine (its own service beside the app). null when it is not set up, slow or failing: the
+ *  caller then answers from the app's own search, so the tool never breaks because of the engine. */
+async function engineCall(path, body, timeoutMs) {
+  if (!config.engineUrl || !config.engineKey) return null
+  try {
+    const r = await fetch(`${config.engineUrl}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': config.engineKey },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    const data = await r.json().catch(() => null)
+    return r.ok && data && typeof data === 'object' ? data : null
+  } catch {
+    return null
+  }
+}
+
+/** The engine knows no users: it is asked only for a user who can read the app's Standards Library (row-level security). */
+async function canReadLibrary(ctx) {
+  try {
+    const { data } = await userRest(ctx.jwt, '/standard_docs?select=id&limit=1')
+    return Array.isArray(data) && data.length > 0
+  } catch {
+    return false
+  }
+}
+
 export const READ_TOOLS = [
   {
     name: 'list_app_tables',
@@ -310,6 +338,37 @@ export const READ_TOOLS = [
       const data = meaning
         ? await userRpc(ctx.jwt, 'search_library_hybrid', { ...common, p_embedding: meaning.vector, p_model: meaning.model })
         : await userRpc(ctx.jwt, 'search_library_chunks', common)
+      // The Standards Engine answers when it is set up and quick enough; the search above stays as the access check
+      // (it runs as the user) and as the answer when the engine is not there.
+      if (await canReadLibrary(ctx)) {
+        const named = (folders ?? []).filter((f) => !query.toLowerCase().includes(String(f).toLowerCase()))
+        const found = await engineCall(
+          '/v1/search',
+          { query: [...named, query].join(' ').slice(0, 1000), limit: Math.min(limit ?? 10, 30), per_doc: per_doc ?? 3, include_old: Boolean(include_old) },
+          40_000,
+        )
+        if (found && Array.isArray(found.results) && found.results.length) {
+          return asResult({
+            search: 'standards engine',
+            folders: list,
+            ...(found.weak ? { not_found_warning: found.note || 'The library may not have this: say so, do not answer from memory.' } : {}),
+            ...(Array.isArray(found.qco) && found.qco.length ? { qco: found.qco } : {}),
+            passages: found.results.map((r) => ({
+              folder: r.folder,
+              relpath: r.file,
+              standard: r.standard,
+              title: r.title || undefined,
+              document: r.kind,
+              edition: r.status ?? 'Current',
+              page: r.page,
+              page_to: r.page_to !== r.page ? r.page_to : undefined,
+              heading: r.clause || undefined,
+              scanned: r.ocr || undefined,
+              text: String(r.text ?? '').slice(0, 6000),
+            })),
+          })
+        }
+      }
       const passages = (Array.isArray(data) ? data : []).map((c) => ({
         folder: c.folder,
         relpath: c.relpath,
@@ -381,7 +440,15 @@ export const READ_TOOLS = [
     run: async ({ relpath, page }, ctx) => {
       const { data: docs } = await userRest(ctx.jwt, `/standard_docs?relpath=eq.${enc(relpath)}&select=id,folder,relpath,kind,pages`)
       const doc = Array.isArray(docs) ? docs[0] : null
-      if (!doc) return asResult({ error: 'No such document in the Standards Library.' })
+      if (!doc) {
+        // A file the engine has and the app's own index does not have yet (search_library gave its relpath).
+        const got = (await canReadLibrary(ctx))
+          ? await engineCall('/v1/pages', { file: relpath, first_page: page, last_page: page }, 20_000)
+          : null
+        const first = Array.isArray(got?.pages) ? got.pages[0] : null
+        if (first) return asResult({ relpath, page, text: first.text ?? null })
+        return asResult({ error: 'No such document in the Standards Library.' })
+      }
       const { data } = await userRest(ctx.jwt, `/standard_pages?doc_id=eq.${enc(doc.id)}&page=eq.${page}&select=page,text`)
       return asResult({ ...doc, page, text: Array.isArray(data) && data[0] ? data[0].text : null })
     },
