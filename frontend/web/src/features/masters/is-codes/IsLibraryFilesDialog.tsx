@@ -133,9 +133,10 @@ function AddReferenceDialog({
   )
 }
 
-function IsAskPanel({ isLabel, files, selectedCount }: { isLabel: string; files: IsLibraryFiles; selectedCount: number }) {
+function IsAskPanel({ isCodeId, isLabel, files, selectedCount }: { isCodeId: string; isLabel: string; files: IsLibraryFiles; selectedCount: number }) {
   return (
     <StandardsAskPanel
+      scope={{ kind: 'code', isCodeId, isLabel }}
       intro={`Ask Anything About ${isLabel || 'This Standard'}: Requirements, Tests, Tables, Marking, Sampling … The Answer Covers the Standard, Its Amendments, Product Manual and Reference Standards in the Standards Library, With Clause and Page.`}
       placeholder="Ask About This Standard…"
       note={selectedCount ? `Reading Only the ${selectedCount} Selected Files.` : undefined}
@@ -276,7 +277,7 @@ export function IsLibraryFilesDialog({
             </p>
           ) : null}
           {mode === 'ask' && !loading && !error && !nothing ? (
-            <IsAskPanel key={isCodeId ?? ''} isLabel={title} files={askFiles} selectedCount={selected.size} />
+            <IsAskPanel key={isCodeId ?? ''} isCodeId={isCodeId ?? ''} isLabel={title} files={askFiles} selectedCount={selected.size} />
           ) : null}
           {mode === 'files' && !loading && !error && !nothing ? (
             <>
