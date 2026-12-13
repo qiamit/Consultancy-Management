@@ -90,27 +90,64 @@ export function createStandardsFiles({ root, secret, requireActiveUser, userRest
       .pipe(res)
   }
 
-  /** POST /standards/embed {text}: the question's embedding for the meaning search (signed-in users only). */
-  async function handleEmbed(req, res) {
+  /** Ask the Standards Engine (docs/standards-engine.md); null when it is not set up, slow or failing. */
+  async function engine(pathname, payload, timeoutMs = 60_000) {
+    const url = String(process.env.STANDARDS_ENGINE_URL || '').trim().replace(/\/$/, '')
+    const apiKey = String(process.env.STANDARDS_ENGINE_KEY || '')
+    if (!url || !apiKey) return null
+    try {
+      const r = await fetch(`${url}${pathname}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      const data = await r.json().catch(() => null)
+      return r.ok && data && typeof data === 'object' ? data : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * POST /standards/search {query, limit?, per_doc?, include_old?}: the Standards Library search of the app (Ask AI),
+   * answered by the Standards Engine. Staff only: the caller must be able to read standard_docs (their own RLS).
+   */
+  async function handleSearch(req, res) {
     await requireActiveUser(req)
     const body = await readBody(req, 16 * 1024)
-    const text = String(body?.text ?? '').trim().slice(0, 2000)
-    if (!text) return corsJson(res, 400, { error: 'Text Required' })
-    const url = process.env.STANDARDS_EMBED_URL || 'http://standards-embed:8000'
-    let r
-    try {
-      r = await fetch(`${url}/embed`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ texts: [text] }),
-        signal: AbortSignal.timeout(15_000),
-      })
-    } catch {
-      return corsJson(res, 503, { error: 'Meaning Search Is Not Available Right Now.' })
-    }
-    const data = await r.json().catch(() => ({}))
-    if (!r.ok || !Array.isArray(data?.vectors?.[0])) return corsJson(res, 503, { error: 'Meaning Search Is Not Available Right Now.' })
-    return corsJson(res, 200, { model: data.model, vector: data.vectors[0] })
+    const query = String(body?.query ?? '').trim().slice(0, 1000)
+    if (query.length < 2) return corsJson(res, 400, { error: 'Question Required' })
+    const userRest = userRestFor(callerJwt(req))
+    const { data } = await userRest('/standard_docs?select=id&limit=1')
+    if (!Array.isArray(data) || !data.length) return corsJson(res, 403, { error: 'No Access to the Standards Library.' })
+    const found = await engine('/v1/search', {
+      query,
+      limit: Math.min(20, Math.max(1, Math.round(Number(body?.limit) || 10))),
+      per_doc: Math.min(10, Math.max(1, Math.round(Number(body?.per_doc) || 3))),
+      include_old: body?.include_old === true,
+    })
+    if (!found || !Array.isArray(found.results)) return corsJson(res, 503, { error: 'Standards Library Search Is Not Answering Right Now. Try Again in a Minute.' })
+    return corsJson(res, 200, {
+      weak: found.weak === true,
+      note: String(found.note || ''),
+      qco: Array.isArray(found.qco) ? found.qco : [],
+      results: found.results.map((r) => ({
+        relpath: r.file,
+        folder: r.folder,
+        standard: r.standard,
+        title: r.title || '',
+        kind: r.kind,
+        status: r.status || 'Current',
+        part: r.part || null,
+        section: r.section || null,
+        year: r.year ?? null,
+        page: r.page,
+        clause: r.clause || '',
+        scanned: r.ocr === true,
+        text: String(r.text ?? '').slice(0, 9000),
+      })),
+    })
   }
 
   /**
@@ -121,5 +158,5 @@ export function createStandardsFiles({ root, secret, requireActiveUser, userRest
     return secret && fullPath(relpath) ? makeToken(relpath, ttlMs) : null
   }
 
-  return { handleLink, handleFile, handleEmbed, apiLinkToken }
+  return { handleLink, handleFile, handleSearch, engine, apiLinkToken }
 }

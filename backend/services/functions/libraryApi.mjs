@@ -122,7 +122,7 @@ export function groupStandardDocs(rows, edition) {
   return { standards, amendments, manuals, older }
 }
 
-export function createLibraryApi({ rest, readBody, json, standardsFiles, publicFunctionsUrl, embedUrl }) {
+export function createLibraryApi({ rest, readBody, json, standardsFiles, publicFunctionsUrl }) {
   const calls = new Map()
   let otherFolders = { at: 0, list: [] }
 
@@ -143,15 +143,6 @@ export function createLibraryApi({ rest, readBody, json, standardsFiles, publicF
   async function resolve(name) {
     const quick = resolveLibraryName(name)
     return quick ?? resolveLibraryName(name, await nonIsFolders())
-  }
-
-  /** Part, Sec and edition year of each document (search rows carry only the relpath). */
-  async function docFacts(relpaths) {
-    const list = [...new Set(relpaths)].slice(0, 200)
-    if (!list.length) return new Map()
-    const inList = list.map((r) => `"${String(r).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(',')
-    const rows = await rest(`/standard_docs?relpath=in.(${encodeURIComponent(inList)})&select=relpath,part,section,edition_year`)
-    return new Map((Array.isArray(rows) ? rows : []).map((d) => [d.relpath, d]))
   }
 
   function overLimit(keyId) {
@@ -198,22 +189,6 @@ export function createLibraryApi({ rest, readBody, json, standardsFiles, publicF
     }
   }
 
-  async function embed(text) {
-    try {
-      const r = await fetch(`${embedUrl}/embed`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ texts: [text] }),
-        signal: AbortSignal.timeout(15_000),
-      })
-      const data = await r.json().catch(() => ({}))
-      if (!r.ok || !Array.isArray(data?.vectors?.[0]) || !data.model) return null
-      return { vector: `[${data.vectors[0].join(',')}]`, model: String(data.model) }
-    } catch {
-      return null
-    }
-  }
-
   async function handleSearch(req, res) {
     const key = await checkKey(req)
     const body = (await readBody(req, 32 * 1024)) || {}
@@ -227,57 +202,44 @@ export function createLibraryApi({ rest, readBody, json, standardsFiles, publicF
       json(res, 200, { query, folders: [], not_found: notFound, count: 0, results: [], note: 'None of these standards is in the Standards Library.' })
       return
     }
-    const folders = [...new Set(picks.map((p) => p.folder))]
-    // A folder asked with a Part ("IS 3025 Part 11") keeps only that Part's documents; asked without one, all of them.
-    const wholeFolder = new Set(picks.filter((p) => !p.part).map((p) => p.folder))
-    const partsAsked = picks.filter((p) => p.part && !wholeFolder.has(p.folder))
-    const limit = Math.min(40, Math.max(1, Math.round(Number(body.limit) || 20)))
-    const perDoc = Math.min(10, Math.max(1, Math.round(Number(body.per_doc) || (folders.length ? 6 : 3))))
-    const common = {
-      p_query: query,
-      p_limit: partsAsked.length ? Math.min(150, limit * 4) : limit,
-      p_per_doc: perDoc,
-      p_current_only: body.include_old !== true,
-      ...(folders.length ? { p_folders: folders } : {}),
-    }
-    const meaning = await embed(query)
-    const rows = meaning
-      ? await rest('/rpc/search_library_hybrid', { method: 'POST', body: JSON.stringify({ ...common, p_embedding: meaning.vector, p_model: meaning.model }) })
-      : await rest('/rpc/search_library_chunks', { method: 'POST', body: JSON.stringify(common) })
-    const list = Array.isArray(rows) ? rows : []
-    const facts = await docFacts(list.map((c) => c.relpath)).catch(() => new Map())
-    const keep = (c) => {
-      if (!partsAsked.length || wholeFolder.has(c.folder)) return true
-      const d = facts.get(c.relpath) ?? {}
-      return partsAsked.some((p) => p.folder === c.folder && String(d.part ?? '') === p.part && (!p.section || String(d.section ?? '') === p.section))
-    }
-    const results = list
-      .filter(keep)
-      .slice(0, limit)
-      .map((c) => {
-        const d = facts.get(c.relpath) ?? {}
-        return {
-          is: c.folder,
-          document: String(c.relpath).split('/').pop(),
-          relpath: c.relpath,
-          document_kind: c.doc_kind,
-          part: d.part || null,
-          section: d.section || null,
-          edition_year: d.edition_year ?? null,
-          edition_status: c.version_status ?? 'Current',
-          passage_kind: c.kind,
-          page: c.page,
-          heading: c.heading || null,
-          text: String(c.text ?? ''),
-          pdf: links(c.relpath, c.page),
-        }
-      })
+    // The Standards Engine is the one library search (owner's decision, 13 Dec 2026). The standards asked for go in
+    // front of the question: the engine then stays within them (and within the Part, when one is named).
+    const names = picks.map((p) => `${p.folder}${p.part ? ` Part ${p.part}` : ''}${p.section ? ` Sec ${p.section}` : ''}`)
+    const limit = Math.min(30, Math.max(1, Math.round(Number(body.limit) || 10)))
+    const perDoc = Math.min(10, Math.max(1, Math.round(Number(body.per_doc) || (names.length ? 6 : 3))))
+    const lower = query.toLowerCase()
+    const found = await standardsFiles.engine('/v1/search', {
+      query: [...names.filter((n) => !lower.includes(n.toLowerCase())), query].join(' ').slice(0, 1000),
+      limit,
+      per_doc: perDoc,
+      include_old: body.include_old === true,
+    })
+    if (!found || !Array.isArray(found.results)) throw fail(503, 'The Standards Library search is not answering just now. Try again in a minute.')
+    const results = found.results.map((r) => ({
+      is: r.folder,
+      standard: r.standard,
+      title: r.title || null,
+      document: String(r.file).split('/').pop(),
+      relpath: r.file,
+      document_kind: r.kind,
+      part: r.part || null,
+      section: r.section || null,
+      edition_year: r.year ?? null,
+      edition_status: r.status ?? 'Current',
+      passage_kind: r.ocr ? 'scanned page' : 'passage',
+      page: r.page,
+      heading: r.clause || null,
+      text: String(r.text ?? ''),
+      pdf: links(r.file, r.page),
+    }))
     console.log(`[library-api] search by key ${key.name}: ${results.length} passages`)
     json(res, 200, {
       query,
-      folders: picks.map((p) => `${p.folder}${p.part ? ` Part ${p.part}` : ''}${p.section ? ` Sec ${p.section}` : ''}`),
+      folders: names,
       ...(notFound.length ? { not_found: notFound } : {}),
-      search: meaning ? 'words + meaning' : 'words only',
+      search: 'standards engine',
+      ...(found.weak ? { not_found_warning: String(found.note || 'The library may not have this.') } : {}),
+      ...(Array.isArray(found.qco) && found.qco.length ? { qco: found.qco } : {}),
       count: results.length,
       results,
     })

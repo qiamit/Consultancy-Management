@@ -1417,7 +1417,6 @@ const libraryApi = createLibraryApi({
   json,
   standardsFiles,
   publicFunctionsUrl: AUTH_PUBLIC_URL.replace(/\/auth\/v1$/, '/functions/v1'),
-  embedUrl: (process.env.STANDARDS_EMBED_URL || 'http://standards-embed:8000').replace(/\/$/, ''),
 })
 
 const routes = {
@@ -1427,7 +1426,7 @@ const routes = {
   'POST /library/file-link': libraryApi.handleFileLink,
   'POST /standards/file-link': standardsFiles.handleLink,
   'GET /standards/file': standardsFiles.handleFile,
-  'POST /standards/embed': standardsFiles.handleEmbed,
+  'POST /standards/search': standardsFiles.handleSearch,
   'GET /health': async (_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' })
     res.end('ok')

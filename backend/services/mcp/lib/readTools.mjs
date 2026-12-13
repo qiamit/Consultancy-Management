@@ -179,25 +179,8 @@ async function libraryFolder(ctx, name) {
   return resolveLibraryName(name, otherFolders.list)?.folder ?? String(name).trim()
 }
 
-/** The query's embedding from the standards-embed service; null when it is not there (word search only then). */
-async function embedQuery(text) {
-  try {
-    const r = await fetch(`${config.embedUrl}/embed`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ texts: [String(text).slice(0, 2000)] }),
-      signal: AbortSignal.timeout(15_000),
-    })
-    const data = await r.json().catch(() => ({}))
-    if (!r.ok || !Array.isArray(data?.vectors?.[0]) || !data.model) return null
-    return { vector: `[${data.vectors[0].join(',')}]`, model: String(data.model) }
-  } catch {
-    return null
-  }
-}
 
-/** Ask the Standards Engine (its own service beside the app). null when it is not set up, slow or failing: the
- *  caller then answers from the app's own search, so the tool never breaks because of the engine. */
+/** Ask the Standards Engine (its own service beside the app). null when it is not set up, slow or failing. */
 async function engineCall(path, body, timeoutMs) {
   if (!config.engineUrl || !config.engineKey) return null
   try {
@@ -309,7 +292,7 @@ export const READ_TOOLS = [
   {
     name: 'search_library',
     path: '/settings/standards-library',
-    title: 'Search the Standards Library (words + meaning)',
+    title: 'Search the Standards Library',
     description:
       'The search behind the app\'s Ask AI: best-matching passages (clauses, table rows, page text) of the whole ' +
       'Standards Library, found by words and by meaning together. Put the IS numbers the question names in "folders" ' +
@@ -326,60 +309,37 @@ export const READ_TOOLS = [
       per_doc: z.number().int().min(1).max(10).optional().describe('At most this many per document (default 6 with folders, 3 without)'),
     },
     run: async ({ query, folders, include_old, limit, per_doc }, ctx) => {
-      const list = [...new Set((await Promise.all((folders ?? []).map((f) => libraryFolder(ctx, f)))).filter(Boolean))]
-      const common = {
-        p_query: query,
-        p_limit: limit ?? 20,
-        p_per_doc: per_doc ?? (list.length ? 6 : 3),
-        p_current_only: !include_old,
-        ...(list.length ? { p_folders: list } : {}),
+      // The Standards Engine is the only library search (owner's decision, 13 Dec 2026): the app's old search is not
+      // asked any more, also not when the engine is down. The engine knows no users, so access is checked here first.
+      if (!(await canReadLibrary(ctx))) return asResult({ error: 'You do not have access to the Standards Library.' })
+      const named = (folders ?? []).filter((f) => !query.toLowerCase().includes(String(f).toLowerCase()))
+      const found = await engineCall(
+        '/v1/search',
+        { query: [...named, query].join(' ').slice(0, 1000), limit: Math.min(limit ?? 10, 30), per_doc: per_doc ?? 3, include_old: Boolean(include_old) },
+        60_000,
+      )
+      if (!found || !Array.isArray(found.results)) {
+        return asResult({ error: 'The Standards Library search is not answering just now. Try again in a minute; do not answer from memory.' })
       }
-      const meaning = await embedQuery(query)
-      const data = meaning
-        ? await userRpc(ctx.jwt, 'search_library_hybrid', { ...common, p_embedding: meaning.vector, p_model: meaning.model })
-        : await userRpc(ctx.jwt, 'search_library_chunks', common)
-      // The Standards Engine answers when it is set up and quick enough; the search above stays as the access check
-      // (it runs as the user) and as the answer when the engine is not there.
-      if (await canReadLibrary(ctx)) {
-        const named = (folders ?? []).filter((f) => !query.toLowerCase().includes(String(f).toLowerCase()))
-        const found = await engineCall(
-          '/v1/search',
-          { query: [...named, query].join(' ').slice(0, 1000), limit: Math.min(limit ?? 10, 30), per_doc: per_doc ?? 3, include_old: Boolean(include_old) },
-          40_000,
-        )
-        if (found && Array.isArray(found.results) && found.results.length) {
-          return asResult({
-            search: 'standards engine',
-            folders: list,
-            ...(found.weak ? { not_found_warning: found.note || 'The library may not have this: say so, do not answer from memory.' } : {}),
-            ...(Array.isArray(found.qco) && found.qco.length ? { qco: found.qco } : {}),
-            passages: found.results.map((r) => ({
-              folder: r.folder,
-              relpath: r.file,
-              standard: r.standard,
-              title: r.title || undefined,
-              document: r.kind,
-              edition: r.status ?? 'Current',
-              page: r.page,
-              page_to: r.page_to !== r.page ? r.page_to : undefined,
-              heading: r.clause || undefined,
-              scanned: r.ocr || undefined,
-              text: String(r.text ?? '').slice(0, 6000),
-            })),
-          })
-        }
-      }
-      const passages = (Array.isArray(data) ? data : []).map((c) => ({
-        folder: c.folder,
-        relpath: c.relpath,
-        document: c.doc_kind,
-        edition: c.version_status ?? 'Current',
-        kind: c.kind,
-        page: c.page,
-        heading: c.heading || undefined,
-        text: String(c.text ?? '').slice(0, 4000),
-      }))
-      return asResult({ search: meaning ? 'words + meaning' : 'words only', folders: list, passages })
+      return asResult({
+        search: 'standards engine',
+        folders: named,
+        ...(found.weak ? { not_found_warning: found.note || 'The library may not have this: say so, do not answer from memory.' } : {}),
+        ...(Array.isArray(found.qco) && found.qco.length ? { qco: found.qco } : {}),
+        passages: found.results.map((r) => ({
+          folder: r.folder,
+          relpath: r.file,
+          standard: r.standard,
+          title: r.title || undefined,
+          document: r.kind,
+          edition: r.status ?? 'Current',
+          page: r.page,
+          page_to: r.page_to !== r.page ? r.page_to : undefined,
+          heading: r.clause || undefined,
+          scanned: r.ocr || undefined,
+          text: String(r.text ?? '').slice(0, 6000),
+        })),
+      })
     },
   },
   {

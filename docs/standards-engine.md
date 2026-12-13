@@ -1,15 +1,24 @@
-# Standards Engine and the Claude connector (13 Dec 2026)
+# Standards Engine: the one Standards Library search (13 Dec 2026)
 
-The Standards Engine is the owner's one library search (built and tested on the Mac, `All Standards Databse/Vector DB (Local)`).
+The Standards Engine is the owner's library search (built and tested on the Mac, `All Standards Databse/Vector DB (Local)`).
 On this server it runs as its own Docker project in `/opt/qe/standards-engine` (own Postgres, own index; nothing of the app's
 database is used) and is joined to the app's compose network under the name `standards-engine`.
 
-- `search_library` of the Claude connector (backend/services/mcp) asks the engine when `STANDARDS_ENGINE_URL` and
-  `STANDARDS_ENGINE_KEY` are set in `deploy/oracle/.env`. The app's own search still runs first, as the user, so access
-  stays as it was; its result is the answer when the engine is not set up, fails or takes more than 40 seconds.
-- `get_standard_page` reads a page from the engine for a file the app's own index does not have yet.
-- Ask AI in the app, the Library API and the LIMS still use the app's own search (`search_library_hybrid`).
-- To switch the engine off: empty the two values in `.env`, then `docker compose ... up -d mcp`.
+Owner's decision, 13 Dec 2026: every library search of the app goes to the engine, and the app's old search (chunks,
+embeddings, `search_library_hybrid`, the `standards-embed` service) is removed. There is no second search behind it: when
+the engine does not answer, the search says so.
 
-Measured on 13 Dec 2026 (322 test questions, 8 passages): app's own search 45.0 % of answers in the first three passages,
-engine 86.6 %. The engine needs 6 to 11 seconds a question on this server (2 cores).
+| Where | How it asks the engine |
+|---|---|
+| Ask AI in the app (IS Files' Ask, Ask over the whole library) | `POST /functions/v1/standards/search` (signed-in staff; the caller must be able to read `standard_docs`) |
+| Library API for the owner's other apps (`POST /library/search`, API key) | functions service, same engine call |
+| Claude connector (`search_library`, and `get_standard_page` for a file the app's index does not have) | mcp service |
+
+Settings: `STANDARDS_ENGINE_URL` (`http://standards-engine:8770`) and `STANDARDS_ENGINE_KEY` in `deploy/oracle/.env`, read by
+the `functions` and `mcp` services. The key is made on the server with `python engine.py newkey <name>`.
+
+Still the app's own tables: `standard_docs` and `standard_pages` (the file list, the PDFs opened from the app, the page text
+that IS Files, Required Tests and the sample tables read) and the page word search `search_standard_pages`.
+
+Measured on 13 Dec 2026 (322 test questions, 8 passages): the old search had the answer in the first three passages for
+45.0 %, the engine for 86.6 %. The engine needs 6 to 11 seconds a question on this server (2 cores).
