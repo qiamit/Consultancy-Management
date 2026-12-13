@@ -174,7 +174,9 @@ services:
       CUSTOMER_PORTAL_INVITES: ${CUSTOMER_PORTAL_INVITES:-0}
       # Standards Library PDFs opened from the app (IS Files): the synced folder, read-only.
       STANDARDS_LIBRARY_DIR: /library
-      STANDARDS_EMBED_URL: http://standards-embed:8000
+      # The Standards Engine answers the library search (Ask AI, Library API): docs/standards-engine.md.
+      STANDARDS_ENGINE_URL: ${STANDARDS_ENGINE_URL:-}
+      STANDARDS_ENGINE_KEY: ${STANDARDS_ENGINE_KEY:-}
     volumes:
       - ${STANDARDS_DIR:-/opt/qe/standards/library}:/library:ro
 
@@ -193,7 +195,6 @@ services:
       MCP_WRITE_ENABLED: "true"
       MCP_TOKEN_KEY: ${MCP_TOKEN_KEY:-}
       # Standards Engine (own project in /opt/qe/standards-engine, joined to this network as "standards-engine").
-      # Both empty = search_library uses the app's own search, as before.
       STANDARDS_ENGINE_URL: ${STANDARDS_ENGINE_URL:-}
       STANDARDS_ENGINE_KEY: ${STANDARDS_ENGINE_KEY:-}
       MCP_PUBLIC_URL: https://${MCP_DOMAIN}
@@ -226,18 +227,6 @@ services:
       # The only URLs a rendered page may load (besides data: / blob:): stored files on the API.
       PDF_ALLOWED_URL_PREFIXES: https://${API_DOMAIN}/storage/v1/object/
     shm_size: 1gb
-
-  # Turns a question into its embedding for the Standards Library meaning search (same local model as the indexer's
-  # chunk embeddings). Internal only: the functions service calls it.
-  standards-embed:
-    <<: *service
-    build: ../standards-library
-    entrypoint: ["python3", "-u", "/app/embed_server.py"]
-    cpus: 0.5
-    mem_limit: 700m
-    environment:
-      PORT: 8000
-      EMBED_THREADS: 1
 
   # Standards Library indexer (deploy/standards-library): not a running service, started on demand by
   # standards-sync.sh after the Mac's "Oracle Database" folder is copied to ${STANDARDS_DIR}:

@@ -14,10 +14,7 @@ export const config = {
   authUrl: url(process.env.AUTH_URL, 'http://auth.railway.internal:9999'),
   restUrl: url(process.env.REST_URL, 'http://rest.railway.internal:3000'),
   storageUrl: url(process.env.STORAGE_URL, 'http://storage.railway.internal:5000'),
-  /** Standards Library embedding service (same compose network), for search_library's meaning search. */
-  embedUrl: url(process.env.STANDARDS_EMBED_URL, 'http://standards-embed:8000'),
-  /** Standards Engine (the one library search, deploy note in docs/standards-engine.md). Empty = not used: the
-   *  app's own search answers. The key is sent as X-API-Key. */
+  /** Standards Engine (the one library search, deploy note in docs/standards-engine.md). The key is sent as X-API-Key. */
   engineUrl: url(process.env.STANDARDS_ENGINE_URL, ''),
   engineKey: String(process.env.STANDARDS_ENGINE_KEY || ''),
   serviceRoleKey: String(process.env.SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || ''),

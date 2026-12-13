@@ -69,7 +69,7 @@ if [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
 fi
 
 # 4) Containers
-expected="db auth rest storage functions mcp pdf standards-embed caddy"
+expected="db auth rest storage functions mcp pdf caddy"
 running=$(compose ps --status running --services 2>/dev/null || true)
 for s in $expected; do
   grep -qx "$s" <<<"$running" || note "Container not running: $s"
