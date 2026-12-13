@@ -896,9 +896,7 @@ export function IsCodeRequiredTestsDialog({
               type="button"
               variant="outline"
               className={cn(limsOutlineBtnClass, 'gap-1.5')}
-              // Only an admin unlocks a locked list (owner, 13 Dec 2026); the database refuses it too.
-              disabled={readOnly || loading || busy !== null || (locked && !isAdmin)}
-              title={locked && !isAdmin ? 'Only an Admin Can Unlock a Locked List' : undefined}
+              disabled={readOnly || loading || busy !== null}
               onClick={() => void toggleLock()}
             >
               {locked ? <Unlock size={14} aria-hidden /> : <Lock size={14} aria-hidden />}
