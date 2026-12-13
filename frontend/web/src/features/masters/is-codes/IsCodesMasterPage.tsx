@@ -1820,7 +1820,6 @@ export default function IsCodesMasterPage() {
           onViewFiles={(row) => setLibraryFor(row)}
           onRequiredTests={(row) => setRequiredTestsFor(row)}
           revisedIds={revisedIds}
-          onAssistantDataChanged={() => void loadIsCodes()}
           idsWithFiles={idsWithFiles}
           sortKey={sortKey}
           sortDir={sortDir}
