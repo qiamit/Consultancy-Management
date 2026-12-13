@@ -141,7 +141,7 @@ function IsAskPanel({ isCodeId, isLabel, files, selectedCount }: { isCodeId: str
       placeholder="Ask About This Standard…"
       note={selectedCount ? `Reading Only the ${selectedCount} Selected Files.` : undefined}
       // Always every Standard and Reference Standard (owner, 1 Dec 2026), or only the ticked files.
-      ask={(question, history, _flag, attached) => askStandards({ isLabel, files, question, history, useReferences: true, attached })}
+      ask={(question, history, _flag, attached, checked) => askStandards({ isLabel, files, question, history, useReferences: true, attached, checked })}
     />
   )
 }
