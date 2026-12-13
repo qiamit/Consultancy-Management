@@ -11,6 +11,7 @@ the engine does not answer, the search says so.
 | Where | How it asks the engine |
 |---|---|
 | Ask AI in the app (IS Files' Ask, Ask over the whole library) | `POST /functions/v1/standards/search` (signed-in staff; the caller must be able to read `standard_docs`) |
+| Factory Test Report → Update Requirements: the grade's row and the section's row of a table, with column headings | `POST /functions/v1/standards/pages` (signed-in staff; the file must be in `standard_docs`) |
 | Library API for the owner's other apps (`POST /library/search`, API key) | functions service, same engine call |
 | Claude connector (`search_library`, and `get_standard_page` for a file the app's index does not have) | mcp service |
 

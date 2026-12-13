@@ -151,6 +151,33 @@ export function createStandardsFiles({ root, secret, requireActiveUser, userRest
   }
 
   /**
+   * POST /standards/pages {file, first_page, last_page?}: up to 4 pages of one library file as the Standards Engine reads
+   * them: the text in reading order and the page's tables with their column headings (a table printed sideways or in
+   * columns is unreadable in the app's own page text). Staff only: the file must be one the caller can read.
+   */
+  async function handlePages(req, res) {
+    await requireActiveUser(req)
+    const body = await readBody(req, 4 * 1024)
+    const file = String(body?.file ?? '').trim()
+    const first = Math.round(Number(body?.first_page))
+    if (!file || file.length > 300 || !(first >= 1 && first <= 5000)) return corsJson(res, 400, { error: 'File and Page Required' })
+    const last = Math.min(first + 3, Math.max(first, Math.round(Number(body?.last_page) || first)))
+    const userRest = userRestFor(callerJwt(req))
+    const { data } = await userRest(`/standard_docs?relpath=eq.${encodeURIComponent(file)}&select=id&limit=1`)
+    if (!Array.isArray(data) || !data.length) return corsJson(res, 404, { error: 'No Such File in the Standards Library.' })
+    const got = await engine('/v1/pages', { file, first_page: first, last_page: last }, 20_000)
+    if (!got || !Array.isArray(got.pages)) return corsJson(res, 503, { error: 'Standards Library Is Not Answering Right Now. Try Again in a Minute.' })
+    return corsJson(res, 200, {
+      pages: got.pages.map((p) => ({
+        page: p.page,
+        text: String(p.text ?? '').slice(0, 20_000),
+        tables: String(p.tables ?? '').slice(0, 40_000),
+        scanned: p.ocr === true,
+      })),
+    })
+  }
+
+  /**
    * A link token for the Library API (the caller's API key was checked): null when the path is not a library PDF.
    * The file must still be listed in standard_docs; the API looks it up first.
    */
@@ -158,5 +185,5 @@ export function createStandardsFiles({ root, secret, requireActiveUser, userRest
     return secret && fullPath(relpath) ? makeToken(relpath, ttlMs) : null
   }
 
-  return { handleLink, handleFile, handleSearch, engine, apiLinkToken }
+  return { handleLink, handleFile, handleSearch, handlePages, engine, apiLinkToken }
 }

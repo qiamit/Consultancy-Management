@@ -23,7 +23,7 @@ const PAGE_CHARS = 6_000
 
 const nameOf = (relpath: string) => relpath.split('/').pop() ?? relpath
 
-type EnginePassage = {
+export type EnginePassage = {
   relpath: string
   folder: string
   standard: string
@@ -38,7 +38,7 @@ type EnginePassage = {
 type EngineAnswer = { weak: boolean; note: string; qco: Array<{ standard: string; note: string }>; results: EnginePassage[] }
 
 /** The Standards Engine's passages for a question (through the app's server, which holds the engine's key). */
-async function engineSearch(query: string, opts: { limit: number; perDoc: number; includeOld?: boolean }): Promise<EngineAnswer> {
+export async function engineSearch(query: string, opts: { limit: number; perDoc: number; includeOld?: boolean }): Promise<EngineAnswer> {
   const { data: sessionData } = await supabase.auth.getSession()
   const token = sessionData.session?.access_token
   if (!token) throw new Error('Please Sign In Again.')

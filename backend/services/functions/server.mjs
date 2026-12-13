@@ -1427,6 +1427,7 @@ const routes = {
   'POST /standards/file-link': standardsFiles.handleLink,
   'GET /standards/file': standardsFiles.handleFile,
   'POST /standards/search': standardsFiles.handleSearch,
+  'POST /standards/pages': standardsFiles.handlePages,
   'GET /health': async (_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' })
     res.end('ok')
