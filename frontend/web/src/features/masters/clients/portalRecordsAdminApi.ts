@@ -522,7 +522,15 @@ async function addColumns(sectionId: string, drafts: ColumnDraft[], startOrder =
 }
 
 /** Final-test columns from the IS Code's test parameters: numeric limits become auto Pass / Fail, the rest Pass / Fail. */
-export function testColumns(tests: Array<{ test_name: string; specified_value: string | null; unit: string | null }>): ColumnDraft[] {
+export function testColumns(list: Array<{ test_name: string; specified_value: string | null; unit: string | null }>): ColumnDraft[] {
+  // One column per test: the IS Code's list holds a test once for each method standard it may be done by.
+  const seen = new Set<string>()
+  const tests = list.filter((t) => {
+    const key = t.test_name.trim().toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
   return tests.map((t) => {
     const unit = t.unit && t.unit !== '--' ? t.unit : null
     const limits = limitsFromSpec(t.specified_value)

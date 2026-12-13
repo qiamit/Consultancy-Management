@@ -383,8 +383,23 @@ export function indexQueryWords(input: { requiredTests: RequiredTest[]; reportTe
 
 const REQUIRED_RULES = `REQUIRED TESTS: the locked list below is authoritative for missing tests. For EVERY listed test give one entry in "required_check": {"test": the name exactly as listed, "applicable": false only when its "applies to" excludes this sample's grade / type / size (else true), "found": true when the laboratory report gives a result for it (under any name) or lists it as under process (its row is then "Not Clear")}. "missing_tests" = the applicable listed tests with found false (add others only when the Standard clearly requires them). Use the listed requirement as the limit unless the Standard pages show an amended limit. Add "required_check" to the JSON answer.`
 
+/**
+ * One row per test: the list holds a test once for each method standard it may be done by ("Sulphur" by IS 228 Part 1
+ * and by Part 9), and a report does it once, by one of them.
+ */
+export function oneRowPerTest(tests: RequiredTest[]): RequiredTest[] {
+  const seen = new Set<string>()
+  return tests.filter((t) => {
+    const key = `${t.testName.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}|${t.appliesTo.trim().toLowerCase()}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 /** The locked list as prompt lines. */
-export function requiredTestsBlock(tests: RequiredTest[]): string {
+export function requiredTestsBlock(list: RequiredTest[]): string {
+  const tests = oneRowPerTest(list)
   return tests
     .map((t, i) => `${i + 1}. ${t.testName}${t.clause ? ` | Clause ${t.clause}` : ''}${t.requirement ? ` | ${t.requirement}` : ''}${t.appliesTo ? ` | Applies To: ${t.appliesTo}` : ''}`)
     .join('\n')
@@ -396,7 +411,8 @@ const normName = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim
  * Missing tests from the locked list, decided by the app: every applicable listed test the AI did not confirm as
  * found in the report is missing, also when the AI left it out of "required_check" altogether.
  */
-export function applyRequiredTests(check: OslConformityCheck, required: RequiredTest[], rawRequiredCheck: unknown): OslConformityCheck {
+export function applyRequiredTests(check: OslConformityCheck, list: RequiredTest[], rawRequiredCheck: unknown): OslConformityCheck {
+  const required = oneRowPerTest(list)
   if (!required.length) return check
   const entries = (Array.isArray(rawRequiredCheck) ? rawRequiredCheck : []).filter(
     (e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object',

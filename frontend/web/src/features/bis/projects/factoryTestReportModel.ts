@@ -14,10 +14,22 @@ export type FactoryTestReportParamRow = {
   testName: string
   clauseNo: string
   isReference: string
+  /** The method standard of the test, as the IS Code's list has it ("IS 228 (Part 1): 2025"); '' on older reports. */
+  testMethod: string
   unit: string
   specifiedRequirement: string
+  /**
+   * Where the Specified Requirement stands: 'list' is the IS Code's one-grade value as copied, not yet checked for
+   * this sample; 'sample' is set for this sample (Update Requirements, or typed). '' on older reports.
+   */
+  requirementFrom: '' | 'list' | 'sample'
   observedValue: string
   remark: string
+}
+
+/** Under the test's name: the clause, then the method standard (older reports: the IS Code itself). */
+export function ftrTestReference(p: Pick<FactoryTestReportParamRow, 'clauseNo' | 'isReference' | 'testMethod'>): string {
+  return [p.clauseNo.trim() ? `Cl. ${p.clauseNo.trim()}` : '', p.testMethod.trim() || p.isReference.trim()].filter(Boolean).join(' · ')
 }
 
 export type FactoryTestReportEntry = {
@@ -74,8 +86,10 @@ export function emptyFactoryTestReportParamRow(
     testName: '',
     clauseNo: '',
     isReference: '',
+    testMethod: '',
     unit: '',
     specifiedRequirement: '',
+    requirementFrom: '',
     observedValue: '',
     remark: 'Pass',
     ...partial,
@@ -171,6 +185,8 @@ function parseParamRow(raw: Record<string, unknown>): FactoryTestReportParamRow 
     testName: str(raw.testName ?? raw.test_name ?? raw.item_name),
     clauseNo: str(raw.clauseNo ?? raw.clause_no),
     isReference: str(raw.isReference ?? raw.is_reference),
+    testMethod: str(raw.testMethod ?? raw.test_method),
+    requirementFrom: raw.requirementFrom === 'list' || raw.requirementFrom === 'sample' ? raw.requirementFrom : '',
     unit: str(raw.unit ?? raw.unit_value),
     specifiedRequirement: str(
       raw.specifiedRequirement ?? raw.specified_requirement ?? raw.specific_requirement,
