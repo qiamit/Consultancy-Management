@@ -323,6 +323,27 @@ export async function loadIsLibraryFiles(isCodeId: string): Promise<IsLibraryFil
   return { standards, amendments, manuals, references, older }
 }
 
+/** A short-lived link to a library PDF, to show it inside the app (the server lets only the app frame it). */
+export async function libraryFileUrl(relpath: string): Promise<string> {
+  const { data: sessionData } = await supabase.auth.getSession()
+  const accessToken = sessionData.session?.access_token
+  if (!accessToken) throw new Error('Session Expired. Please Sign In Again.')
+  const base = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`
+  const res = await fetch(`${base}/standards/file-link`, {
+    method: 'POST',
+    headers: {
+      apikey: import.meta.env.VITE_SUPABASE_ANON_KEY as string,
+      Authorization: `Bearer ${accessToken}`,
+      'X-User-Jwt': accessToken,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ relpath }),
+  })
+  const body = (await res.json().catch(() => ({}))) as { token?: string; error?: string }
+  if (!res.ok || !body.token) throw new Error(body.error || 'Could Not Open the File.')
+  return `${base}/standards/file?t=${encodeURIComponent(body.token)}`
+}
+
 /** Opens a library PDF in a new browser tab, or downloads it. */
 export async function openLibraryFile(relpath: string, download = false, page?: number): Promise<void> {
   // The tab is opened at once (inside the click), else the browser blocks it as a pop-up.
