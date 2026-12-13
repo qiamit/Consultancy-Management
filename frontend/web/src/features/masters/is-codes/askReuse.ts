@@ -27,15 +27,18 @@ export function askWords(question: string): Set<string> {
 
 const numbersOf = (words: Set<string>) => [...words].filter((w) => /\d/.test(w)).sort().join(' ')
 
-function likeness(a: Set<string>, b: Set<string>): number {
-  if (!a.size || !b.size) return 0
+/** `score`: shared words over all words (for "the same question"). `part`: shared words over the shorter question. */
+function likeness(a: Set<string>, b: Set<string>): { score: number; part: number; both: number } {
+  if (!a.size || !b.size) return { score: 0, part: 0, both: 0 }
   let both = 0
   for (const w of a) if (b.has(w)) both++
-  return both / (a.size + b.size - both)
+  return { score: both / (a.size + b.size - both), part: both / Math.min(a.size, b.size), both }
 }
 
 const SAME = 0.8
 const SIMILAR = 0.3
+/** A question worded another way still shares its key words: two of them, and 40 % of the shorter question. */
+const SIMILAR_PART = 0.4
 const NOTES = 4
 /** A question that leans on the one before it ("aur E350 ke liye?") is never answered from a kept answer. */
 const LEANS = /^(and|or|also|what about|how about|aur|iska|iske|uska|uske|isme|usme|phir|same)\b/i
@@ -58,9 +61,9 @@ export function findChecked(question: string, marked: AskRecord[], sameScope: (r
     .map((r) => {
       const { quote, text } = splitQuote(r.question)
       const w = askWords(text)
-      return { r, quoted: quote != null, score: likeness(words, w), sameNumbers: numbersOf(w) === numbers }
+      return { r, quoted: quote != null, ...likeness(words, w), sameNumbers: numbersOf(w) === numbers }
     })
-    .filter((x) => x.score >= SIMILAR)
+    .filter((x) => x.score >= SIMILAR || (x.both >= 2 && x.part >= SIMILAR_PART))
 
   const alone = words.size >= 3 && !LEANS.test(question.trim())
   // The newest mark on this same question decides: a later Galat cancels an earlier Sahi.
