@@ -42,6 +42,7 @@ import {
   type StandardRevision,
 } from './requiredTestsApi'
 import { RequiredTestsAiDialog } from './RequiredTestsAiDialog'
+import { sameRequiredTest } from './requiredTestsAi'
 import { finalProductTestName, formatRequirement } from './requirementText'
 import { InsertSymbolButton } from './InsertSymbolButton'
 import { insertIntoInput } from './scientificSymbols'
@@ -57,8 +58,6 @@ const emptyTest = (): RequiredTest => ({
   source: 'Manual Entry',
   possibleInADay: false,
 })
-
-const keyOf = (t: RequiredTest) => `${t.testName.trim().toLowerCase()}|${t.appliesTo.trim().toLowerCase()}`
 
 let rowSeq = 0
 /** A key for a row on screen that is not saved yet (select box, Up / Down). */
@@ -92,11 +91,10 @@ function lastAddedOf(list: RequiredTest[]): RequiredTest | undefined {
 
 /** Adds the tests that are not in the list yet; returns the new list and how many were added. */
 function mergeTests(list: RequiredTest[], extra: RequiredTest[]): { next: RequiredTest[]; added: number } {
-  const have = new Set(list.map(keyOf))
+  const have = [...list]
   const fresh = extra.filter((t) => {
-    const k = keyOf(t)
-    if (!t.testName.trim() || have.has(k)) return false
-    have.add(k)
+    if (!t.testName.trim() || have.some((x) => sameRequiredTest(x, t))) return false
+    have.push(t)
     return true
   })
   return { next: [...list.filter((t) => t.testName.trim() || t.clause || t.requirement), ...fresh.map(withKey)], added: fresh.length }
@@ -264,7 +262,7 @@ export function IsCodeRequiredTestsDialog({
       toast.error('Enter the Test Name First.')
       return
     }
-    if (tests.some((t) => keyOf(t) === keyOf(row))) {
+    if (tests.some((t) => sameRequiredTest(t, row))) {
       toast.error(`${row.testName.trim()} Is Already in the List.`)
       return
     }
@@ -397,7 +395,7 @@ export function IsCodeRequiredTestsDialog({
     try {
       // A filled entry row not yet added with "+" is saved too.
       const pending = draftTest()
-      const list0 = pending && !tests.some((t) => keyOf(t) === keyOf(pending)) ? insertByClause(tests, pending) : tests
+      const list0 = pending && !tests.some((t) => sameRequiredTest(t, pending)) ? insertByClause(tests, pending) : tests
       const { kept } = await saveRequiredTests(isCodeId, isLabel, list0, notes, customOrder)
       const list = await fetchRequiredTests(isCodeId)
       const before = savedRef.current
@@ -947,7 +945,7 @@ export function IsCodeRequiredTestsDialog({
           onOpenChange={setAiOpen}
           isCodeId={isCodeId}
           isLabel={isLabel}
-          existingKey={(t) => tests.some((x) => keyOf(x) === keyOf(t))}
+          existingKey={(t) => tests.some((x) => sameRequiredTest(x, t))}
           listNames={tests.map((t) => t.testName).filter(Boolean)}
           onAdd={addFromAi}
         />
