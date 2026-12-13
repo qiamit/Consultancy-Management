@@ -24,6 +24,7 @@ import {
   applySampleToFactoryTestReport,
   emptyFactoryTestReportEntry,
   emptyFactoryTestReportParamRow,
+  ftrTestReference,
   type FactoryTestReportEntry,
   type FactoryTestReportModulePayload,
   type FactoryTestReportParamRow,
@@ -54,6 +55,7 @@ type MasterParam = {
   id: string
   item_name: string
   clause_no: string | null
+  test_method: string | null
   unit_value: string | null
   specific_requirement: string | null
   is_code_label: string | null
@@ -64,6 +66,7 @@ function masterOf(t: RequiredTest): MasterParam {
     id: t.id ?? '',
     item_name: t.testName,
     clause_no: t.clause,
+    test_method: t.testMethod,
     unit_value: t.unit,
     specific_requirement: t.requirement,
     is_code_label: null,
@@ -76,8 +79,11 @@ function paramFromMaster(p: MasterParam, isLabel: string): FactoryTestReportPara
     testName: (p.item_name ?? '').trim(),
     clauseNo: (p.clause_no ?? '').trim(),
     isReference: (p.is_code_label ?? '').trim() || isLabel,
+    testMethod: (p.test_method ?? '').trim(),
     unit: (p.unit_value ?? '').trim(),
     specifiedRequirement: (p.specific_requirement ?? '').trim(),
+    // The list holds one grade's value: it stands until it is checked for this sample (Update Requirements, or typed).
+    requirementFrom: (p.specific_requirement ?? '').trim() ? 'list' : '',
   })
 }
 
@@ -329,7 +335,8 @@ export function FactoryTestReportModuleFields({
                 ...r,
                 parameters: r.parameters.map((p, i) => {
                   const key = keyOf(p, i)
-                  const requirement = byKey.get(key)?.trim() || p.specifiedRequirement
+                  const found = byKey.get(key)?.trim()
+                  const requirement = found || p.specifiedRequirement
                   // A test this grade's row gives no value for gets no made-up result.
                   const notSpecified = requirement === NOT_SPECIFIED_FOR_GRADE
                   const observedValue = notSpecified
@@ -337,7 +344,7 @@ export function FactoryTestReportModuleFields({
                     : replaceObserved || !p.observedValue.trim()
                       ? dummyObservedValue(requirement, `${key}|${p.testName}`)
                       : p.observedValue
-                  return { ...p, specifiedRequirement: requirement, observedValue }
+                  return { ...p, specifiedRequirement: requirement, requirementFrom: found ? ('sample' as const) : p.requirementFrom, observedValue }
                 }),
               },
         ),
@@ -402,8 +409,10 @@ export function FactoryTestReportModuleFields({
               testName: fresh.testName,
               clauseNo: fresh.clauseNo,
               isReference: fresh.isReference,
+              testMethod: fresh.testMethod,
               unit: fresh.unit,
-              specifiedRequirement: fresh.specifiedRequirement,
+              // A requirement already set for this sample stays: the list's value is one grade's.
+              ...(p.requirementFrom === 'sample' ? {} : { specifiedRequirement: fresh.specifiedRequirement, requirementFrom: fresh.requirementFrom }),
             }
           : p,
       ),
@@ -428,7 +437,9 @@ export function FactoryTestReportModuleFields({
   ) => {
     patchActiveReport({
       parameters: activeReport.parameters.map((p) =>
-        p.testParameterId === paramId ? { ...p, [key]: next } : p,
+        p.testParameterId === paramId
+          ? { ...p, [key]: next, ...(key === 'specifiedRequirement' ? { requirementFrom: 'sample' as const } : {}) }
+          : p,
       ),
     })
   }
@@ -661,12 +672,10 @@ export function FactoryTestReportModuleFields({
                                 (25 Nov 2026: "IS 398 (Part 2): 2025, IS 4826: 2023 (Table 1) & IS 2633" ran into
                                 the next columns). */}
                             <span className="font-bold">{p.testName || '—'}</span>
-                            {p.clauseNo || p.isReference ? (
+                            {ftrTestReference(p) ? (
                               <span className="text-[11px] font-medium text-stone-800 [overflow-wrap:anywhere]">
                                 {' · '}
-                                {[p.clauseNo ? `Cl. ${p.clauseNo}` : '', p.isReference]
-                                  .filter(Boolean)
-                                  .join(' · ')}
+                                {ftrTestReference(p)}
                               </span>
                             ) : null}
                             {isOldParam(p) ? (
@@ -727,7 +736,17 @@ export function FactoryTestReportModuleFields({
                                 }}
                               />
                             ) : (
-                              p.specifiedRequirement || '—'
+                              <>
+                                {p.specifiedRequirement || '—'}
+                                {p.requirementFrom === 'list' && p.specifiedRequirement ? (
+                                  <span
+                                    className="mx-auto mt-0.5 block w-fit border border-amber-500 bg-amber-50 px-1 text-[10px] font-semibold text-amber-900 print:hidden"
+                                    title="This Value Is the IS Code List's Own (One Grade). Use Update Requirements, or Double-Click to Set It for This Sample."
+                                  >
+                                    From IS List: Check for This Sample
+                                  </span>
+                                ) : null}
+                              </>
                             )}
                           </td>
                           <td className="border border-stone-800 p-1 text-center align-middle">

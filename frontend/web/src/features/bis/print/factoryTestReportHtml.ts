@@ -11,6 +11,7 @@ import {
   type PrintApplicantContext,
 } from './printDocumentShared'
 import {
+  ftrTestReference,
   parseFactoryTestReportPayload,
   type FactoryTestReportEntry,
   type FactoryTestReportParamRow,
@@ -143,9 +144,7 @@ function signaturesHtml(data: FactoryTestReportData): string {
 
 function testNameCell(param: FactoryTestReportParamRow): string {
   const name = param.testName.trim() || '—'
-  const sub = [param.clauseNo.trim() ? `Cl. ${param.clauseNo.trim()}` : '', param.isReference.trim()]
-    .filter(Boolean)
-    .join(' · ')
+  const sub = ftrTestReference(param)
   return `<td class="pd-left"><strong>${esc(name)}</strong>${
     sub ? ` <span class="ftr-sub">· ${esc(sub)}</span>` : ''
   }</td>`
