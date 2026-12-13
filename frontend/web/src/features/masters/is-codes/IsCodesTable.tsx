@@ -1,8 +1,7 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, BookOpen, FlaskConical, FolderOpen, Pencil } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui/table'
-import { QiAssistant } from '@/components/qi-assistant/QiAssistant'
-import { buildIsCodeAssistantContext, formatIsCodeLabel } from './buildIsCodeAssistantContext'
+import { formatIsCodeLabel } from './buildIsCodeAssistantContext'
 import type { IsCodeRow } from './types'
 import { formatInr } from './types'
 import { limsPanelClass } from '@/lib/limsThemeUi'
@@ -109,7 +108,6 @@ function RowActions({
   onViewFiles,
   onRequiredTests,
   standardRevised = false,
-  onAssistantDataChanged,
 }: {
   row: IsCodeRow
   hasFiles: boolean
@@ -118,7 +116,6 @@ function RowActions({
   onRequiredTests?: (row: IsCodeRow) => void
   /** Its locked Required Tests list has a "Standard Revised — Review" flag. */
   standardRevised?: boolean
-  onAssistantDataChanged?: () => void
 }) {
   return (
     <div className="flex shrink-0 items-center gap-0.5">
@@ -152,18 +149,6 @@ function RowActions({
           {standardRevised ? <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-red-600 ring-1 ring-white" aria-hidden /> : null}
         </Button>
       ) : null}
-      <QiAssistant
-        page="is-codes"
-        pageTitle={formatIsCodeLabel(row)}
-        contextSummary={buildIsCodeAssistantContext(row)}
-        isCodeId={row.id}
-        triggerVariant="icon"
-        welcomeMessage=""
-        suggestedQuestions={[]}
-        onDataChanged={onAssistantDataChanged}
-        enablePdfImport={false}
-        triggerClassName="h-8 w-8 shrink-0 rounded-none border-stone-400 bg-transparent text-[#92400e] hover:bg-[#f3e9d8]"
-      />
       <Button
         type="button"
         size="sm"
@@ -198,7 +183,6 @@ export function IsCodesTable({
   onViewFiles,
   onRequiredTests,
   revisedIds,
-  onAssistantDataChanged,
 }: {
   rows: IsCodeRow[]
   loading?: boolean
@@ -214,7 +198,6 @@ export function IsCodesTable({
   onRequiredTests?: (row: IsCodeRow) => void
   /** IS Codes whose locked Required Tests have a "Standard Revised — Review" flag. */
   revisedIds?: Set<string>
-  onAssistantDataChanged?: () => void
 }) {
   const allChecked = rows.length > 0 && rows.every((r) => selectedIds.has(r.id))
   const someChecked = rows.some((r) => selectedIds.has(r.id))
@@ -319,7 +302,6 @@ export function IsCodesTable({
                             onViewFiles={onViewFiles}
                             onRequiredTests={onRequiredTests}
                             standardRevised={revisedIds?.has(r.id) ?? false}
-                            onAssistantDataChanged={onAssistantDataChanged}
                           />
                           <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-stone-500">
                             RA {formatReaffirmation(r)} · Amd {formatAmendment(r)}
@@ -374,7 +356,6 @@ export function IsCodesTable({
                           onViewFiles={onViewFiles}
                           onRequiredTests={onRequiredTests}
                           standardRevised={revisedIds?.has(r.id) ?? false}
-                          onAssistantDataChanged={onAssistantDataChanged}
                         />
                       </div>
                   </div>
@@ -548,7 +529,6 @@ export function IsCodesTable({
                             onViewFiles={onViewFiles}
                             onRequiredTests={onRequiredTests}
                             standardRevised={revisedIds?.has(r.id) ?? false}
-                            onAssistantDataChanged={onAssistantDataChanged}
                           />
                         </div>
                       </TableCell>

@@ -161,7 +161,7 @@ async function fillNatures(files: LibraryFile[]): Promise<void> {
 }
 
 /** References added by hand; none while the table is not there yet (before its release). */
-async function manualReferences(isCodeId: string): Promise<Array<{ ref_base: string; ref_part: string }>> {
+export async function manualReferences(isCodeId: string): Promise<Array<{ ref_base: string; ref_part: string }>> {
   const { data, error } = await supabase.from('is_code_reference_links').select('ref_base, ref_part').eq('is_code_id', isCodeId)
   return error ? [] : ((data ?? []) as Array<{ ref_base: string; ref_part: string }>)
 }

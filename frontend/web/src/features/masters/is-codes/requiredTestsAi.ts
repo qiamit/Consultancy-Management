@@ -1,6 +1,7 @@
 import { sendQiAssistantMessage } from '@/components/qi-assistant/qiAssistantApi'
 import { readIsCodeMasterManual } from '@/features/bis/projects/sampleConformityAi'
 import { supabase } from '@/lib/supabaseClient'
+import { manualReferences } from './isLibraryFiles'
 import { finalProductTestName, formatRequirement } from './requirementText'
 import {
   editionOf,
@@ -157,6 +158,14 @@ export async function loadAiSourceCatalog(isCodeId: string): Promise<AiSourceCat
     const k = `${base}|${part}`
     const prev = refs.get(k)
     refs.set(k, { base, part, cites: (prev?.cites ?? 0) + Number(r.cites ?? 1) })
+  }
+  // And the Reference Standards staff added by hand in Files (Add Reference): the AI reads them too.
+  for (const r of await manualReferences(isCodeId)) {
+    const base = String(r.ref_base ?? '').trim()
+    if (!base || folders.includes(base)) continue
+    const part = String(r.ref_part ?? '').trim()
+    const k = `${base}|${part}`
+    if (!refs.has(k)) refs.set(k, { base, part, cites: 0 })
   }
   const bases = [...new Set([...refs.values()].map((r) => r.base))]
   const libDocs: DocRow[] = []
