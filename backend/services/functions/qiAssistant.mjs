@@ -1002,7 +1002,7 @@ export function createQiAssistantHandler(deps) {
     const libraryAsk = body.page === 'standards/library-ask' || body.page === 'masters/is-files-ask'
     const chatMaxTokens = reasonedCheck || longClaudeTask || longGeminiTask
       ? 32768
-      : libraryAsk && !requestJson
+      : libraryAsk
         ? (provider === 'anthropic' ? 16384 : 8192)
       // Factory Test Report requirements: one JSON row for every test of the report.
       : isLongExtraction || agentMode || provider === 'google' || body.page === 'bis/ftr-sample-requirements'
