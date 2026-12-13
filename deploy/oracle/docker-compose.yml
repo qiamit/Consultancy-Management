@@ -192,6 +192,10 @@ services:
       # Set here so an older .env value does not switch it off.
       MCP_WRITE_ENABLED: "true"
       MCP_TOKEN_KEY: ${MCP_TOKEN_KEY:-}
+      # Standards Engine (own project in /opt/qe/standards-engine, joined to this network as "standards-engine").
+      # Both empty = search_library uses the app's own search, as before.
+      STANDARDS_ENGINE_URL: ${STANDARDS_ENGINE_URL:-}
+      STANDARDS_ENGINE_KEY: ${STANDARDS_ENGINE_KEY:-}
       MCP_PUBLIC_URL: https://${MCP_DOMAIN}
       PUBLIC_API_URL: https://${API_DOMAIN}
       APP_URL: https://${APP_DOMAIN}
