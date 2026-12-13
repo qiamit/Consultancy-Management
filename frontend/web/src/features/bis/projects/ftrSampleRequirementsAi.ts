@@ -13,7 +13,7 @@ import {
 import { referencedStandards, sampleNamedStandards } from './sampleConformityAi'
 import { gradeDesignations } from './sampleGradeTable'
 import { angleRadii, dimensionPlan, evaluateCalculation, type DimensionPlan } from './ftrDimensionStandards'
-import { enginePages, gradeAndQuality, gradeRows, namedSection, parseTables, rowLine, sectionRow } from './standardTableRows'
+import { enginePages, gradeAndQuality, gradeRows, namedSection, parseTables, rowLine, sectionRow, sectionRowFromText } from './standardTableRows'
 
 /** Characters per block of the prompt, so the whole request stays well inside the model's context. */
 const LIMITS = { own: 30_000, ownRows: 10_000, product: 28_000, manual: 8_000, section: 12_000, tolerance: 12_000 }
@@ -22,6 +22,8 @@ const LIMITS = { own: 30_000, ownRows: 10_000, product: 28_000, manual: 8_000, s
  * once is cut off ("output limit (4096 tokens)"); the documents are the same for every batch.
  */
 const TESTS_PER_REQUEST = 5
+/** Heads the row of the sample's section that the code read for the AI. */
+const SECTION_ROW_MARK = 'THE ROW OF THIS SECTION'
 /** Wait before the one retry of a request the AI provider refused as busy or over its tokens-per-minute limit. */
 const BUSY_WAIT_MS = 35_000
 
@@ -228,7 +230,9 @@ async function dimensionText(plan: DimensionPlan, sampleText: string, seen: Set<
       let row = ''
       for (const p of pages) {
         const [page] = await enginePages(p.relpath, p.page)
-        const found = page ? parseTables(page.tables).map((t) => sectionRow(t, named.symbol, named.size)).find(Boolean) : null
+        const found = page
+          ? (parseTables(page.tables).map((t) => sectionRow(t, named.symbol, named.size)).find(Boolean) ?? sectionRowFromText(page.text, named.symbol, named.size))
+          : null
         if (!found) continue
         row = `[${p.relpath.split('/').pop()} — page ${p.page}] ${rowLine(found)}`
         break
@@ -455,6 +459,15 @@ export async function suggestSampleRequirements(input: {
     const answer = await askRows({ tests, message, onStep: input.onStep })
     rows.push(...answer.rows)
     model = answer.model ?? model
+  }
+  // The AI now and then leaves out a test whose value is in the row read for it (a channel's mass, flange and web in
+  // one run, all of them in the next): the tests left without an answer are asked once more, on their own.
+  const answered = new Set(rows.filter((r) => typeof r.requirement === 'string' && r.requirement.trim()).map((r) => (typeof r.id === 'string' ? r.id.trim() : '')))
+  const left = input.tests.filter((t) => !answered.has(t.id))
+  if (left.length && left.length < input.tests.length && (gradeRowLines || dimensions.includes(SECTION_ROW_MARK))) {
+    input.onStep?.(`AI Is Reading the ${left.length} Test${left.length === 1 ? '' : 's'} Left Without an Answer…`)
+    const again = await askRows({ tests: left, message, onStep: input.onStep }).catch(() => null)
+    if (again) rows.push(...again.rows)
   }
   const known = new Set(numbersOf(`${gradeRowLines}\n${ownRowsText.text}\n${ownText.text}\n${productText}\n${dimensions}\n${manual.text}\n${sampleText}`))
   const ids = new Map(input.tests.map((t) => [t.id, t]))

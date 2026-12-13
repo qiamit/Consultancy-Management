@@ -123,6 +123,28 @@ export function sectionRow(table: string[][], symbol: string, size: string): Row
   return null
 }
 
+/**
+ * The same row from the page's text, for a page whose table the engine could not split into cells (IS 808 : 2021,
+ * Table 1). The text is in reading order: the designation, then its values in the order of the numbered columns. Only
+ * the layout of the IS 808 section tables is read this way, and only when the page shows it: the units of columns 2 to
+ * 10 are kg/m, area, four lengths, degrees and two lengths, and the depth is the section's own size.
+ */
+export function sectionRowFromText(pageText: string, symbol: string, size: string): RowValue[] | null {
+  const lines = pageText.split('\n').map((l) => l.trim()).filter(Boolean)
+  const first = lines.indexOf('(1)')
+  const mass = lines.indexOf('kg/m')
+  if (first < 0 || mass < 0 || mass > first) return null
+  const units = lines.slice(mass, first).join(' ').replace(/\s+/g, ' ')
+  if (!/^kg\/m ×10 ?2 mm2 mm mm mm mm degrees? mm mm\b/.test(units)) return null
+  const want = squash(`${symbol}${size}`)
+  const at = lines.findIndex((l, i) => i > first && squash(l.replace(/^IS(?=[A-Z])/i, '')) === want)
+  if (at < 0) return null
+  const values = lines.slice(at + 1, at + 10)
+  if (values.length < 9 || !values.every((v) => /^\d+(\.\d+)?$/.test(v)) || Number(values[2]) !== Number(size)) return null
+  const headings = ['Mass M (kg/m)', '', 'D (mm)', 'B (mm)', 't (mm)', 'T (mm)', 'Slope (α) (degree)', 'R1 (mm)', 'R2 (mm)']
+  return [{ heading: 'Designation', value: lines[at]! }, ...headings.map((heading, i) => ({ heading, value: values[i]! })).filter((c) => c.heading)]
+}
+
 /** The symbol and size of a named section: "ISMC 100" → MC / 100, "Beam of ISMB 200X100" → MB / 200. */
 export function namedSection(sampleText: string): { symbol: string; size: string } | null {
   const m = sampleText.match(/\bIS(MB|LB|WB|HB|JB|MC|LC|JC|SC|MPC|NPB|WPB)\s*(\d{2,4})/i)
