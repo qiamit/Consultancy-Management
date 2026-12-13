@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AudioLines, BookOpen, ChevronDown, ChevronUp, FileText, Loader2, Mic, MicOff, Paperclip, Send, Square, Volume2, X } from 'lucide-react'
+import { AudioLines, BookOpen, ChevronDown, ChevronUp, Eye, FileText, Loader2, Mic, MicOff, Paperclip, Send, Square, Volume2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { AssistantMessage } from '@/components/qi-assistant/AssistantMessage'
@@ -14,6 +14,7 @@ import { readAskAttachments } from './askAttachments'
 import { findChecked, type Checked } from './askReuse'
 import type { AskAnswer, AskSource, AskTurn } from './isLibraryAsk'
 import { openLibraryFile } from './isLibraryFiles'
+import { SourcePageDialog } from './SourcePageDialog'
 import { useSpeech } from './useSpeech'
 
 type ChatItem = AskTurn & {
@@ -79,13 +80,22 @@ const smallBtn =
 const toolBtn =
   'inline-flex h-9 w-9 shrink-0 items-center justify-center border border-stone-300 bg-white text-stone-700 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-40'
 
-/** The answer's pages, folded into a "Sources" button (owner, 21 Nov 2026); each opens the PDF at that page. */
+/**
+ * The answer's pages, folded into a "Sources" button (owner, 21 Nov 2026); each opens the PDF at that page. "View Page"
+ * shows the same pages here, beside the answer (owner, 13 Dec 2026).
+ */
 function SourcesButton({ answer, sources }: { answer: string; sources: AskSource[] }) {
   const [open, setOpen] = useState(false)
+  const [viewing, setViewing] = useState(false)
   const list = citedSources(answer, sources)
   if (!list.length) return null
   return (
     <>
+      <button type="button" className={smallBtn} title="See the Pages This Answer Comes From, Here" onClick={() => setViewing(true)}>
+        <Eye size={12} aria-hidden />
+        <span>View Page{list.length > 1 ? 's' : ''}</span>
+      </button>
+      {viewing ? <SourcePageDialog pages={list} open onOpenChange={setViewing} /> : null}
       <button type="button" className={smallBtn} title="Pages This Answer Comes From" onClick={() => setOpen((v) => !v)}>
         <BookOpen size={12} aria-hidden />
         <span>Sources ({list.length})</span>
