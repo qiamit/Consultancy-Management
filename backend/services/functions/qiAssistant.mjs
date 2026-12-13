@@ -996,8 +996,14 @@ export function createQiAssistantHandler(deps) {
     // Gemini's thinking is output too: long tasks get Claude's budget and time, and any other answer at least 8192.
     const geminiEffort = geminiReasoningEffort(provider, body.page)
     const longGeminiTask = provider === 'google' && (isLongExtraction || body.page === 'bis/sample-conformity')
+    // Ask AI on the Standards Library (any provider): the answer is written from long passages, and a broad question
+    // ("What is in IS 14650") made Claude use all 4096 tokens before any answer text came (13 Dec 2026, 18 s, empty
+    // reply). Only the tokens used are billed, so the budget is larger: 16384 for Claude, 8192 for the others.
+    const libraryAsk = body.page === 'standards/library-ask' || body.page === 'masters/is-files-ask'
     const chatMaxTokens = reasonedCheck || longClaudeTask || longGeminiTask
       ? 32768
+      : libraryAsk && !requestJson
+        ? (provider === 'anthropic' ? 16384 : 8192)
       // Factory Test Report requirements: one JSON row for every test of the report.
       : isLongExtraction || agentMode || provider === 'google' || body.page === 'bis/ftr-sample-requirements'
         ? 8192
