@@ -1553,9 +1553,6 @@ def refresh_titles(conn, root=None):
     if updates:
         with conn.transaction(), conn.cursor() as cur:
             cur.executemany("UPDATE public.standard_docs SET title = %s WHERE id = %s", updates)
-            # Only chunks already embedded with a title: every row update also writes the vector index.
-            cur.execute("UPDATE public.standard_chunks SET embed_version = NULL WHERE doc_id = ANY(%s) AND embed_version IS NOT NULL",
-                        ([d for _, d in updates],))
     return len(updates)
 
 
@@ -1820,14 +1817,10 @@ def main():
             print(f"Version facts: {versions} documents updated")
         titled = refresh_titles(conn, root)
         if titled:
-            print(f"Titles: {titled} documents updated (their chunks are embedded again)")
-        chunked, chunks = build_chunks(conn, root)
-        if chunked:
-            print(f"Chunks: {chunks} made for {chunked} documents")
-        limit = float(os.environ.get("EMBED_MAX_MINUTES", "0") or 0) or None
-        embedded, left = embed_chunks(conn, limit)
-        if embedded:
-            print(f"Embeddings: {embedded} chunks embedded" + (f", {left} left for the next run" if left else ""))
+            print(f"Titles: {titled} documents updated")
+        # Chunks and embeddings are no longer made here (13 Dec 2026): the Standards Engine is the library search
+        # (docs/standards-engine.md) and public.standard_chunks is dropped. build_chunks / embed_chunks stay in this
+        # file unused, as the record of the old rules.
         if renamed:
             print(f"Names and first pages checked again: {renamed} documents updated")
         scanned, refs = scan_references(conn)

@@ -1,3 +1,5 @@
+> **13 Dec 2026:** the app's own search described below (chunks, embeddings, `search_library_hybrid`, `standards-embed`) is removed. The library search is the Standards Engine: see `docs/standards-engine.md`. This file stays as the record of the old rules.
+
 # Standards RAG — How New Standards, Revisions and Amendments Get In
 
 Owner's decisions of 19 Nov 2026. These rules are fixed **before** the library is turned into the RAG layer, so
