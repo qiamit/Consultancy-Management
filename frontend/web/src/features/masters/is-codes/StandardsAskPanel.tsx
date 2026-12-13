@@ -8,12 +8,49 @@ import { splitQuote, withQuote } from '@/components/qi-assistant/chatQuote'
 import { MessageActions, ReplyQuoteBar, SelectionPopup, type ChatActionHandlers } from '@/components/qi-assistant/QiChatActions'
 import { AUTO_VOICE_LANG, useVoiceInput } from '@/features/bis/shared/useVoiceInput'
 import { cn } from '@/lib/utils'
+import { listAsks, saveAsk, type AskRecord, type AskScope, type AskVerdict } from './askAiHistoryApi'
+import { AskVerdictBar } from './AskVerdictBar'
 import { readAskAttachments } from './askAttachments'
 import type { AskAnswer, AskSource, AskTurn } from './isLibraryAsk'
 import { openLibraryFile } from './isLibraryFiles'
 import { useSpeech } from './useSpeech'
 
-type ChatItem = AskTurn & { id: number; sources?: AskSource[]; model?: string | null; files?: string[] }
+type ChatItem = AskTurn & {
+  id: number
+  sources?: AskSource[]
+  model?: string | null
+  files?: string[]
+  /** The kept row of an answer (ask_ai_chats), with its Sahi / Galat mark. */
+  saved?: { id: string; verdict: AskVerdict | null; correction: string | null }
+  /** Who asked and when, on a question from an earlier visit. */
+  asked?: string
+}
+
+/** Earlier chats loaded at a time. */
+const PAST_PAGE = 20
+
+const askedLine = (r: AskRecord) =>
+  [r.asked_by_name, new Date(r.asked_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })]
+    .filter(Boolean)
+    .join(' · ')
+
+/** Kept chats (newest first) as chat items, oldest at the top; their ids are negative, apart from this visit's. */
+function pastItems(records: AskRecord[]): ChatItem[] {
+  return [...records].reverse().flatMap((r, i) => {
+    const id = -2 * (records.length - i) - 1
+    return [
+      { id: id - 1, role: 'user' as const, content: r.question, asked: askedLine(r) },
+      {
+        id,
+        role: 'assistant' as const,
+        content: r.answer,
+        sources: r.sources,
+        model: r.model,
+        saved: { id: r.id, verdict: r.verdict, correction: r.correction },
+      },
+    ]
+  })
+}
 
 /** The pages the answer names ("p. 5", "page 5"), else the first few it was given. */
 function citedSources(answer: string, sources: AskSource[]): AskSource[] {
@@ -81,18 +118,21 @@ function ChatRow({
   speaking,
   canSpeak,
   onSpeak,
+  onMark,
 }: {
   item: ChatItem
   handlers: ChatActionHandlers
   speaking: boolean
   canSpeak: boolean
   onSpeak: () => void
+  onMark: (verdict: AskVerdict | null, correction: string | null) => void
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const own = item.role === 'user'
   const { quote, text } = own ? splitQuote(item.content) : { quote: null, text: item.content }
   return (
     <div className={cn('flex flex-col', own ? 'ml-10 items-end' : 'mr-4 items-start')}>
+      {item.asked ? <p className="mb-0.5 text-[10px] text-stone-500">{item.asked}</p> : null}
       <div className={cn('max-w-full border px-3 py-2 text-sm leading-relaxed', own ? 'border-amber-300 bg-amber-50' : 'w-full border-stone-300 bg-white')}>
         <div ref={bodyRef} data-chat-body className="break-words text-stone-900">
           {own ? (
@@ -123,6 +163,7 @@ function ChatRow({
           </button>
         ) : null}
         {!own && item.sources?.length ? <SourcesButton answer={item.content} sources={item.sources} /> : null}
+        {!own && item.saved ? <AskVerdictBar id={item.saved.id} verdict={item.saved.verdict} correction={item.saved.correction} onChange={onMark} /> : null}
       </div>
     </div>
   )
@@ -139,6 +180,7 @@ export function StandardsAskPanel({
   flagLabel,
   flagDefault = false,
   note,
+  scope,
   ask: askFn,
 }: {
   intro: string
@@ -148,10 +190,20 @@ export function StandardsAskPanel({
   /** The tick box starts ticked. */
   flagDefault?: boolean
   note?: string
+  /** Where this chat's questions are kept, and whose earlier chats it shows. */
+  scope: AskScope
   /** `attached`: the text of the files attached to this question (read in the browser), or ''. */
   ask: (question: string, history: AskTurn[], flag: boolean, attached: string) => Promise<AskAnswer>
 }) {
   const [items, setItems] = useState<ChatItem[]>([])
+  // Earlier chats of this scope (newest first), shown above this visit's; the search box filters them.
+  const [past, setPast] = useState<AskRecord[]>([])
+  const [search, setSearch] = useState('')
+  const [pastMore, setPastMore] = useState(false)
+  const [pastError, setPastError] = useState<string | null>(null)
+  const scopeKey = scope.kind === 'code' ? scope.isCodeId : scope.kind
+  // The rows kept during this visit are already on screen: they are left out of the earlier chats.
+  const savedNow = useRef(new Set<string>())
   const [question, setQuestion] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [flag, setFlag] = useState(flagDefault)
@@ -173,9 +225,45 @@ export function StandardsAskPanel({
   }, [items, flag])
 
   useEffect(() => {
+    let cancelled = false
+    const timer = window.setTimeout(
+      () => {
+        listAsks({ scope, search, limit: PAST_PAGE })
+          .then((rows) => {
+            if (cancelled) return
+            setPast(rows.filter((r) => !savedNow.current.has(r.id)))
+            setPastMore(rows.length === PAST_PAGE)
+            setPastError(null)
+          })
+          .catch((e: unknown) => {
+            if (!cancelled) setPastError(e instanceof Error ? e.message : String(e))
+          })
+      },
+      search ? 350 : 0,
+    )
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+    // `scope` is a new object on every render; its key says when it really changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeKey, search])
+
+  const loadOlder = () => {
+    listAsks({ scope, search, offset: past.length + savedNow.current.size, limit: PAST_PAGE })
+      .then((rows) => {
+        setPast((list) => [...list, ...rows.filter((r) => !savedNow.current.has(r.id) && !list.some((x) => x.id === r.id))])
+        setPastMore(rows.length === PAST_PAGE)
+      })
+      .catch((e: unknown) => toast.error(e instanceof Error ? e.message : String(e)))
+  }
+
+  useEffect(() => {
     // Braces: newer browsers return a Promise from scrollIntoView, which React would take as a clean-up.
     end.current?.scrollIntoView({ block: 'end' })
-  }, [items, busy])
+    // The newest chat is shown when a message is added, not when a mark changes or older chats are loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items.length, busy, past[0]?.id])
 
   useEffect(() => {
     const message = speech.error ?? typing.error
@@ -208,7 +296,15 @@ export function StandardsAskPanel({
       setBusy('Reading the Standards…')
       const a = await askFn(asked, history, live.current.flag, attached)
       answer = a.answer
-      setItems((list) => [...list, { id: nextId.current++, role: 'assistant', content: a.answer, sources: a.sources, model: a.model }])
+      const id = nextId.current++
+      setItems((list) => [...list, { id, role: 'assistant', content: a.answer, sources: a.sources, model: a.model }])
+      // Kept after it is shown: a failed save never takes the answer away.
+      saveAsk(scope, { question: asked, answer: a.answer, sources: a.sources, model: a.model, withFiles: files.length > 0 })
+        .then((rowId) => {
+          savedNow.current.add(rowId)
+          setItems((list) => list.map((x) => (x.id === id ? { ...x, saved: { id: rowId, verdict: null, correction: null } } : x)))
+        })
+        .catch((e: unknown) => toast.error(`This Answer Was Not Saved in History: ${e instanceof Error ? e.message : String(e)}`))
     } catch (e) {
       answer = e instanceof Error ? e.message : String(e)
       setItems((list) => [...list, { id: nextId.current++, role: 'assistant', content: answer }])
@@ -280,23 +376,48 @@ export function StandardsAskPanel({
         onSendAgain: () => void ask(text, quote),
       }
     }
-    const before = items.slice(0, index).reverse().find((x) => x.role === 'user')
+    const before = shown.slice(0, index).reverse().find((x) => x.role === 'user')
     if (!before) return shared
     const { quote, text } = splitQuote(before.content)
     return { ...shared, onAskAgain: () => void ask(text, quote) }
   }
 
+  // While searching, only the matching chats are shown.
+  const shown = search.trim() ? pastItems(past) : [...pastItems(past), ...items]
+
+  const mark = (item: ChatItem, verdict: AskVerdict | null, correction: string | null) => {
+    if (!item.saved) return
+    const rowId = item.saved.id
+    setPast((list) => list.map((r) => (r.id === rowId ? { ...r, verdict, correction } : r)))
+    setItems((list) => list.map((x) => (x.saved?.id === rowId ? { ...x, saved: { id: rowId, verdict, correction } } : x)))
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <input
+        type="search"
+        className="h-8 w-full shrink-0 border border-stone-300 bg-white px-2 text-sm outline-none focus:border-amber-600"
+        placeholder="Search Earlier Questions and Answers…"
+        aria-label="Search Earlier Questions and Answers"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      {pastError ? <p className="text-xs text-red-700">Earlier Chats Could Not Be Loaded: {pastError}</p> : null}
       <div ref={scrollRef} className="relative min-h-[16rem] flex-1 space-y-3 overflow-y-auto">
-        {!items.length ? <p className="text-sm text-muted-foreground">{intro}</p> : null}
-        {items.map((m, i) => (
+        {pastMore ? (
+          <button type="button" className={cn(smallBtn, 'border-stone-300 bg-white')} onClick={loadOlder}>
+            Load Older Chats
+          </button>
+        ) : null}
+        {!shown.length ? <p className="text-sm text-muted-foreground">{search.trim() ? 'No Earlier Chat Matches This Search.' : intro}</p> : null}
+        {shown.map((m, i) => (
           <ChatRow
             key={m.id}
             item={m}
             handlers={actionsFor(m, i)}
             canSpeak={speech.synthOk}
             speaking={speech.speakingId === m.id}
+            onMark={(verdict, correction) => mark(m, verdict, correction)}
             onSpeak={() => (speech.speakingId === m.id ? speech.stopSpeaking() : void speech.speak(m.content, m.id, AUTO_VOICE_LANG))}
           />
         ))}
