@@ -320,7 +320,7 @@ function quotationStylesCss(tpl: FinanceDocumentTemplate): string {
     border: ${hairSoft}; padding: 5px 4px; vertical-align: middle;
     font-size: ${Math.max(size - 1, 8)}pt; color: #1c1917;
   }
-  .items .item-details { font-size: 0.85em; color: #444; margin-top: 2px; }
+  .items .item-details { font-size: 0.85em; color: #444; margin-top: 2px; white-space: pre-wrap; }
   .items tr:first-child > * { border-top: none; }
   .items tr:last-child > * { border-bottom: none; }
   .items tr > *:first-child { border-left: none; }

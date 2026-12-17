@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import {
   Select,
   SelectContent,
@@ -104,6 +105,7 @@ import {
 } from '@/features/finance/sale/shared/invoiceBalanceApi'
 import { parseLabSettingsRow } from '@/features/settings/lab-settings/labSettingsDb'
 import { computeClientSaleBalance } from '@/features/finance/sale/shared/clientSaleBalance'
+import { fetchLastItemDescription } from '@/features/finance/sale/shared/lastItemDescription'
 import { invoicePlaceOfSupply, refreshSaleLedgerCache } from '@/features/finance/sale/shared/saleDocumentsApi'
 import { supabase } from '@/lib/supabaseClient'
 import { toast } from 'sonner'
@@ -330,32 +332,17 @@ function loadLineColumns(): Record<LineColumnKey, boolean> {
   }
 }
 
-function joinLineItemText(description: string, details: string): string {
-  const name = description.trim().replace(/\s+/g, ' ')
-  const detail = details.trim().replace(/\s+/g, ' ')
-  if (!name) return detail
-  if (!detail) return name
-  return `${name} — ${detail}`
-}
-
-function splitLineItemText(value: string): { description: string; details: string } {
-  const normalized = value.replace(/\r\n/g, '\n').replace(/\s+/g, ' ').trim()
-  const sep = ' — '
-  const idx = normalized.indexOf(sep)
-  if (idx >= 0) {
-    return {
-      description: normalized.slice(0, idx).trim(),
-      details: normalized.slice(idx + sep.length).trim(),
-    }
-  }
-  const nl = normalized.indexOf('\n')
-  if (nl >= 0) {
-    return {
-      description: normalized.slice(0, nl).trim(),
-      details: normalized.slice(nl + 1).trim(),
-    }
-  }
-  return { description: normalized, details: '' }
+/** The item and, under it, the description typed for it: one cell, as they print. */
+function LineItemText({ line }: { line: QuotationLineForm }) {
+  if (!line.description.trim() && !line.details.trim()) return <>—</>
+  return (
+    <>
+      <span className="block font-semibold">{line.description.trim()}</span>
+      {line.details.trim() ? (
+        <span className="mt-0.5 block whitespace-pre-wrap text-xs font-normal text-stone-600">{line.details.trim()}</span>
+      ) : null}
+    </>
+  )
 }
 
 export function QuotationFormView({
@@ -820,9 +807,20 @@ export function QuotationFormView({
         ? { gstPercent: String(gstPercent) }
         : {}),
     })
-    const combined = joinLineItemText(description, details)
-    setDescQueryByKey((prev) => ({ ...prev, [lineKey]: combined }))
+    setDescQueryByKey((prev) => ({ ...prev, [lineKey]: description }))
     setDescOpenByKey((prev) => ({ ...prev, [lineKey]: false }))
+    // The description last saved with this item takes the master's place, unless something was typed meanwhile.
+    void fetchLastItemDescription(documentKind, description, itemCode)
+      .then((last) => {
+        if (!last || last === details) return
+        onChange((prev) => ({
+          ...prev,
+          lines: prev.lines.map((l) =>
+            l.key === lineKey && l.description === description && l.details === details ? { ...l, details: last } : l,
+          ),
+        }))
+      })
+      .catch(() => undefined)
   }
 
   const addLine = () => {
@@ -930,10 +928,8 @@ export function QuotationFormView({
     const map: Record<string, FilterComboboxOption[]> = {}
     for (const line of form.lines) {
       const open = Boolean(descOpenByKey[line.key])
-      const raw = open
-        ? (descQueryByKey[line.key] ?? joinLineItemText(line.description, line.details))
-        : joinLineItemText(line.description, line.details)
-      const q = splitLineItemText(raw).description.trim().toLowerCase() || raw.trim().toLowerCase()
+      const raw = open ? (descQueryByKey[line.key] ?? line.description) : line.description
+      const q = raw.trim().toLowerCase()
       map[line.key] = !q
         ? productOptions
         : productOptions.filter((opt) => {
@@ -1421,8 +1417,7 @@ export function QuotationFormView({
             const isLastRow = index === form.lines.length - 1
             const isLast = isLastRow || line.key === editLineKey
             const descOpen = Boolean(descOpenByKey[line.key])
-            const combined = joinLineItemText(line.description, line.details)
-            const descValue = descOpen ? (descQueryByKey[line.key] ?? combined) : combined
+            const descValue = descOpen ? (descQueryByKey[line.key] ?? line.description) : line.description
             const gstSplit = lineTaxBreakdowns[index] ?? lineGstSplit(line, supplyMode)
             return (
               <article
@@ -1488,16 +1483,13 @@ export function QuotationFormView({
                           Item / Description
                         </p>
                         {isLast ? (
+                          <>
                           <FilterCombobox
                             value={descValue}
                             onValueChange={(v) => {
                               setDescQueryByKey((prev) => ({ ...prev, [line.key]: v }))
                               setDescOpenByKey((prev) => ({ ...prev, [line.key]: true }))
-                              const parts = splitLineItemText(v)
-                              patchLine(line.key, {
-                                description: parts.description,
-                                details: parts.details,
-                              })
+                              patchLine(line.key, { description: v })
                             }}
                             options={filteredProductsByQuery[line.key] ?? productOptions}
                             onSelectOption={(opt) => {
@@ -1514,9 +1506,7 @@ export function QuotationFormView({
                               if (open) {
                                 setDescQueryByKey((prev) => ({
                                   ...prev,
-                                  [line.key]:
-                                    prev[line.key] ??
-                                    joinLineItemText(line.description, line.details),
+                                  [line.key]: prev[line.key] ?? line.description,
                                 }))
                                 if (productOptions.length === 0) void onReloadProducts()
                               }
@@ -1533,23 +1523,27 @@ export function QuotationFormView({
                                 label: 'Add New Product / Service',
                                 onSelect: () => {
                                   setAddProductLineKey(line.key)
-                                  setAddProductInitialName(
-                                    splitLineItemText(
-                                      descQueryByKey[line.key] ??
-                                        joinLineItemText(line.description, line.details),
-                                    ).description.trim(),
-                                  )
+                                  setAddProductInitialName((descQueryByKey[line.key] ?? line.description).trim())
                                 },
                               },
                             ]}
                           />
+                          <Textarea
+                            className="mt-1.5 !min-h-[52px] resize-y border-stone-500 bg-white px-2 py-1.5 text-left text-sm"
+                            rows={2}
+                            value={line.details}
+                            onChange={(e) => patchLine(line.key, { details: e.target.value })}
+                            aria-label="Item Description"
+                            placeholder="Description"
+                          />
+                          </>
                         ) : (
                           <p
                             className="cursor-pointer whitespace-pre-wrap break-words text-sm font-semibold text-[#1c1917]"
                             title="Edit Line"
                             onClick={() => setEditLineKey(line.key)}
                           >
-                            {combined || '—'}
+                            <LineItemText line={line} />
                           </p>
                         )}
                       </div>
@@ -1928,8 +1922,7 @@ export function QuotationFormView({
                 const isLastRow = index === form.lines.length - 1
                 const isLast = isLastRow || line.key === editLineKey
                 const descOpen = Boolean(descOpenByKey[line.key])
-                const combined = joinLineItemText(line.description, line.details)
-                const descValue = descOpen ? (descQueryByKey[line.key] ?? combined) : combined
+                const descValue = descOpen ? (descQueryByKey[line.key] ?? line.description) : line.description
                 const cellTextClass =
                   'align-middle px-2 py-1.5 text-center text-sm text-stone-800'
                 const gstSplit = lineTaxBreakdowns[index] ?? lineGstSplit(line, supplyMode)
@@ -1985,11 +1978,7 @@ export function QuotationFormView({
                             onValueChange={(v) => {
                               setDescQueryByKey((prev) => ({ ...prev, [line.key]: v }))
                               setDescOpenByKey((prev) => ({ ...prev, [line.key]: true }))
-                              const parts = splitLineItemText(v)
-                              patchLine(line.key, {
-                                description: parts.description,
-                                details: parts.details,
-                              })
+                              patchLine(line.key, { description: v })
                             }}
                             options={filteredProductsByQuery[line.key] ?? productOptions}
                             onSelectOption={(opt) => {
@@ -2006,9 +1995,7 @@ export function QuotationFormView({
                               if (open) {
                                 setDescQueryByKey((prev) => ({
                                   ...prev,
-                                  [line.key]:
-                                    prev[line.key] ??
-                                    joinLineItemText(line.description, line.details),
+                                  [line.key]: prev[line.key] ?? line.description,
                                 }))
                                 if (productOptions.length === 0) void onReloadProducts()
                               }
@@ -2025,15 +2012,18 @@ export function QuotationFormView({
                                 label: 'Add New Product / Service',
                                 onSelect: () => {
                                   setAddProductLineKey(line.key)
-                                  setAddProductInitialName(
-                                    splitLineItemText(
-                                      descQueryByKey[line.key] ??
-                                        joinLineItemText(line.description, line.details),
-                                    ).description.trim(),
-                                  )
+                                  setAddProductInitialName((descQueryByKey[line.key] ?? line.description).trim())
                                 },
                               },
                             ]}
+                          />
+                          <Textarea
+                            className="mt-1.5 !min-h-[52px] resize-y border-stone-500 bg-white px-2 py-1.5 text-left text-sm"
+                            rows={2}
+                            value={line.details}
+                            onChange={(e) => patchLine(line.key, { details: e.target.value })}
+                            aria-label="Item Description"
+                            placeholder="Description"
                           />
                         </td>
                         {visibleLineColumns.make ? (
@@ -2251,7 +2241,7 @@ export function QuotationFormView({
                       <>
                         <td className="sticky left-12 z-[1] min-w-[220px] bg-[#f7f3eb] px-2 py-1.5 text-left align-middle text-sm text-stone-800">
                           <p className="whitespace-pre-wrap break-words leading-snug">
-                            {combined || '—'}
+                            <LineItemText line={line} />
                           </p>
                         </td>
                         {visibleLineColumns.make ? (

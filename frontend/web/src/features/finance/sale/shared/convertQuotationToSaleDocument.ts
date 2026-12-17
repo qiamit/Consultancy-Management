@@ -213,12 +213,12 @@ export async function convertPurchaseOrderToBillIfNeeded(
           unit_rate?: number | null
           unit_of_item?: string | null
           gst_rate?: string | null
-          extra?: { hsn_sac?: string | null } | null
+          extra?: { hsn_sac?: string | null; details?: string | null } | null
         }
         return {
           key: `po-${index}`,
           description: String(line.item_description ?? ''),
-          details: '',
+          details: String(line.extra?.details ?? ''),
           make: '',
           hsnSac: String(line.extra?.hsn_sac ?? ''),
           itemCode: '',
