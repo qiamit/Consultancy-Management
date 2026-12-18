@@ -26,6 +26,8 @@ import {
   type ReportRow,
   type StockRow,
 } from '../books/booksApi'
+import { GstReturnsPanel } from './GstReturnsPanel'
+import type { GstReturnKind } from './gstReturns'
 
 const REPORTS = [
   { id: 'gst_sales', label: 'GST Sales' },
@@ -39,7 +41,13 @@ const REPORTS = [
   { id: 'tds_payable', label: 'TDS Payable' },
   { id: 'ageing', label: 'Ageing' },
   { id: 'stock', label: 'Current Stock' },
+  { id: 'gstr1', label: 'GSTR-1' },
+  { id: 'gstr3b', label: 'GSTR-3B' },
+  { id: 'gstr9', label: 'GSTR-9' },
 ]
+
+/** GST return files (JSON) have their own period picker and no table. */
+const GST_RETURNS = new Set(['gstr1', 'gstr3b', 'gstr9'])
 
 export default function ReportsPage() {
   // Re-render when the date format or currency is changed in Company Settings.
@@ -69,6 +77,7 @@ export default function ReportsPage() {
   const loading = loadedKey !== requestKey
 
   useEffect(() => {
+    if (GST_RETURNS.has(report)) return
     let cancelled = false
     const key = `${report}|${from}|${to}`
     const request: Promise<() => void> =
@@ -136,7 +145,7 @@ export default function ReportsPage() {
   const hsnCells = showsHsnSummary ? hsnSummaryCells(hsnSummary ?? [], false) : []
   /** A report drawn by its own table; every other report shows the plain list. */
   const ownTable =
-    isTdsList || report === 'ageing' || report === 'stock' || report === 'b2b_b2c' ||
+    GST_RETURNS.has(report) || isTdsList || report === 'ageing' || report === 'stock' || report === 'b2b_b2c' ||
     ((report === 'gst_sales' || report === 'gst_purchase' || report === 'hsn_sales') &&
       (loading || showsGstRegister || showsPurchaseRegister || showsHsnSummary))
 
@@ -250,7 +259,8 @@ export default function ReportsPage() {
             </Button>
           ))}
         </div>
-        <div className="flex flex-wrap gap-3">
+        {GST_RETURNS.has(report) ? <GstReturnsPanel key={report} kind={report as GstReturnKind} /> : null}
+        <div className={GST_RETURNS.has(report) ? 'hidden' : 'flex flex-wrap gap-3'}>
           <div className="space-y-2">
             <Label htmlFor="report-from">From</Label>
             <Input id="report-from" className="min-h-10" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
@@ -260,8 +270,8 @@ export default function ReportsPage() {
             <Input id="report-to" className="min-h-10" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
         </div>
-        {message ? <p className="text-sm text-red-700">{message}</p> : null}
-        <div className="flex flex-wrap gap-2">
+        {message && !GST_RETURNS.has(report) ? <p className="text-sm text-red-700">{message}</p> : null}
+        <div className={GST_RETURNS.has(report) ? 'hidden' : 'flex flex-wrap gap-2'}>
           <Button type="button" variant="outline" className="min-h-10" disabled={loading || !exportCount} onClick={() => exportReport('xlsx')}><Download size={15} /> Excel</Button>
           <Button type="button" variant="outline" className="min-h-10" disabled={loading || !exportCount} onClick={() => exportReport('csv')}><Download size={15} /> CSV</Button>
         </div>

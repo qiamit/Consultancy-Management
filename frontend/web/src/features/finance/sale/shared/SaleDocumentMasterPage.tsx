@@ -3,6 +3,7 @@ import { useConfirmDialog } from '@/components/ui/useConfirmDialog'
 import { limsDarkBarGlowStyle, limsPageShellClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import { activePickerClients, getPickerClients, isVendorClient, type PickerClientRow } from '@/lib/clientsCache'
+import { useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabaseClient'
 import { UNSAVED_CLOSE_MESSAGE, useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard'
 import { useFormDialogOpenChange } from '@/lib/formDialogOpenChange'
@@ -165,6 +166,7 @@ function isAbortOrLockError(err: unknown): boolean {
  */
 export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleConfig }) {
   const { editId, setEdit } = useMasterUiSearchState()
+  const navigate = useNavigate()
   const [confirm, confirmDialog] = useConfirmDialog()
   const hydratedEditRef = useRef<string | null>(null)
   const [rows, setRows] = useState<QuotationRow[]>([])
@@ -561,6 +563,34 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         hsnSac: DEFAULT_CONSULTANCY_SAC,
         gstPercent: DEFAULT_CONSULTANCY_GST,
       }))
+    }
+    // Opened from an invoice's Receipt Entry button: the party, the invoice and the amount due come filled in.
+    const asked =
+      config.documentKind === 'paymentReceipt'
+        ? ((window.history.state as { usr?: { receiptFor?: { party?: string; invoice?: string; amount?: number } } } | null)?.usr
+            ?.receiptFor ?? null)
+        : null
+    const partyId = String(asked?.party ?? '').trim()
+    const invoiceNo = String(asked?.invoice ?? '').trim()
+    if (partyId) {
+      const { data: party } = await supabase
+        .from('clients')
+        .select('company_name, gst_number, address, district, pin_code, state, country')
+        .eq('id', partyId)
+        .maybeSingle()
+      const p = party as Record<string, string | null> | null
+      if (p) {
+        draft.clientId = partyId
+        draft.clientName = String(p.company_name ?? '').trim()
+        draft.clientGstNumber = String(p.gst_number ?? '').trim()
+        draft.clientAddress = [p.address, p.district, p.pin_code, p.state, p.country]
+          .map((part) => String(part ?? '').trim())
+          .filter(Boolean)
+          .join(', ')
+        draft.referenceNo = invoiceNo
+        const due = Number(asked?.amount)
+        if (Number.isFinite(due) && due > 0) draft.paymentAmount = String(due)
+      }
     }
     setForm({
       ...draft,
@@ -1021,6 +1051,24 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
             )
           }}
           onEmailClient={handleEmailClient}
+          onReceivePayment={
+            config.documentKind === 'invoice'
+              ? (row) => {
+                  // A new receipt for this party, against this invoice, for what is still due.
+                  const due = outstandingById[row.id] ?? row.grand_total
+                  // Sent as navigation state, not in the address: it is gone once the form is closed,
+                  // so the next Add New on the receipt page starts empty.
+                  navigate('/finance/sale/payment-receipt?edit=new', {
+                    state: { receiptFor: { party: row.client_id ?? '', invoice: row.quotation_number, amount: due } },
+                  })
+                }
+              : undefined
+          }
+          onViewLedger={
+            config.documentKind === 'invoice'
+              ? (row) => navigate(`/finance/ledger?party=${encodeURIComponent(row.client_id ?? '')}`)
+              : undefined
+          }
           emailBusyId={emailBusyId}
           onStatusChange={(row, status) => void handleStatusChange(row, status)}
           emptyPrimary={emptyPrimary}

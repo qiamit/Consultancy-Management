@@ -1,4 +1,4 @@
-import { Building2, Download, Eye, Mail, Pencil, Printer } from 'lucide-react'
+import { BookOpen, Building2, Download, Eye, IndianRupee, Mail, Pencil, Printer } from 'lucide-react'
 import { getCurrencySymbol } from '@/lib/appCurrency'
 import { Button } from '@/components/ui/button'
 import {
@@ -96,6 +96,8 @@ function RowActions({
   onPrint,
   onDownloadPdf,
   onEmailClient,
+  onReceivePayment,
+  onViewLedger,
 }: {
   row: QuotationRow
   busy: boolean
@@ -106,6 +108,8 @@ function RowActions({
   onPrint: (row: QuotationRow) => void
   onDownloadPdf: (row: QuotationRow) => void
   onEmailClient?: (row: QuotationRow) => void
+  onReceivePayment?: (row: QuotationRow) => void
+  onViewLedger?: (row: QuotationRow) => void
 }) {
   return (
     <div className="flex shrink-0 items-center gap-0.5">
@@ -165,6 +169,33 @@ function RowActions({
           onClick={() => onEmailClient(row)}
         >
           <Mail size={16} />
+        </Button>
+      ) : null}
+      {onReceivePayment ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className={ghostBtnClass}
+          aria-label={`Receipt Entry for ${row.quotation_number}`}
+          title="Receipt Entry (Payment Received)"
+          onClick={() => onReceivePayment(row)}
+        >
+          <IndianRupee size={16} />
+        </Button>
+      ) : null}
+      {onViewLedger ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className={ghostBtnClass}
+          aria-label={`Ledger of ${row.client_name}`}
+          title="View Party Ledger"
+          disabled={!row.client_id}
+          onClick={() => onViewLedger(row)}
+        >
+          <BookOpen size={16} />
         </Button>
       ) : null}
     </div>
@@ -266,6 +297,8 @@ export function QuotationTable({
   onPrint,
   onDownloadPdf,
   onEmailClient,
+  onReceivePayment,
+  onViewLedger,
   emailBusyId = null,
   onStatusChange,
   onRetry,
@@ -290,6 +323,9 @@ export function QuotationTable({
   onPrint: (row: QuotationRow) => void
   onDownloadPdf: (row: QuotationRow) => void
   onEmailClient?: (row: QuotationRow) => void
+  /** Tax invoice list: open a new Payment Receipt against the invoice, and the party's ledger. */
+  onReceivePayment?: (row: QuotationRow) => void
+  onViewLedger?: (row: QuotationRow) => void
   emailBusyId?: string | null
   onStatusChange: (row: QuotationRow, status: QuotationStatus) => void
   onRetry?: () => void
@@ -530,6 +566,8 @@ export function QuotationTable({
                           onPrint={onPrint}
                           onDownloadPdf={onDownloadPdf}
                           onEmailClient={onEmailClient}
+                          onReceivePayment={onReceivePayment}
+                          onViewLedger={onViewLedger}
                         />
                       </div>
                     </div>
@@ -699,6 +737,8 @@ export function QuotationTable({
                             onPrint={onPrint}
                             onDownloadPdf={onDownloadPdf}
                             onEmailClient={onEmailClient}
+                            onReceivePayment={onReceivePayment}
+                            onViewLedger={onViewLedger}
                           />
                         </div>
                       </TableCell>
