@@ -289,7 +289,7 @@ export function defaultPlantLayoutBoxes(): PlantLayoutBox[] {
       tone: 'amber' as const,
       shape: 'rectangle' as const,
     },
-  ].map((b) => normalizeBox(b))
+  ].map((b) => normalizeBox({ fillHex: '', colorName: '', labelDegrees: 0, freehandPoints: [], ...b }))
 }
 
 export function emptyPlantLayoutBox(

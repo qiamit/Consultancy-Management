@@ -41,5 +41,5 @@ export async function downloadMergedOslTestRequestPdfs(
   const bytes = await mergeSelectedOslTestRequestPdfs(rows)
   const safeName = filename.trim().replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()
   const withExt = /\.pdf$/i.test(safeName) ? safeName : `${safeName || 'OSL Test Request'}.pdf`
-  triggerPdfDownload(new Blob([bytes], { type: 'application/pdf' }), withExt)
+  triggerPdfDownload(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }), withExt)
 }

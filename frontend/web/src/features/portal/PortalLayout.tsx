@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { PageSuspense } from '@/components/routing/PageLoading'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { ClipboardList, FileBadge2, FlaskConical, LayoutDashboard, LogOut, Menu, Package, ShieldCheck, X } from 'lucide-react'
 import { signOut, useAuth } from '@/hooks/useAuth'
@@ -137,7 +138,9 @@ export default function PortalLayout() {
           </header>
           <main className="mx-auto w-full max-w-6xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
             {error ? <p className="mb-3 border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p> : null}
-            <Outlet />
+            <PageSuspense>
+              <Outlet />
+            </PageSuspense>
           </main>
           <footer className="px-4 py-3 text-center text-[11px] text-stone-500">
             Q Engineering · info@qengineering.in · Licence details are maintained by Q Engineering.

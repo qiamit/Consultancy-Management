@@ -231,7 +231,7 @@ export async function copyBisModulePayload(
   return true
 }
 
-function asRows<T extends Record<string, string>>(
+function asRows<T extends { [K in keyof T]?: string }>(
   raw: unknown,
   keys: (keyof T)[],
 ): T[] {
@@ -250,7 +250,7 @@ export function parseTopManagementPayload(
   payload: Record<string, unknown> | null,
 ): TopManagementModulePayload {
   return {
-    rows: asRows<TopManagementRow>(payload?.rows, [
+    rows: asRows<Omit<TopManagementRow, 'applySignatureToDocuments' | 'isAuthorizedSignatory'>>(payload?.rows, [
       'personName',
       'designation',
       'email',
@@ -304,7 +304,7 @@ export function parseTechnicalStaffPayload(
   payload: Record<string, unknown> | null,
 ): TechnicalStaffModulePayload {
   return {
-    rows: asRows<TechnicalStaffRow>(payload?.rows, [
+    rows: asRows<Omit<TechnicalStaffRow, 'applySignatureToDocuments'>>(payload?.rows, [
       'personName',
       'designation',
       'educationalQualification',

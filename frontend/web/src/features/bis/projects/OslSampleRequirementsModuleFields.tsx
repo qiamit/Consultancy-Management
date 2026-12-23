@@ -2089,31 +2089,6 @@ export function OslSampleRequirementsModuleFields({
       fetching: reportFetchId === row.id,
     })
 
-  const renderDocButtons = (row: OslSampleRequirementRow) => (
-    <div className="inline-flex flex-wrap items-center gap-0.5">
-      {renderTestRequestMenu(row)}
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        className={cn(
-          limsOutlineBtnClass,
-          actionBtnClass,
-          row.courierSlipStoragePath.trim()
-            ? 'border-amber-600 bg-amber-50 text-amber-950'
-            : null,
-        )}
-        disabled={disabled}
-        title="Courier Slip — preview Test Request, then Print / Download PDF"
-        aria-label="Courier Slip"
-        onClick={() => openCourierSlipPicker(row)}
-      >
-        <Package size={14} aria-hidden />
-      </Button>
-      {renderTestReportMenu(row)}
-    </div>
-  )
-
   const renderDocTiles = (row: OslSampleRequirementRow) => {
     const hasCourier = Boolean(row.courierSlipStoragePath.trim())
     const tileClass =

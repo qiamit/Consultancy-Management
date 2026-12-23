@@ -56,9 +56,8 @@ export function parsePartCReportColumns(raw: unknown): PartCReportColumnVisibili
 
   const o = raw as Record<string, unknown>
   for (const col of PART_C_REPORT_COLUMN_DEFS) {
-    if (typeof o[col.key] === 'boolean') {
-      out[col.key] = o[col.key]
-    }
+    const value = o[col.key]
+    if (typeof value === 'boolean') out[col.key] = value
   }
 
   const anyVisible = PART_C_REPORT_COLUMN_DEFS.some((col) => out[col.key])

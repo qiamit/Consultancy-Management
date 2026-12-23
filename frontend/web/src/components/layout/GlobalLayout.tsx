@@ -16,6 +16,7 @@ import {
 import { useAuth, signOut } from '@/hooks/useAuth'
 import { useIsNarrowScreen } from '@/hooks/useIsNarrowScreen'
 import { supabase } from '@/lib/supabaseClient'
+import { PageSuspense } from '@/components/routing/PageLoading'
 import { RequireModuleAccess } from '@/components/auth/RequireModuleAccess'
 import { DESKTOP_NAV_QUERY, useIsDesktopNav, useSidebarMode, writeSidebarMode } from '@/lib/sidebarMode'
 import { NavHoverMenu, SidebarLockButton } from './NavHoverMenu'
@@ -645,7 +646,9 @@ export default function GlobalLayout() {
         <OfflineBanner />
         <main className="app-shell-main pb-[env(safe-area-inset-bottom)]">
           <RequireModuleAccess>
-            <Outlet />
+            <PageSuspense>
+              <Outlet />
+            </PageSuspense>
           </RequireModuleAccess>
         </main>
 

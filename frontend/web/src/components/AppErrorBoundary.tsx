@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { isPageLoadError } from '@/lib/lazyPage'
 import { limsOutlineBtnClass, limsPrimaryBtnClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 
@@ -36,6 +37,7 @@ export class AppErrorBoundary extends Component<Props, State> {
 
   render() {
     if (!this.state.error) return this.props.children
+    const notDownloaded = isPageLoadError(this.state.error)
 
     return (
       <div className="flex min-h-[100dvh] items-center justify-center bg-stone-100 p-4 text-stone-900">
@@ -44,10 +46,13 @@ export class AppErrorBoundary extends Component<Props, State> {
             <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">
               Consultancy Pro
             </p>
-            <h1 className="mt-1 text-lg font-semibold text-stone-900">Something went wrong</h1>
+            <h1 className="mt-1 text-lg font-semibold text-stone-900">
+              {notDownloaded ? 'This page could not be loaded' : 'Something went wrong'}
+            </h1>
             <p className="mt-2 text-sm text-stone-600">
-              The page hit an unexpected error. Your data on the server is unchanged. Reload the
-              page, or go home and try again.
+              {notDownloaded
+                ? 'Check your internet connection, then reload the page.'
+                : 'The page hit an unexpected error. Your data on the server is unchanged. Reload the page, or go home and try again.'}
             </p>
           </div>
           {import.meta.env.DEV ? (

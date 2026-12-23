@@ -681,16 +681,10 @@ export async function generateCmpf311Section(input: {
   if (usesStandardCmpf311Notes(input.target)) return { annexureSections: [], testRows: [], notes: CMPF311_REQUIRED_NOTES.map((note) => ({ ...note })) }
   if (input.target === 'annexure-c') return generateFixedAnnexureC(input)
 
-  const outputShape = input.target === 'annexure-c'
-    ? '{"sections":[{"title":"Laboratory","content":"..."},{"title":"Quality Assurance Plan","content":"..."}]}'
-    : input.target === 'test-table'
+  const outputShape = input.target === 'test-table'
     ? '{"rows":[{"clause":"...","requirement":"...","testMethod":"...","testMethodClause":"...","testEquipmentRequirement":"R or S","noOfSample":"1","frequency":"...","remarks":"..."}]}'
       : '{"notes":[{"title":"Subcontracted laboratory","description":"..."}]}'
-  const targetLabel = input.target === 'annexure-c'
-    ? 'Annexure C'
-    : input.target === 'test-table'
-      ? 'SIT test table'
-      : 'Notes'
+  const targetLabel = input.target === 'test-table' ? 'SIT test table' : 'Notes'
   const requestContext = [
     `IS code: ${input.isNumber || 'not specified'}`,
     `Product: ${input.productTitle || 'not specified'}`,
@@ -841,9 +835,6 @@ export async function generateCmpf311Section(input: {
     if (!hasTargetContent(result)) {
       throw new Error(`AI returned no usable ${input.target === 'test-table' ? 'test rows' : input.target === 'notes' ? 'notes' : 'Annexure C descriptions'} after re-reading the Product Manual. ${responseShape(retryParsed)}`)
     }
-  }
-  if (input.target === 'annexure-c' && !hasTargetContent(result)) {
-    throw new Error('AI returned no Annexure C sections. Check that the Product Manual has selectable text and try again.')
   }
   if (input.target === 'test-table' && !hasTargetContent(result)) {
     throw new Error('AI returned no test rows. Check that the Product Manual contains a Scheme of Inspection and Testing table.')

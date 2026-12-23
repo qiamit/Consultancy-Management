@@ -172,6 +172,8 @@ function RowActions({
 export function IsCodesTable({
   rows,
   loading = false,
+  error = null,
+  searchActive = false,
   selectedIds,
   idsWithFiles,
   sortKey,
@@ -186,6 +188,9 @@ export function IsCodesTable({
 }: {
   rows: IsCodeRow[]
   loading?: boolean
+  /** Why the list could not be loaded. */
+  error?: string | null
+  searchActive?: boolean
   selectedIds: Set<string>
   idsWithFiles: Set<string>
   sortKey: IsCodeSortKey
@@ -206,11 +211,15 @@ export function IsCodesTable({
     <div className={cn(limsPanelClass, 'flex h-full min-h-0 flex-col bg-[#f7f3eb]')}>
       {loading ? (
         <div className="flex flex-1 items-center justify-center px-4 py-16 text-sm text-stone-500" role="status">
-          Loading IS codes…
+          Loading IS Codes…
+        </div>
+      ) : error ? (
+        <div className="flex flex-1 items-center justify-center px-4 py-16 text-center text-sm text-destructive" role="alert">
+          The IS Codes Could Not Be Loaded: {error}
         </div>
       ) : rows.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-4 py-16 text-sm text-stone-500">
-          No IS codes found.
+          {searchActive ? 'No IS Code Matches This Search.' : 'No IS Codes Yet.'}
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-auto overscroll-contain [-webkit-overflow-scrolling:touch]">

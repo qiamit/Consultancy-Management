@@ -749,7 +749,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
             hsn_sac: l.hsnSac || null,
             item_code: l.itemCode || null,
             quantity: parseMoney(l.quantity),
-            unit: l.unit || null,
+            unit: l.unit,
             rate: parseMoney(l.rate),
             amount: parseMoney(l.quantity) * parseMoney(l.rate),
             discount_percent: parseMoney(l.discountPercent),

@@ -1,54 +1,62 @@
-import GlobalLayout from '@/components/layout/GlobalLayout'
-import DashboardPage from '@/features/dashboard/DashboardPage'
-import LabSettingsPage from '@/features/settings/LabSettingsPage'
-import UserManagementPage from '@/features/settings/UserManagementPage'
-import ModuleAccessPage from '@/features/settings/ModuleAccessPage'
-import AiSettingsPage from '@/features/settings/AiSettingsPage'
-import EmailLogPage from '@/features/settings/email-log/EmailLogPage'
-import ChangeHistoryPage from '@/features/settings/change-history/ChangeHistoryPage'
-import StandardsLibraryPage from '@/features/settings/standards-library/StandardsLibraryPage'
-import ApiKeysPage from '@/features/settings/api-keys/ApiKeysPage'
-import HelpPage from '@/features/help/HelpPage'
-import ContactUsPage from '@/features/contact/ContactUsPage'
-import ClientsPage from '@/features/masters/ClientsPage'
-import IsCodesPage from '@/features/masters/IsCodesPage'
-import ProductServicesPage from '@/features/masters/ProductServicesPage'
-import LaboratoriesMasterPage from '@/features/masters/laboratories/LaboratoriesMasterPage'
-import BisBranchOfficesMasterPage from '@/features/masters/bis-branch-offices/BisBranchOfficesMasterPage'
-import QuotationPage from '@/features/finance/sale/quotation/QuotationPage'
-import ProformaInvoicePage from '@/features/finance/sale/proforma-invoice/ProformaInvoicePage'
-import InvoicePage from '@/features/finance/sale/invoice/InvoicePage'
-import CreditNotePage from '@/features/finance/sale/credit-note/CreditNotePage'
-import PaymentReceiptPage from '@/features/finance/sale/payment-receipt/PaymentReceiptPage'
-import PurchaseBillPage from '@/features/finance/purchase/bill/PurchaseBillPage'
-import PaymentMadePage from '@/features/finance/purchase/payment/PaymentMadePage'
-import DebitNotePage from '@/features/finance/purchase/debit-note/DebitNotePage'
-import PurchaseOrderPage from '@/features/finance/purchase/order/PurchaseOrderPage'
-import RefundPage from '@/features/finance/sale/refund/RefundPage'
-import SalesDebitNotePage from '@/features/finance/sale/debit-note/SalesDebitNotePage'
-import ExpensePage from '@/features/finance/expense/ExpensePage'
-import LedgerPage from '@/features/finance/ledger/LedgerPage'
-import InventoryPage from '@/features/finance/inventory/InventoryPage'
-import AccountsPage from '@/features/finance/accounts/AccountsPage'
-import JournalPage from '@/features/finance/journal/JournalPage'
-import StatementsPage from '@/features/finance/statements/StatementsPage'
-import ReportsPage from '@/features/finance/reports/ReportsPage'
-import BisProjectsMasterPage from '@/features/bis/projects/BisProjectsMasterPage'
-import BisLicenseLifecyclePage from '@/features/bis/renewals/BisLicenseLifecyclePage'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
-import BisSurveillanceMasterPage from '@/features/bis/surveillance/BisSurveillanceMasterPage'
-import DailyWorkPage from '@/features/bis/daily-work/DailyWorkPage'
-import StopMarkingMasterPage from '@/features/bis/stop-marking/StopMarkingMasterPage'
-import BisKnowledgeSearchPage from '@/features/bis/knowledge-search/BisKnowledgeSearchPage'
-import EmailToolsPage from '@/features/tools/email/EmailToolsPage'
-import MailPage from '@/features/mail/MailPage'
-import CmsToolsPage from '@/features/tools/cms/CmsToolsPage'
-import ClaudeConnectorPage from '@/features/tools/mcp/ClaudeConnectorPage'
 import { RequireAuth } from '@/components/auth/RequireAuth'
-import { useAuth } from '@/hooks/useAuth'
-import PortalLayout from '@/features/portal/PortalLayout'
 import { RequireLaboratoryDirector } from '@/components/auth/RequireLaboratoryDirector'
+import { useAuth } from '@/hooks/useAuth'
+import { lazyPage, warmUpPages } from '@/lib/lazyPage'
+
+// Every page is its own download: opening the app must not wait for the code of all the others.
+const GlobalLayout = lazyPage(() => import('@/components/layout/GlobalLayout'))
+const DashboardPage = lazyPage(() => import('@/features/dashboard/DashboardPage'))
+const LabSettingsPage = lazyPage(() => import('@/features/settings/LabSettingsPage'))
+const UserManagementPage = lazyPage(() => import('@/features/settings/UserManagementPage'))
+const ModuleAccessPage = lazyPage(() => import('@/features/settings/ModuleAccessPage'))
+const AiSettingsPage = lazyPage(() => import('@/features/settings/AiSettingsPage'))
+const EmailLogPage = lazyPage(() => import('@/features/settings/email-log/EmailLogPage'))
+const ChangeHistoryPage = lazyPage(() => import('@/features/settings/change-history/ChangeHistoryPage'))
+const StandardsLibraryPage = lazyPage(() => import('@/features/settings/standards-library/StandardsLibraryPage'))
+const ApiKeysPage = lazyPage(() => import('@/features/settings/api-keys/ApiKeysPage'))
+const HelpPage = lazyPage(() => import('@/features/help/HelpPage'))
+const ContactUsPage = lazyPage(() => import('@/features/contact/ContactUsPage'))
+const ClientsPage = lazyPage(() => import('@/features/masters/ClientsPage'))
+const IsCodesPage = lazyPage(() => import('@/features/masters/IsCodesPage'))
+const ProductServicesPage = lazyPage(() => import('@/features/masters/ProductServicesPage'))
+const LaboratoriesMasterPage = lazyPage(() => import('@/features/masters/laboratories/LaboratoriesMasterPage'))
+const BisBranchOfficesMasterPage = lazyPage(() => import('@/features/masters/bis-branch-offices/BisBranchOfficesMasterPage'))
+const QuotationPage = lazyPage(() => import('@/features/finance/sale/quotation/QuotationPage'))
+const ProformaInvoicePage = lazyPage(() => import('@/features/finance/sale/proforma-invoice/ProformaInvoicePage'))
+const InvoicePage = lazyPage(() => import('@/features/finance/sale/invoice/InvoicePage'))
+const CreditNotePage = lazyPage(() => import('@/features/finance/sale/credit-note/CreditNotePage'))
+const PaymentReceiptPage = lazyPage(() => import('@/features/finance/sale/payment-receipt/PaymentReceiptPage'))
+const PurchaseBillPage = lazyPage(() => import('@/features/finance/purchase/bill/PurchaseBillPage'))
+const PaymentMadePage = lazyPage(() => import('@/features/finance/purchase/payment/PaymentMadePage'))
+const DebitNotePage = lazyPage(() => import('@/features/finance/purchase/debit-note/DebitNotePage'))
+const PurchaseOrderPage = lazyPage(() => import('@/features/finance/purchase/order/PurchaseOrderPage'))
+const RefundPage = lazyPage(() => import('@/features/finance/sale/refund/RefundPage'))
+const SalesDebitNotePage = lazyPage(() => import('@/features/finance/sale/debit-note/SalesDebitNotePage'))
+const ExpensePage = lazyPage(() => import('@/features/finance/expense/ExpensePage'))
+const LedgerPage = lazyPage(() => import('@/features/finance/ledger/LedgerPage'))
+const InventoryPage = lazyPage(() => import('@/features/finance/inventory/InventoryPage'))
+const AccountsPage = lazyPage(() => import('@/features/finance/accounts/AccountsPage'))
+const JournalPage = lazyPage(() => import('@/features/finance/journal/JournalPage'))
+const StatementsPage = lazyPage(() => import('@/features/finance/statements/StatementsPage'))
+const ReportsPage = lazyPage(() => import('@/features/finance/reports/ReportsPage'))
+const BisProjectsMasterPage = lazyPage(() => import('@/features/bis/projects/BisProjectsMasterPage'))
+const BisLicenseLifecyclePage = lazyPage(() => import('@/features/bis/renewals/BisLicenseLifecyclePage'))
+const BisSurveillanceMasterPage = lazyPage(() => import('@/features/bis/surveillance/BisSurveillanceMasterPage'))
+const DailyWorkPage = lazyPage(() => import('@/features/bis/daily-work/DailyWorkPage'))
+const StopMarkingMasterPage = lazyPage(() => import('@/features/bis/stop-marking/StopMarkingMasterPage'))
+const BisKnowledgeSearchPage = lazyPage(() => import('@/features/bis/knowledge-search/BisKnowledgeSearchPage'))
+const EmailToolsPage = lazyPage(() => import('@/features/tools/email/EmailToolsPage'))
+const MailPage = lazyPage(() => import('@/features/mail/MailPage'))
+const CmsToolsPage = lazyPage(() => import('@/features/tools/cms/CmsToolsPage'))
+const ClaudeConnectorPage = lazyPage(() => import('@/features/tools/mcp/ClaudeConnectorPage'))
+
+const PortalLayout = lazyPage(() => import('@/features/portal/PortalLayout'), 'portal')
+export const PortalDashboardPage = lazyPage(() => import('@/features/portal/PortalDashboardPage'), 'portal')
+export const PortalLicencesPage = lazyPage(() => import('@/features/portal/PortalLicencesPage'), 'portal')
+export const PortalLicenceDetailPage = lazyPage(() => import('@/features/portal/PortalLicenceDetailPage'), 'portal')
+export const PortalRecordsPage = lazyPage(() => import('@/features/portal/PortalRecordsPage'), 'portal')
 
 /** Stable route shells — avoid remount when App re-renders after auth/session updates. */
 export function AuthenticatedShell() {
@@ -64,6 +72,10 @@ export function AuthenticatedShell() {
 /** The staff app: Customer Portal logins go to their own area (the database gives them nothing here anyway). */
 function StaffArea({ children }: { children: ReactNode }) {
   const { role, profileReady } = useAuth()
+  const ready = profileReady && role !== 'customer'
+  useEffect(() => {
+    if (ready) warmUpPages('staff')
+  }, [ready])
   if (!profileReady) return null
   if (role === 'customer') return <Navigate to="/portal" replace />
   return <>{children}</>
@@ -82,6 +94,10 @@ export function PortalShell() {
 
 function CustomerArea({ children }: { children: ReactNode }) {
   const { role, profileReady } = useAuth()
+  const ready = profileReady && role === 'customer'
+  useEffect(() => {
+    if (ready) warmUpPages('portal')
+  }, [ready])
   if (!profileReady) return null
   if (role !== 'customer') return <Navigate to="/" replace />
   return <>{children}</>

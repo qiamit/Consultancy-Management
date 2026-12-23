@@ -78,7 +78,6 @@ function formatDisplayDate(dateStr: string): string {
 export function MaintenanceHistoryDialog({
   open,
   onOpenChange,
-  equipmentName,
   assetCode,
   history,
   currentLastDate,
@@ -89,7 +88,6 @@ export function MaintenanceHistoryDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  equipmentName?: string
   assetCode?: string
   history: MaintenanceHistoryRecord[]
   currentLastDate?: string
