@@ -25,6 +25,7 @@ import {
   HelpCircle,
   Library,
   KeyRound,
+  ListChecks,
 } from 'lucide-react'
 
 /** Sidebar navigation. Module Access catalog is generated from this tree. */
@@ -35,6 +36,11 @@ export interface NavItem {
   clause?: string
   children?: NavItem[]
   requiredDesignations?: string[]
+  /**
+   * Opens for anyone who may open one of these modules. Such a page has no row of its own in Module Access: it only
+   * gathers what the user can already see.
+   */
+  accessFrom?: string[]
 }
 
 export interface NavSection {
@@ -51,6 +57,13 @@ export const SIDEBAR_NAV_SECTIONS: NavSection[] = [
     clause: 'bis-operations',
     icon: FolderKanban,
     items: [
+      {
+        label: 'Daily Work',
+        to: '/bis/daily-work',
+        icon: ListChecks,
+        clause: 'bis-daily-work',
+        accessFrom: ['/bis/license-renewals', '/bis/projects', '/bis/expired-licenses', '/bis/stop-marking', '/bis/new-applications'],
+      },
       {
         label: 'BIS New Application',
         to: '/bis/new-applications',
@@ -369,13 +382,13 @@ export const PROFILE_MENU_SECTIONS: NavSection[] = [
 /** Full nav tree (sidebar + profile menu) for Module Access catalog. */
 export const NAV_SECTIONS: NavSection[] = [...SIDEBAR_NAV_SECTIONS, ...PROFILE_MENU_SECTIONS]
 
-export function flattenNavModules(): { key: string; label: string; section: string }[] {
-  const out: { key: string; label: string; section: string }[] = []
+export function flattenNavModules(): { key: string; label: string; section: string; accessFrom?: string[] }[] {
+  const out: { key: string; label: string; section: string; accessFrom?: string[] }[] = []
 
   const walk = (items: NavItem[], section: string) => {
     for (const item of items) {
       if (item.to) {
-        out.push({ key: item.to, label: item.label, section })
+        out.push({ key: item.to, label: item.label, section, accessFrom: item.accessFrom })
       }
       if (item.children?.length) walk(item.children, section)
     }

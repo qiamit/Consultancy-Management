@@ -71,6 +71,7 @@ import {
   ReportsRoute,
   SaleQuotationRoute,
   UserManagementRoute,
+  BisDailyWorkRoute,
 } from '@/routes/routeElements'
 
 export default function App() {
@@ -109,6 +110,7 @@ export default function App() {
         <Route element={<AuthenticatedShell />}>
           <Route index element={<DashboardPage />} />
 
+          <Route path="/bis/daily-work" element={<BisDailyWorkRoute />} />
           <Route path="/bis/new-applications" element={<BisNewApplicationsRoute />} />
           <Route path="/bis/new-inclusion" element={<BisNewInclusionRoute />} />
           <Route path="/bis/license-renewals" element={<BisLicenseRenewalsRoute />} />

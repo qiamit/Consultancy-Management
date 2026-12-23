@@ -18,10 +18,17 @@ export const MODULE_ACCESS_LEVELS: { value: ModuleAccessLevel; label: string }[]
   { value: 'edit', label: 'Edit' },
 ]
 
+/** Pages that open with other modules' access (`accessFrom` in `appNav.ts`), by path. */
+export const INHERITED_ACCESS: ReadonlyMap<string, string[]> = new Map(
+  flattenNavModules().flatMap((m) => (m.accessFrom ? [[m.key, m.accessFrom] as const] : [])),
+)
+
 /** Flattened catalog — always follows the current sidebar tree in `appNav.ts`. */
 export const MODULE_CATALOG: ModuleCatalogEntry[] = [
   { key: '/', label: 'Dashboard', section: 'General' },
-  ...flattenNavModules(),
+  ...flattenNavModules()
+    .filter((m) => !m.accessFrom)
+    .map(({ key, label, section }) => ({ key, label, section })),
 ]
 
 export function moduleSections(): string[] {
