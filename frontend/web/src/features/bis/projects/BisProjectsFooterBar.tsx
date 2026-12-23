@@ -250,6 +250,7 @@ export function BisProjectsFooterBar({
               size="sm"
               className={actionBtnClass}
               onClick={onAutoReminders}
+              aria-label="Auto Reminders"
               title="Renewal Reminders: the Daily Email to the Office and the Emails to Clients"
             >
               <BellRing className="size-3.5 shrink-0 sm:size-4" />
