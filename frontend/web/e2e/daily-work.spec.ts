@@ -1,9 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
+import { signIn as signInAs } from './signIn'
 
-/**
- * Daily Work for a signed-in staff user. The session and every API answer are made up here, so nothing reaches the
- * live API and no account is needed.
- */
+/** Daily Work for a signed-in staff user. */
 
 const DAY = 86_400_000
 /** Today + n days, as the app reads it (local calendar day). */
@@ -45,38 +43,15 @@ const APPLICATIONS = [
   application('a4', 'Finished Cables', 'completed', ago(200)),
 ]
 
-/** Signs in a made-up staff user who may open `modules`, and answers the app's queries. */
-async function signIn(page: Page, modules: string[], failing: string[] = []): Promise<URL[]> {
-  const seen: URL[] = []
-  const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
-  const exp = Math.floor(Date.now() / 1000) + 3600
-  const user = { id: '00000000-0000-4000-8000-000000000001', aud: 'authenticated', role: 'authenticated', email: 'staff@example.invalid', factors: [], app_metadata: {}, user_metadata: {}, created_at: ago(10) }
-  const token = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: user.id, exp, aal: 'aal1', amr: [], role: 'authenticated' })}.c2ln`
-  const session = { access_token: token, refresh_token: 'r', token_type: 'bearer', expires_in: 3600, expires_at: exp, user }
-  await page.addInitScript((s) => localStorage.setItem('sb-api-auth-token', JSON.stringify(s)), session)
-
-  await page.route(/^https:\/\/api\.example\.invalid\//, async (route) => {
-    const request = route.request()
-    const url = new URL(request.url())
-    seen.push(url)
-    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*' }
-    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
-    if (url.pathname.startsWith('/auth/')) return route.fulfill({ json: user, headers })
-    const table = url.pathname.split('/').pop() ?? ''
-    if (failing.includes(table)) return route.fulfill({ status: 400, json: { message: 'made-up failure' }, headers })
-    const kind = url.searchParams.get('project_kind') ?? ''
-    const rows: unknown[] =
-      table === 'user_profiles' ? [{ id: user.id, full_name: 'Test Staff', role: 'staff', designation: 'Executive', status: 'active', must_change_password: false }]
-      : table === 'module_access_rules' ? modules.map((m, i) => ({ id: String(i), subject_type: 'user', subject_key: user.id, subject_label: '', module_key: m, access_level: 'edit', updated_at: ago(1) }))
-      : table === 'bis_renewal_applications' ? RENEWALS
-      : table === 'bis_stop_marking_cases' ? NOTICES
-      : table === 'bis_projects' ? (/application/i.test(kind) ? APPLICATIONS : LICENCES)
-      : []
-    const single = (request.headers()['accept'] ?? '').includes('vnd.pgrst.object')
-    return route.fulfill({ json: single ? rows[0] ?? null : rows, headers: { ...headers, 'content-range': `0-${Math.max(rows.length - 1, 0)}/${rows.length}` } })
+/** The app's queries: the lists above, and a made-up failure for the tables in `failing`. */
+const signIn = (page: Page, modules: string[], failing: string[] = []) =>
+  signInAs(page, modules, ({ table, url }) => {
+    if (failing.includes(table)) throw new Error('made-up failure')
+    if (table === 'bis_renewal_applications') return RENEWALS
+    if (table === 'bis_stop_marking_cases') return NOTICES
+    if (table === 'bis_projects') return /application/i.test(url.searchParams.get('project_kind') ?? '') ? APPLICATIONS : LICENCES
+    return []
   })
-  return seen
-}
 
 const ALL = ['/bis/license-renewals', '/bis/projects', '/bis/stop-marking', '/bis/new-applications']
 const tile = (page: Page, name: string) => page.getByRole('group', { name: 'Lists' }).getByRole('button', { name: new RegExp(`${name}$`) })
@@ -117,7 +92,7 @@ test('a user sees only the lists of their own modules', async ({ page }) => {
   await page.goto('/bis/daily-work')
   await expect(page.getByRole('group', { name: 'Lists' }).getByRole('button')).toHaveCount(1)
   await expect(firms(page)).toHaveCount(3)
-  expect(seen.some((u) => u.pathname.endsWith('/bis_projects'))).toBe(false)
+  expect(seen.some((asked) => asked.table === 'bis_projects')).toBe(false)
 })
 
 test('a user without any BIS module cannot open the page', async ({ page }) => {

@@ -8,6 +8,7 @@ import {
   todayIsoDate,
 } from '@/features/bis/projects/types'
 import { formatIsCodeLabel } from '@/features/masters/is-codes/formatIsCodeLabel'
+import { isBookedDocument } from '@/features/finance/sale/shared/financeRules'
 import { monthKeys, monthShortLabel, monthStartIso } from './dashboardFormat'
 
 /**
@@ -421,11 +422,11 @@ async function loadFinance(today: string, access: DashboardAccess): Promise<Fina
         )
       : Promise.resolve(null),
     access.invoices
-      ? fetchAllRows<{ id: string; tax_date: string | null; grand_total: unknown; tax_status: string | null }>(
+      ? fetchAllRows<{ id: string; tax_date: string | null; grand_total: unknown; tax_status: string | null; status_label: string | null }>(
           (f, t) =>
             supabase
               .from('finance_tax_invoices')
-              .select('id, tax_date, grand_total, tax_status')
+              .select('id, tax_date, grand_total, tax_status, status_label:extra->>status_label')
               .gte('tax_date', from)
               .order('id', { ascending: true })
               .range(f, t),
@@ -436,7 +437,7 @@ async function loadFinance(today: string, access: DashboardAccess): Promise<Fina
       ? fetchAllRows<{ id: string; txn_date: string | null; amount: unknown; status: string | null }>(
           (f, t) =>
             supabase
-              .from('transactions')
+              .from('finance_booked_transactions')
               .select('id, txn_date, amount, status')
               .eq('payment_flow', 'in')
               .gte('txn_date', from)
@@ -448,7 +449,7 @@ async function loadFinance(today: string, access: DashboardAccess): Promise<Fina
   ])
 
   const liveQuotes = (quotes ?? []).filter((r) => !CANCELLED.test(r.status ?? ''))
-  const liveInvoices = (invoices ?? []).filter((r) => !CANCELLED.test(r.tax_status ?? ''))
+  const liveInvoices = (invoices ?? []).filter((r) => isBookedDocument(r.tax_status, r.status_label))
   const liveReceipts = (receipts ?? []).filter((r) => !CANCELLED.test(r.status ?? ''))
 
   const q = sumByMonth(liveQuotes, keys, (r) => r.quotation_date, (r) => toNumber(r.grand_total))

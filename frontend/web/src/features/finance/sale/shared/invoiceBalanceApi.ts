@@ -30,75 +30,13 @@ function mapBalance(raw: Record<string, unknown>): InvoiceBalance | null {
   }
 }
 
-/**
- * A tax invoice is in the books when it is neither cancelled nor a draft.
- * Same rule as the database function `finance_tax_invoice_booked`.
+/*
+ * What is due is worked out only in the database (invoice_settlement_totals: receipts net of refunds, split
+ * receipts, credit and debit notes, no drafts). When it cannot be read the caller shows that, never a guess.
  */
-function isBookedInvoice(status: string | null | undefined, statusLabel: string | null | undefined): boolean {
-  if (status === 'cancelled') return false
-  return !(status !== 'accepted' && String(statusLabel ?? '').trim().toLowerCase() === 'draft')
-}
-
-async function listClientInvoiceBalancesLocal(clientId: string): Promise<InvoiceBalance[]> {
-  const [invoices, credits, receipts] = await Promise.all([
-    supabase
-      .from('finance_tax_invoices')
-      .select('id, tax_invoice_number, grand_total, tax_status, status_label:extra->>status_label')
-      .eq('client_id', clientId),
-    supabase
-      .from('finance_credit_notes')
-      .select('grand_total, credit_note_status, extra')
-      .eq('client_id', clientId),
-    supabase
-      .from('transactions')
-      .select('amount, extra')
-      .eq('client_id', clientId)
-      .eq('payment_flow', 'in'),
-  ])
-  if (invoices.error) throw invoices.error
-  if (credits.error) throw credits.error
-  if (receipts.error) throw receipts.error
-
-  const receivedByNumber = new Map<string, number>()
-  for (const raw of receipts.data ?? []) {
-    const extra = (raw as { extra?: Record<string, unknown> | null }).extra ?? {}
-    const number = String(extra.invoice_reference_no ?? extra.against_invoice_no ?? '').trim()
-    if (!number) continue
-    receivedByNumber.set(number, money((receivedByNumber.get(number) ?? 0) + money((raw as { amount?: unknown }).amount)))
-  }
-  const creditedByNumber = new Map<string, number>()
-  for (const raw of credits.data ?? []) {
-    const row = raw as { credit_note_status?: string | null; grand_total?: unknown; extra?: Record<string, unknown> | null }
-    if (row.credit_note_status === 'cancelled') continue
-    const number = String(row.extra?.reference_no ?? '').trim()
-    if (!number) continue
-    creditedByNumber.set(number, money((creditedByNumber.get(number) ?? 0) + money(row.grand_total)))
-  }
-
-  return (invoices.data ?? [])
-    .map((raw) => {
-      const row = raw as {
-        id?: string
-        tax_invoice_number?: string | null
-        grand_total?: unknown
-        tax_status?: string | null
-        status_label?: string | null
-      }
-      if (!isBookedInvoice(row.tax_status, row.status_label)) return null
-      const invoiceNumber = String(row.tax_invoice_number ?? '').trim()
-      if (!invoiceNumber) return null
-      const grand = money(row.grand_total)
-      const received = receivedByNumber.get(invoiceNumber) ?? 0
-      const credited = creditedByNumber.get(invoiceNumber) ?? 0
-      return {
-        invoice_id: String(row.id ?? ''),
-        invoice_number: invoiceNumber,
-        grand_total: grand,
-        received,
-        credited,
-        outstanding: money(Math.max(0, grand - received - credited)),
-      }
-    })
+function mapBalances(data: unknown): InvoiceBalance[] {
+  return (Array.isArray(data) ? data : [])
+    .map((raw) => mapBalance(raw as Record<string, unknown>))
     .filter((row): row is InvoiceBalance => row !== null)
 }
 
@@ -199,102 +137,6 @@ function normalizeAgeing(raw: unknown[]): InvoiceAgeingRow[] {
   )
 }
 
-type OpenInvoiceAge = {
-  id: string
-  invoiceNumber: string
-  clientName: string
-  taxDate: string | null
-  outstanding: number
-  bucket: InvoiceAgeBucket
-}
-
-function joinedClientName(client: unknown): string {
-  const row = Array.isArray(client) ? client[0] : client
-  if (!row || typeof row !== 'object') return ''
-  return String((row as { company_name?: string | null }).company_name ?? '')
-}
-
-async function loadOpenInvoiceAges(asOf: Date): Promise<OpenInvoiceAge[]> {
-  const [invoices, credits, receipts] = await Promise.all([
-    supabase
-      .from('finance_tax_invoices')
-      .select(
-        'id, tax_invoice_number, grand_total, client_id, tax_status, tax_date, status_label:extra->>status_label, client:clients(company_name)',
-      )
-      .limit(2000),
-    supabase.from('finance_credit_notes').select('client_id, grand_total, credit_note_status, extra').limit(2000),
-    supabase.from('transactions').select('client_id, amount, extra').eq('payment_flow', 'in').limit(2000),
-  ])
-  if (invoices.error) throw invoices.error
-  if (credits.error) throw credits.error
-  if (receipts.error) throw receipts.error
-
-  const received = new Map<string, number>()
-  for (const raw of receipts.data ?? []) {
-    const row = raw as { client_id?: string | null; amount?: unknown; extra?: Record<string, unknown> | null }
-    const number = String(row.extra?.invoice_reference_no ?? row.extra?.against_invoice_no ?? '').trim()
-    if (!number) continue
-    const key = `${row.client_id ?? ''}|${number}`
-    received.set(key, money((received.get(key) ?? 0) + money(row.amount)))
-  }
-  const credited = new Map<string, number>()
-  for (const raw of credits.data ?? []) {
-    const row = raw as {
-      client_id?: string | null
-      grand_total?: unknown
-      credit_note_status?: string | null
-      extra?: Record<string, unknown> | null
-    }
-    if (row.credit_note_status === 'cancelled') continue
-    const number = String(row.extra?.reference_no ?? '').trim()
-    if (!number) continue
-    const key = `${row.client_id ?? ''}|${number}`
-    credited.set(key, money((credited.get(key) ?? 0) + money(row.grand_total)))
-  }
-
-  const open: OpenInvoiceAge[] = []
-  for (const raw of invoices.data ?? []) {
-    const row = raw as {
-      id?: string
-      tax_invoice_number?: string | null
-      grand_total?: unknown
-      client_id?: string | null
-      tax_status?: string | null
-      tax_date?: string | null
-      status_label?: string | null
-      client?: unknown
-    }
-    if (!row.id || !isBookedInvoice(row.tax_status, row.status_label)) continue
-    const invoiceNumber = String(row.tax_invoice_number ?? '').trim()
-    if (!invoiceNumber) continue
-    const key = `${row.client_id ?? ''}|${invoiceNumber}`
-    const outstanding = money(
-      Math.max(0, money(row.grand_total) - (received.get(key) ?? 0) - (credited.get(key) ?? 0)),
-    )
-    if (outstanding <= 0.009) continue
-    open.push({
-      id: String(row.id),
-      invoiceNumber,
-      clientName: joinedClientName(row.client),
-      taxDate: row.tax_date ?? null,
-      outstanding,
-      bucket: invoiceAgeBucket(row.tax_date, asOf),
-    })
-  }
-  return open
-}
-
-async function listInvoiceAgeingLocal(asOf: Date): Promise<InvoiceAgeingRow[]> {
-  const totals = emptyInvoiceAgeing()
-  const index = new Map(totals.map((row, i) => [row.bucket, i]))
-  for (const row of await loadOpenInvoiceAges(asOf)) {
-    const slot = totals[index.get(row.bucket) ?? 0]
-    slot.invoice_count += 1
-    slot.outstanding = money(slot.outstanding + row.outstanding)
-  }
-  return totals
-}
-
 export async function listInvoiceAgeBucketPage(args: {
   bucket: InvoiceAgeBucket
   search?: string
@@ -313,30 +155,16 @@ export async function listInvoiceAgeBucketPage(args: {
     p_limit: limit,
     p_offset: offset,
   })
-  if (!error && Array.isArray(data)) {
-    const ids = data
-      .map((raw) => String((raw as { invoice_id?: unknown }).invoice_id ?? '').trim())
-      .filter(Boolean)
-    const total =
-      data.length === 0
-        ? 0
-        : Math.max(0, Math.trunc(Number((data[0] as { total_count?: unknown }).total_count) || 0))
-    return { ids, total }
-  }
-  const term = search.toLowerCase()
-  const matched = (await loadOpenInvoiceAges(asOf))
-    .filter((row) => row.bucket === args.bucket)
-    .filter((row) => {
-      if (!term) return true
-      return (
-        row.invoiceNumber.toLowerCase().includes(term) || row.clientName.toLowerCase().includes(term)
-      )
-    })
-    .sort((a, b) => String(b.taxDate ?? '').localeCompare(String(a.taxDate ?? '')))
-  return {
-    ids: matched.slice(offset, offset + limit).map((row) => row.id),
-    total: matched.length,
-  }
+  if (error) throw error
+  const found = Array.isArray(data) ? data : []
+  const ids = found
+    .map((raw) => String((raw as { invoice_id?: unknown }).invoice_id ?? '').trim())
+    .filter(Boolean)
+  const total =
+    found.length === 0
+      ? 0
+      : Math.max(0, Math.trunc(Number((found[0] as { total_count?: unknown }).total_count) || 0))
+  return { ids, total }
 }
 
 /** True only for an open invoice older than 90 days. */
@@ -357,109 +185,16 @@ export async function invoiceNeedsReminder(
 
 export async function listInvoiceAgeing(asOf = new Date()): Promise<InvoiceAgeingRow[]> {
   const { data, error } = await supabase.rpc('invoice_ageing_summary', { p_as_of: asOfIso(asOf) })
-  if (!error && Array.isArray(data)) return normalizeAgeing(data)
-  return listInvoiceAgeingLocal(asOf)
-}
-
-function quotedInList(values: string[]): string {
-  return `(${values.map((value) => `"${value.replace(/"/g, '')}"`).join(',')})`
-}
-
-async function listInvoiceOutstandingLocal(ids: string[]): Promise<InvoiceBalance[]> {
-  const { data: invoices, error } = await supabase
-    .from('finance_tax_invoices')
-    .select('id, tax_invoice_number, grand_total, client_id, tax_status')
-    .in('id', ids)
   if (error) throw error
-  const rows = (invoices ?? [])
-    .map((raw) => {
-      const row = raw as {
-        id?: string
-        tax_invoice_number?: string | null
-        grand_total?: unknown
-        client_id?: string | null
-        tax_status?: string | null
-      }
-      const invoiceNumber = String(row.tax_invoice_number ?? '').trim()
-      if (!row.id || !invoiceNumber || row.tax_status === 'cancelled') return null
-      return {
-        invoice_id: String(row.id),
-        invoice_number: invoiceNumber,
-        client_id: String(row.client_id ?? ''),
-        grand_total: money(row.grand_total),
-      }
-    })
-    .filter((row): row is { invoice_id: string; invoice_number: string; client_id: string; grand_total: number } => row !== null)
-  const numbers = rows.map((row) => row.invoice_number)
-  if (numbers.length === 0) return []
-  const numberList = quotedInList(numbers)
-  const [credits, receipts, receiptsAlt] = await Promise.all([
-    supabase
-      .from('finance_credit_notes')
-      .select('client_id, grand_total, credit_note_status, extra')
-      .filter('extra->>reference_no', 'in', numberList),
-    supabase
-      .from('transactions')
-      .select('client_id, amount, extra')
-      .eq('payment_flow', 'in')
-      .filter('extra->>invoice_reference_no', 'in', numberList),
-    supabase
-      .from('transactions')
-      .select('client_id, amount, extra')
-      .eq('payment_flow', 'in')
-      .filter('extra->>against_invoice_no', 'in', numberList),
-  ])
-  if (credits.error) throw credits.error
-  if (receipts.error) throw receipts.error
-  if (receiptsAlt.error) throw receiptsAlt.error
-
-  const received = new Map<string, number>()
-  for (const raw of [...(receipts.data ?? []), ...(receiptsAlt.data ?? [])]) {
-    const row = raw as { client_id?: string | null; amount?: unknown; extra?: Record<string, unknown> | null }
-    const number = String(row.extra?.invoice_reference_no ?? row.extra?.against_invoice_no ?? '').trim()
-    if (!number) continue
-    const key = `${row.client_id ?? ''}|${number}`
-    received.set(key, money((received.get(key) ?? 0) + money(row.amount)))
-  }
-  const credited = new Map<string, number>()
-  for (const raw of credits.data ?? []) {
-    const row = raw as {
-      client_id?: string | null
-      grand_total?: unknown
-      credit_note_status?: string | null
-      extra?: Record<string, unknown> | null
-    }
-    if (row.credit_note_status === 'cancelled') continue
-    const number = String(row.extra?.reference_no ?? '').trim()
-    if (!number) continue
-    const key = `${row.client_id ?? ''}|${number}`
-    credited.set(key, money((credited.get(key) ?? 0) + money(row.grand_total)))
-  }
-  return rows.map((row) => {
-    const key = `${row.client_id}|${row.invoice_number}`
-    const got = received.get(key) ?? 0
-    const cut = credited.get(key) ?? 0
-    return {
-      invoice_id: row.invoice_id,
-      invoice_number: row.invoice_number,
-      grand_total: row.grand_total,
-      received: got,
-      credited: cut,
-      outstanding: money(Math.max(0, row.grand_total - got - cut)),
-    }
-  })
+  return normalizeAgeing(Array.isArray(data) ? data : [])
 }
 
 export async function listInvoiceOutstanding(ids: string[]): Promise<InvoiceBalance[]> {
   const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))].slice(0, 200)
   if (unique.length === 0) return []
   const { data, error } = await supabase.rpc('invoice_outstanding_for', { p_invoice_ids: unique })
-  if (!error && Array.isArray(data)) {
-    return data
-      .map((raw) => mapBalance(raw as Record<string, unknown>))
-      .filter((row): row is InvoiceBalance => row !== null)
-  }
-  return listInvoiceOutstandingLocal(unique)
+  if (error) throw error
+  return mapBalances(data)
 }
 
 export type ReceivablesReconciliation = {
@@ -542,71 +277,6 @@ function mapSettlement(raw: Record<string, unknown>): InvoiceSettlement | null {
   }
 }
 
-function sameInvoiceNumber(extra: Record<string, unknown> | null | undefined, invoiceNumber: string): boolean {
-  const named = String(extra?.invoice_reference_no ?? extra?.against_invoice_no ?? '').trim()
-  return named.length > 0 && named === invoiceNumber
-}
-
-async function listInvoiceSettlementsLocal(clientId: string, invoiceNumber: string): Promise<InvoiceSettlement[]> {
-  const [receipts, credits] = await Promise.all([
-    supabase
-      .from('transactions')
-      .select('id, receipt_number, txn_date, amount, extra')
-      .eq('client_id', clientId)
-      .eq('payment_flow', 'in')
-      .limit(200),
-    supabase
-      .from('finance_credit_notes')
-      .select('id, credit_note_number, credit_note_date, grand_total, credit_note_status, extra')
-      .eq('client_id', clientId)
-      .limit(200),
-  ])
-  if (receipts.error) throw receipts.error
-  if (credits.error) throw credits.error
-  const rows: InvoiceSettlement[] = []
-  for (const raw of receipts.data ?? []) {
-    const row = raw as {
-      id?: string
-      receipt_number?: string | null
-      txn_date?: string | null
-      amount?: unknown
-      extra?: Record<string, unknown> | null
-    }
-    const documentNumber = String(row.receipt_number ?? '').trim()
-    if (!row.id || !documentNumber || !sameInvoiceNumber(row.extra, invoiceNumber)) continue
-    rows.push({
-      kind: 'receipt',
-      document_id: String(row.id),
-      document_number: documentNumber,
-      document_date: String(row.txn_date ?? '').slice(0, 10),
-      amount: money(row.amount),
-    })
-  }
-  for (const raw of credits.data ?? []) {
-    const row = raw as {
-      id?: string
-      credit_note_number?: string | null
-      credit_note_date?: string | null
-      grand_total?: unknown
-      credit_note_status?: string | null
-      extra?: Record<string, unknown> | null
-    }
-    if (row.credit_note_status === 'cancelled') continue
-    const named = String(row.extra?.reference_no ?? '').trim()
-    const documentNumber = String(row.credit_note_number ?? '').trim()
-    if (!row.id || !documentNumber || named !== invoiceNumber) continue
-    rows.push({
-      kind: 'credit_note',
-      document_id: String(row.id),
-      document_number: documentNumber,
-      document_date: String(row.credit_note_date ?? '').slice(0, 10),
-      amount: money(row.grand_total),
-    })
-  }
-  rows.sort((a, b) => b.document_date.localeCompare(a.document_date) || b.document_number.localeCompare(a.document_number))
-  return rows.slice(0, 50)
-}
-
 export async function listInvoiceSettlements(clientId: string, invoiceNumber: string): Promise<InvoiceSettlement[]> {
   const id = clientId.trim()
   const number = invoiceNumber.trim()
@@ -615,13 +285,11 @@ export async function listInvoiceSettlements(clientId: string, invoiceNumber: st
     p_client_id: id,
     p_invoice_number: number,
   })
-  if (!error && Array.isArray(data)) {
-    return data
-      .map((raw) => mapSettlement(raw as Record<string, unknown>))
-      .filter((row): row is InvoiceSettlement => row !== null)
-      .slice(0, 50)
-  }
-  return listInvoiceSettlementsLocal(id, number)
+  if (error) throw error
+  return (Array.isArray(data) ? data : [])
+    .map((raw) => mapSettlement(raw as Record<string, unknown>))
+    .filter((row): row is InvoiceSettlement => row !== null)
+    .slice(0, 50)
 }
 
 export type PurchaseBillOption = {
@@ -695,7 +363,7 @@ export async function listClientReceipts(clientId: string): Promise<ReceiptOptio
   const id = clientId.trim()
   if (!id) return []
   const { data, error } = await supabase
-    .from('transactions')
+    .from('finance_booked_transactions')
     .select('receipt_number, amount')
     .eq('client_id', id)
     .eq('payment_flow', 'in')
@@ -709,17 +377,20 @@ export async function listClientReceipts(clientId: string): Promise<ReceiptOptio
   })
 }
 
+/** What a saved receipt puts on each invoice, as the books count it now. */
+export async function listReceiptAllocations(receiptId: string): Promise<Array<{ invoice: string; amount: number }>> {
+  const { data, error } = await supabase
+    .from('finance_receipt_allocations')
+    .select('invoice_number, amount')
+    .eq('receipt_id', receiptId)
+  if (error) throw error
+  return (data ?? []).map((row) => ({ invoice: String(row.invoice_number ?? ''), amount: money(row.amount) }))
+}
+
 export async function listClientInvoiceBalances(clientId: string): Promise<InvoiceBalance[]> {
   const id = clientId.trim()
   if (!id) return []
   const { data, error } = await supabase.rpc('client_invoice_balances', { p_client_id: id })
-  if (!error && Array.isArray(data)) {
-    return data
-      .map((raw) => mapBalance(raw as Record<string, unknown>))
-      .filter((row): row is InvoiceBalance => row !== null)
-  }
-  if (error && error.code !== '42883' && error.code !== 'PGRST202') {
-    return listClientInvoiceBalancesLocal(id)
-  }
-  return listClientInvoiceBalancesLocal(id)
+  if (error) throw error
+  return mapBalances(data)
 }

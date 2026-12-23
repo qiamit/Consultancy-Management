@@ -153,6 +153,8 @@ export type QuotationRow = {
   remarks: string | null
   signature_text: string | null
   signature_image_path: string | null
+  /** Payment Receipt only — the invoices it is split over. Empty when it settles one invoice or none. */
+  allocations?: ReceiptAllocation[]
   /** Payment Receipt only — Bank / Cash / UPI / … (from transactions.mode_of_payment). */
   payment_method?: string | null
   /** Payment Receipt only — 2 or 10. Null means no TDS. */
@@ -192,6 +194,9 @@ export type QuotationLineForm = {
   deliveryPeriod: string
 }
 
+/** Part of a receipt that settles one invoice. */
+export type ReceiptAllocation = { invoice: string; amount: number }
+
 export type QuotationForm = {
   quotationNumber: string
   quotationDate: string
@@ -226,6 +231,8 @@ export type QuotationForm = {
   gstPercent: string
   /** Payment Receipt: amount received (₹). Unused on Quotation / Invoice forms. */
   paymentAmount: string
+  /** Payment Receipt: the invoices it is split over, as typed. Empty means one invoice (referenceNo) or none. */
+  allocations: Array<{ invoice: string; amount: string }>
   /** Payment Receipt: how payment was received (Bank / Cash / …). */
   paymentMethod: string
   /** Payment Receipt: 2 or 10. Empty means no TDS. */
@@ -235,6 +242,14 @@ export type QuotationForm = {
   /** Selected bank account for Bank mode. */
   bankAccountId: string
   lines: QuotationLineForm[]
+}
+
+/** The invoices of a split receipt that were given an amount. */
+export function receiptAllocations(form: Pick<QuotationForm, 'allocations'>): ReceiptAllocation[] {
+  return form.allocations.flatMap((row) => {
+    const amount = Math.round(parseMoney(row.amount) * 100) / 100
+    return row.invoice.trim() && amount > 0 ? [{ invoice: row.invoice.trim(), amount }] : []
+  })
 }
 
 export const PAYMENT_METHOD_OPTIONS = [
@@ -288,6 +303,12 @@ export function emptyQuotationLine(gstPercent = '0'): QuotationLineForm {
   }
 }
 
+/** `loaded` in every field that still is as the form started; what the person changed meanwhile stays. */
+export function fillUntouched(current: QuotationForm, start: QuotationForm, loaded: QuotationForm): QuotationForm {
+  const changed = (Object.keys(current) as Array<keyof QuotationForm>).filter((key) => current[key] !== start[key])
+  return { ...loaded, ...Object.fromEntries(changed.map((key) => [key, current[key]])) }
+}
+
 export function emptyQuotationForm(nextNumber = ''): QuotationForm {
   const quotationDate = todayIsoDate()
   return {
@@ -319,6 +340,7 @@ export function emptyQuotationForm(nextNumber = ''): QuotationForm {
     discountPercent: '0',
     gstPercent: '18',
     paymentAmount: '',
+    allocations: [],
     paymentMethod: 'Bank',
     tdsPercent: '',
     tdsSection: '',
@@ -570,24 +592,6 @@ export function formatMoney(value: number | null | undefined): string {
 
 export { formatDate } from '@/lib/utils'
 
-/**
- * Next quotation number from Lab Settings prefix + sequential serial.
- * Example: prefix `QI/QTN/2026-` → `QI/QTN/2026-0001`
- */
-export function nextQuotationNumber(existingNumbers: string[], prefixValue?: string): string {
-  const year = new Date().getFullYear()
-  const prefix = (prefixValue ?? `QTN-${year}-`).trim() || `QTN-${year}-`
-  let max = 0
-  for (const n of existingNumbers) {
-    const value = String(n ?? '').trim()
-    if (!value.startsWith(prefix)) continue
-    const trailing = value.slice(prefix.length).replace(/\D/g, '')
-    const suffix = Number.parseInt(trailing, 10)
-    if (Number.isFinite(suffix) && suffix > max) max = suffix
-  }
-  return `${prefix}${String(max + 1).padStart(4, '0')}`
-}
-
 export function rowToForm(row: QuotationRow, asCopy = false, nextNumber = ''): QuotationForm {
   const lines =
     row.line_items && row.line_items.length > 0
@@ -641,6 +645,7 @@ export function rowToForm(row: QuotationRow, asCopy = false, nextNumber = ''): Q
     discountPercent: String(row.discount_percent ?? 0),
     gstPercent: String(row.gst_percent ?? 18),
     paymentAmount: String(row.grand_total ?? 0),
+    allocations: asCopy ? [] : (row.allocations ?? []).map((item) => ({ invoice: item.invoice, amount: String(item.amount) })),
     tdsPercent: row.tds_percent == null ? '' : String(row.tds_percent),
     tdsSection: row.tds_section ?? '',
     tdsTaxableAmount: row.tds_taxable_amount == null ? String(row.grand_total ?? 0) : String(row.tds_taxable_amount),

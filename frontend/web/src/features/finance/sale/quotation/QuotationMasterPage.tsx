@@ -4,6 +4,7 @@ import { limsDarkBarGlowStyle, limsPageShellClass } from '@/lib/limsThemeUi'
 import { cn } from '@/lib/utils'
 import { activePickerClients, getPickerClients, type PickerClientRow } from '@/lib/clientsCache'
 import { supabase } from '@/lib/supabaseClient'
+import { scrollToMessage } from '@/lib/scrollToMessage'
 import { UNSAVED_CLOSE_MESSAGE, useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard'
 import { useFormDialogOpenChange } from '@/lib/formDialogOpenChange'
 import { useMasterUiSearchState } from '@/lib/useMasterUiSearchState'
@@ -21,25 +22,26 @@ import {
 import {
   computeQuotationTotals,
   emptyQuotationForm,
+  fillUntouched,
   emptyQuotationLine,
   lineAmount,
-  nextQuotationNumber,
   parseMoney,
   rowToForm,
   type QuotationForm as QuotationFormType,
   type QuotationLineRow,
   type QuotationRow,
   quotationStatusLabel,
+  todayIsoDate,
   type QuotationStatus,
 } from './types'
-import { fetchQuotationPrefix } from './quotationNumberPrefix'
 import {
-  allocateDocumentNumber,
+  isPreviewNumber,
   previewDocumentNumber,
   releaseDocumentNumber,
-  settleDocumentNumber,
+  saveFinanceDocument,
   type NumberPreview,
 } from '../shared/documentSeriesApi'
+import { useSeriesNumberForDate } from '../shared/useSeriesNumber'
 import { fetchAllRows } from '@/lib/fetchAllRows'
 import { defaultLineGstForKind, formForDocumentKind } from '../shared/financeRules'
 import { fetchDefaultQuotationTerm } from './quotationTermsApi'
@@ -235,6 +237,7 @@ export default function QuotationMasterPage() {
             gstNumber: String(row.gst_number ?? '').trim(),
             address: addressParts.join(', '),
             state: String(row.state ?? '').trim(),
+            country: String(row.country ?? '').trim(),
             openingBalance: Number(row.opening_balance ?? 0) || 0,
             balanceType: String(row.balance_type ?? 'Dr').trim() === 'Cr' ? 'Cr' : 'Dr',
           }
@@ -437,21 +440,33 @@ export default function QuotationMasterPage() {
 
   /** The number shown on a New form while it is only a preview. */
   const shownNumberRef = useRef<NumberPreview | null>(null)
-
-  const allocateNextQuotationNumber = async () => {
-    const allocated = await allocateDocumentNumber('quotation')
-    if (allocated) return allocated
-    const prefix = await fetchQuotationPrefix()
-    return nextQuotationNumber(
-      rows.map((r) => r.quotation_number),
-      prefix,
-    )
-  }
+  const newFormRunRef = useRef(0)
+  const replaceNumber = useCallback(
+    (from: string, to: string) =>
+      setForm((prev) => (prev.quotationNumber.trim() === from ? { ...prev, quotationNumber: to } : prev)),
+    [],
+  )
+  useSeriesNumberForDate({
+    kind: 'quotation',
+    date: form.quotationDate,
+    enabled: editId === 'new',
+    shownRef: shownNumberRef,
+    replace: replaceNumber,
+  })
 
   const bootstrapNewForm = useCallback(async () => {
+    const run = ++newFormRunRef.current
+    let numberError: string | null = null
+    shownNumberRef.current = null
+    // The empty form is ready at once. What is loaded below only fills the fields nobody has typed in meanwhile.
+    const start: QuotationFormType = { ...emptyQuotationForm(), lines: [emptyQuotationLine(defaultLineGstForKind('quotation'))] }
+    setForm(start)
     const [shown, defaultTerm, defaultNote, defaultSign] = await Promise.all([
       // Only a preview: the number is taken from the series when the quotation is saved.
-      previewDocumentNumber('quotation', allocateNextQuotationNumber),
+      previewDocumentNumber('quotation', todayIsoDate()).catch((err: unknown) => {
+        numberError = `The next number could not be read: ${formatSupabaseError(err)}`
+        return null
+      }),
       fetchDefaultQuotationTerm('quotation').catch((err) => {
         console.warn('Quotation terms could not be loaded.', err)
         return '100 % Advance'
@@ -465,17 +480,19 @@ export default function QuotationMasterPage() {
         signatureImagePath: '',
       })),
     ])
+    if (run !== newFormRunRef.current || hydratedEditRef.current !== 'new') return
     shownNumberRef.current = shown
-    setForm({
-      ...emptyQuotationForm(shown.number),
-      lines: [emptyQuotationLine(defaultLineGstForKind('quotation'))],
+    const loaded: QuotationFormType = {
+      ...start,
+      quotationNumber: shown?.number ?? '',
       paymentTerms: defaultTerm,
       notes: defaultNote,
       signatureText: defaultSign.signatureText,
       signatureImagePath: defaultSign.signatureImagePath,
-    })
-    setSaveMessage(null)
-  }, [rows])
+    }
+    setForm((prev) => fillUntouched(prev, start, loaded))
+    if (numberError) setSaveMessage(numberError)
+  }, [])
 
   useEffect(() => {
     if (!editId) {
@@ -485,10 +502,9 @@ export default function QuotationMasterPage() {
     if (hydratedEditRef.current === editId) return
 
     if (editId === 'new') {
-      void (async () => {
-        await bootstrapNewForm()
-        hydratedEditRef.current = 'new'
-      })()
+      // Marked first: the list finishing its load runs this effect again, and must not start the form over.
+      hydratedEditRef.current = 'new'
+      void bootstrapNewForm()
       return
     }
 
@@ -526,86 +542,50 @@ export default function QuotationMasterPage() {
     setSaveLoading(true)
     setSaveMessage(null)
     const formOnScreen = form
-    // The number this save took from the series; given back if the save then fails.
-    let takenNow: string | null = null
     try {
-      // A new quotation takes its number from the series only now. A number typed by hand stays as typed.
-      // (`form` below is this save's copy, with the number it was really given.)
-      let form = formOnScreen
-      if (!editingId) {
-        const shown = shownNumberRef.current
-        const fromSeries = Boolean(shown?.preview && form.quotationNumber.trim() === shown.number)
-        const number = await settleDocumentNumber('quotation', form.quotationNumber, shown)
-        shownNumberRef.current = null
-        if (fromSeries) takenNow = number
-        if (number !== form.quotationNumber) {
-          form = { ...form, quotationNumber: number }
-          // Kept on the form, so a save that fails is retried with the same number.
-          setForm((prev) => ({ ...prev, quotationNumber: number }))
-        }
-      }
-      const linesToSave = formForDocumentKind('quotation', form).lines
-      const totals = computeQuotationTotals(formForDocumentKind('quotation', form))
+      const prepared = formForDocumentKind('quotation', formOnScreen)
+      const linesToSave = prepared.lines
+      const totals = computeQuotationTotals(prepared)
       const payload = {
-        quotation_number: form.quotationNumber.trim(),
-        quotation_date: form.quotationDate || null,
-        valid_until: form.validUntil || null,
-        client_id: form.clientId || null,
-        client_name: form.clientName.trim(),
-        contact_person: form.contactPerson.trim() || null,
-        contact_email: form.contactEmail.trim() || null,
-        contact_mobile: form.contactMobile.trim() || null,
-        client_address: form.clientAddress.trim() || null,
-        client_gst_number: form.clientGstNumber.trim() || null,
+        quotation_number: formOnScreen.quotationNumber.trim(),
+        quotation_date: formOnScreen.quotationDate || null,
+        valid_until: formOnScreen.validUntil || null,
+        client_id: formOnScreen.clientId || null,
+        client_name: formOnScreen.clientName.trim(),
+        contact_person: formOnScreen.contactPerson.trim() || null,
+        contact_email: formOnScreen.contactEmail.trim() || null,
+        contact_mobile: formOnScreen.contactMobile.trim() || null,
+        client_address: formOnScreen.clientAddress.trim() || null,
+        client_gst_number: formOnScreen.clientGstNumber.trim() || null,
         subject: null,
         reference_no: null,
-        status: form.status,
-        payment_terms: form.paymentTerms.trim() || null,
-        notes: form.notes.trim() || null,
-        remarks: form.remarks.trim() || null,
-        signature_text: form.signatureText.trim() || null,
-        signature_image_path: form.signatureImagePath.trim() || null,
+        status: formOnScreen.status,
+        payment_terms: formOnScreen.paymentTerms.trim() || null,
+        notes: formOnScreen.notes.trim() || null,
+        remarks: formOnScreen.remarks.trim() || null,
+        signature_text: formOnScreen.signatureText.trim() || null,
+        signature_image_path: formOnScreen.signatureImagePath.trim() || null,
         discount_percent: 0,
         discount_amount: totals.discountAmount,
         transportation_charges: totals.transportationCharges,
         packaging_charges: totals.packagingCharges,
-        charges_gst: form.chargesGst,
+        charges_gst: formOnScreen.chargesGst,
         gst_percent: totals.effectiveGstPercent,
         gst_amount: totals.gstAmount,
         subtotal: totals.subtotal,
         grand_total: totals.grandTotal,
       }
 
-      let quotationId = editingId
       // Status before this save: re-saving a quotation already converted must not convert it again.
       let previousStatus: string | null = null
       if (editingId) {
         const { data: before } = await supabase.from('quotations').select('status').eq('id', editingId).maybeSingle()
         previousStatus = (before as { status?: string | null } | null)?.status ?? null
-        const { error } = await supabase.from('quotations').update(payload).eq('id', editingId)
-        if (error) throw error
-        const { error: delErr } = await supabase
-          .from('quotation_line_items')
-          .delete()
-          .eq('quotation_id', editingId)
-        if (delErr) throw delErr
-      } else {
-        const { data, error } = await supabase
-          .from('quotations')
-          .insert(payload)
-          .select('id')
-          .single()
-        if (error) throw error
-        quotationId = (data as { id: string } | null)?.id ?? null
-        takenNow = null
       }
-
-      if (!quotationId) throw new Error('Quotation id missing after save')
 
       const linePayloads = linesToSave
         .filter((l) => l.description.trim().length > 0)
         .map((l, index) => ({
-          quotation_id: quotationId,
           line_no: index + 1,
           description: l.description.trim(),
           details: l.details.trim() || null,
@@ -622,14 +602,20 @@ export default function QuotationMasterPage() {
           delivery_period: l.deliveryPeriod.trim() || null,
         }))
 
-      if (linePayloads.length > 0) {
-        const { error: lineErr } = await supabase.from('quotation_line_items').insert(linePayloads)
-        if (lineErr) throw lineErr
-      }
+      // A new quotation takes its number from the series only now. A number typed by hand stays as typed.
+      const saved = await saveFinanceDocument({
+        kind: 'quotation',
+        id: editingId,
+        header: payload,
+        lines: linePayloads,
+        takeNumber: isPreviewNumber(formOnScreen.quotationNumber, shownNumberRef.current),
+      })
+      // This save's copy, with the number it was really given.
+      const form = { ...formOnScreen, quotationNumber: saved.number }
 
       const savedRow: QuotationRow = {
-        id: quotationId,
-        quotation_number: form.quotationNumber.trim(),
+        id: saved.id,
+        quotation_number: saved.number,
         quotation_date: form.quotationDate,
         valid_until: form.validUntil || null,
         client_id: form.clientId || null,
@@ -658,7 +644,7 @@ export default function QuotationMasterPage() {
         grand_total: totals.grandTotal,
         line_items: linePayloads.map((l, index) => ({
           id: `tmp-${index}`,
-          quotation_id: quotationId!,
+          quotation_id: saved.id,
           line_no: l.line_no,
           description: l.description,
           details: l.details,
@@ -676,18 +662,18 @@ export default function QuotationMasterPage() {
         })),
       }
 
-      const convertMsg =
-        previousStatus === form.status ? null : await convertQuotationIfNeeded(savedRow, form.status)
-      setSaveMessage(convertMsg ?? `Saved ${form.quotationNumber}.`)
+      let convertMsg: string | null = null
+      try {
+        if (previousStatus !== form.status) convertMsg = await convertQuotationIfNeeded(savedRow, form.status)
+      } catch (err) {
+        // The quotation is saved, so the form must close: saving it again would make a second one.
+        convertMsg = `Saved ${saved.number}, but the next document was not created: ${formatSupabaseError(err)}`
+      }
+      setSaveMessage(convertMsg ?? `Saved ${saved.number}.`)
       hydratedEditRef.current = null
       setEdit(null)
       await loadRows()
     } catch (err) {
-      if (takenNow) {
-        // Nothing was saved under this number: it goes back, so a failed save leaves no gap.
-        await releaseDocumentNumber('quotation', takenNow)
-        shownNumberRef.current = { number: takenNow, preview: true }
-      }
       setSaveMessage(formatSupabaseError(err))
     } finally {
       setSaveLoading(false)
@@ -930,7 +916,12 @@ export default function QuotationMasterPage() {
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-gradient-to-b from-stone-100/80 to-white px-3 py-3 sm:px-5 sm:py-4 md:px-6 md:py-5">
             <div className="w-full">
               {saveMessage && showForm ? (
-                <p className="mb-4 border-l-2 border-destructive bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                <p
+                  key={saveMessage}
+                  ref={scrollToMessage}
+                  role="alert"
+                  className="mb-4 border-l-2 border-destructive bg-destructive/5 px-3 py-2 text-sm text-destructive"
+                >
                   {saveMessage}
                 </p>
               ) : null}

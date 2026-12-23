@@ -56,6 +56,7 @@ import {
   type QuotationNoteRow,
 } from './quotationNotesApi'
 import { QuotationSignatureField } from './QuotationSignatureField'
+import { ReceiptInvoiceSplit } from './ReceiptInvoiceSplit'
 import {
   fetchDefaultSignatureForKind,
 } from './quotationSignatureStorage'
@@ -90,7 +91,7 @@ import {
   supplyModeForStates,
   tdsAmount,
 } from '@/features/finance/sale/shared/financeRules'
-import { INDIA_GST_STATES } from '@/lib/indiaGstStates'
+import { INDIA_GST_STATES, OTHER_COUNTRY_GST_CODE } from '@/lib/indiaGstStates'
 import {
   listClientInvoiceBalances,
   listClientReceipts,
@@ -106,7 +107,7 @@ import {
 import { parseLabSettingsRow } from '@/features/settings/lab-settings/labSettingsDb'
 import { computeClientSaleBalance } from '@/features/finance/sale/shared/clientSaleBalance'
 import { fetchLastItemDescription } from '@/features/finance/sale/shared/lastItemDescription'
-import { invoicePlaceOfSupply, refreshSaleLedgerCache } from '@/features/finance/sale/shared/saleDocumentsApi'
+import { formatSaleApiError, invoicePlaceOfSupply, refreshSaleLedgerCache } from '@/features/finance/sale/shared/saleDocumentsApi'
 import { supabase } from '@/lib/supabaseClient'
 import { toast } from 'sonner'
 import { listBankAccounts, type BankAccountRow } from '@/features/finance/books/booksApi'
@@ -130,6 +131,8 @@ export type QuotationClientContact = {
   address: string
   /** State name from the client master; decides the place of supply when there is no GSTIN. */
   state?: string
+  /** Country from the client master; a client abroad has the place of supply "96 - Other Country". */
+  country?: string
   openingBalance: number
   balanceType: 'Dr' | 'Cr'
 }
@@ -460,8 +463,10 @@ export function QuotationFormView({
       .then((rows) => {
         if (!cancelled) setInvoiceBalances(rows)
       })
-      .catch(() => {
-        if (!cancelled) setInvoiceBalances([])
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setInvoiceBalances([])
+        toast.error(`Invoices of this client could not be loaded: ${formatSaleApiError(err)}`)
       })
     return () => {
       cancelled = true
@@ -571,7 +576,7 @@ export function QuotationFormView({
   const placeOfSupply = purchaseGst || saleGst
   // The same rule as the save (saleDocumentsApi): our state against the place of supply, or the vendor's state.
   const ourStateCode = companyStateCode(companyGstin, companyState)
-  const partyState = { gstin: form.clientGstNumber, address: form.clientAddress }
+  const partyState = { gstin: form.clientGstNumber, country: clientContactById[form.clientId]?.country, address: form.clientAddress }
   const placeOfSupplyCode = saleGst ? resolvePlaceOfSupply(form.placeOfSupply, partyState) : ''
   const supplyMode: 'intra' | 'inter' = placeOfSupply
     ? purchaseGst
@@ -591,6 +596,8 @@ export function QuotationFormView({
   const lineTaxBreakdowns = computeLineTaxBreakdowns(formAsSaved, supplyMode)
   const showGstBreakdown = showCgst || showSgst || showIgst
   const visibleInvoiceBalances = form.clientId ? invoiceBalances : []
+  const openInvoices = visibleInvoiceBalances.filter((row) => row.outstanding > 0.009)
+  const splitOn = documentKind === 'paymentReceipt' && form.allocations.length > 0
   const matchedInvoiceBalance = visibleInvoiceBalances.find(
     (row) => row.invoice_number === form.quotationNumber.trim(),
   )
@@ -809,8 +816,9 @@ export function QuotationFormView({
     })
     setDescQueryByKey((prev) => ({ ...prev, [lineKey]: description }))
     setDescOpenByKey((prev) => ({ ...prev, [lineKey]: false }))
-    // The description last saved with this item takes the master's place, unless something was typed meanwhile.
-    void fetchLastItemDescription(documentKind, description, itemCode)
+    // The description last saved with this item for this client takes the master's place, unless something was
+    // typed meanwhile.
+    void fetchLastItemDescription(documentKind, description, itemCode, form.clientId)
       .then((last) => {
         if (!last || last === details) return
         onChange((prev) => ({
@@ -846,6 +854,12 @@ export function QuotationFormView({
     })
   }
 
+  /** An invoice, bill or receipt chosen for one party never stays on the form for another. */
+  const linkedDocumentCleared = (prev: QuotationFormType, clientId: string): Partial<QuotationFormType> =>
+    prev.clientId !== clientId && (linksInvoice || linksPurchase || linksReceipt)
+      ? { referenceNo: '', allocations: [] }
+      : {}
+
   const applyClientSelection = (
     clientId: string,
     clientName: string,
@@ -865,8 +879,10 @@ export function QuotationFormView({
       placeOfSupply: partyStateCode({
         gstin: contact?.gstNumber,
         state: contact?.state,
+        country: contact?.country,
         address: contact?.address,
       }),
+      ...linkedDocumentCleared(prev, clientId),
     }))
   }
 
@@ -887,6 +903,7 @@ export function QuotationFormView({
       clientAddress: '',
       clientGstNumber: '',
       placeOfSupply: '',
+      ...linkedDocumentCleared(prev, ''),
     }))
   }
 
@@ -1175,6 +1192,40 @@ export function QuotationFormView({
       {linksInvoice ? (
         <section className="space-y-3 rounded-none border border-stone-500 bg-stone-50/60 p-3">
           <h3 className={sectionTitleClass}>Against Invoice</h3>
+          {documentKind === 'paymentReceipt' && form.clientId ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-9 rounded-none"
+              disabled={!splitOn && openInvoices.length === 0}
+              onClick={() =>
+                onChange({
+                  ...form,
+                  referenceNo: '',
+                  allocations: splitOn
+                    ? []
+                    : openInvoices.map((row) => ({
+                        invoice: row.invoice_number,
+                        amount:
+                          row.invoice_number === form.referenceNo.trim() && paymentAmountValue > 0
+                            ? String(Math.min(row.outstanding, paymentAmountValue))
+                            : '',
+                      })),
+                })
+              }
+            >
+              {splitOn ? 'Use One Invoice Only' : 'Split over Several Invoices'}
+            </Button>
+          ) : null}
+          {splitOn ? (
+            <ReceiptInvoiceSplit
+              invoices={visibleInvoiceBalances}
+              allocations={form.allocations}
+              gross={paymentAmountValue}
+              receiptId={excludeReceiptId}
+              onChange={(allocations) => set('allocations', allocations)}
+            />
+          ) : (
           <div className="flex min-w-0 max-w-xl flex-col space-y-2">
             <Label htmlFor="against-invoice">Tax Invoice</Label>
             <Select
@@ -1216,6 +1267,7 @@ export function QuotationFormView({
                 : 'Select a client to see open invoices.'}
             </p>
           </div>
+          )}
         </section>
       ) : null}
 
@@ -1653,6 +1705,7 @@ export function QuotationFormView({
                                   className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-1 text-center tabular-nums shadow-none focus-visible:ring-0"
                                   type="text"
                                   inputMode="decimal"
+                                  aria-label={`Rate in ${getCurrencyCode()}`}
                                   value={
                                     rateFocusedKey === line.key
                                       ? line.rate
@@ -2585,7 +2638,9 @@ export function QuotationFormView({
 
           {placeOfSupply ? (
             <p className="text-xs text-stone-600">
-              Place of supply: {supplyMode === 'inter' ? 'other state, IGST' : 'same state, CGST + SGST'}.
+              Place of supply: {placeOfSupplyCode === OTHER_COUNTRY_GST_CODE
+                ? 'outside India, an export. GST is 0% under the LUT; without an LUT it is IGST'
+                : supplyMode === 'inter' ? 'other state, IGST' : 'same state, CGST + SGST'}.
               {!ourStateCode || !(purchaseGst ? partyStateCode(partyState) : placeOfSupplyCode)
                 ? ' State not known, so this stays intra-state.'
                 : ''}

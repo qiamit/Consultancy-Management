@@ -337,7 +337,7 @@ export function QuotationTable({
   paymentOpeningByClientId?: Record<string, { amount: number; type: 'Dr' | 'Cr' }>
   /** Filters status convert actions (e.g. Invoice → Credit Note). */
   documentKind?: string
-  /** Tax invoice list: outstanding by invoice id. */
+  /** Tax invoice and purchase bill lists: outstanding by document id. No entry = not known, or cancelled. */
   outstandingById?: Record<string, number>
 }) {
   const showDue = documentKind === 'invoice' || documentKind === 'purchase'
@@ -418,6 +418,7 @@ export function QuotationTable({
             {rows.map((r, index) => {
               const selected = selectedIds.has(r.id)
               const busy = statusUpdatingId === r.id
+              const due = outstandingById?.[r.id]
               const even = index % 2 === 0
               const tone = selected ? 'bg-[#fde68a]/70' : even ? 'bg-[#fffcf7]' : 'bg-white'
               const ledger = paymentLedger
@@ -533,17 +534,16 @@ export function QuotationTable({
                                   Outstanding
                                 </p>
                                 <p className="mt-0.5 text-[12px] font-semibold tabular-nums">
-                                  {getCurrencySymbol()} {formatMoney(outstandingById?.[r.id] ?? r.grand_total)}
-                                  <span className="ml-1 text-[11px] font-bold uppercase text-stone-600">
-                                    {invoiceDueLabel(r.grand_total, outstandingById?.[r.id] ?? r.grand_total)}
-                                  </span>
+                                  {due == null ? '—' : `${getCurrencySymbol()} ${formatMoney(due)}`}
+                                  {due == null ? null : (
+                                    <span className="ml-1 text-[11px] font-bold uppercase text-stone-600">
+                                      {invoiceDueLabel(r.grand_total, due)}
+                                    </span>
+                                  )}
                                 </p>
-                                {showAge ? (
+                                {showAge && due != null ? (
                                   <p className="mt-0.5 text-[11px] font-semibold text-stone-600">
-                                    {invoiceAgeLabel(
-                                      r.quotation_date,
-                                      outstandingById?.[r.id] ?? r.grand_total,
-                                    )}
+                                    {invoiceAgeLabel(r.quotation_date, due)}
                                   </p>
                                 ) : null}
                               </div>
@@ -634,6 +634,7 @@ export function QuotationTable({
                 {rows.map((r, index) => {
                   const selected = selectedIds.has(r.id)
                   const busy = statusUpdatingId === r.id
+                  const due = outstandingById?.[r.id]
                   const ledger = paymentLedger
                     ? receiptLedgerSnapshot(
                         r,
@@ -709,16 +710,15 @@ export function QuotationTable({
                           </TableCell>
                           {showDue ? (
                             <TableCell className={cn(tdClass, 'font-semibold tabular-nums')}>
-                              {getCurrencySymbol()} {formatMoney(outstandingById?.[r.id] ?? r.grand_total)}
-                              <span className="mt-0.5 block text-[11px] font-bold uppercase text-stone-600">
-                                {invoiceDueLabel(r.grand_total, outstandingById?.[r.id] ?? r.grand_total)}
-                              </span>
-                              {showAge ? (
+                              {due == null ? '—' : `${getCurrencySymbol()} ${formatMoney(due)}`}
+                              {due == null ? null : (
+                                <span className="mt-0.5 block text-[11px] font-bold uppercase text-stone-600">
+                                  {invoiceDueLabel(r.grand_total, due)}
+                                </span>
+                              )}
+                              {showAge && due != null ? (
                                 <span className="mt-0.5 block text-[11px] font-semibold text-stone-600">
-                                  {invoiceAgeLabel(
-                                    r.quotation_date,
-                                    outstandingById?.[r.id] ?? r.grand_total,
-                                  )}
+                                  {invoiceAgeLabel(r.quotation_date, due)}
                                 </span>
                               ) : null}
                             </TableCell>

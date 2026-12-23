@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { activePickerClients, getPickerClients, isVendorClient, type PickerClientRow } from '@/lib/clientsCache'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabaseClient'
+import { scrollToMessage } from '@/lib/scrollToMessage'
 import { UNSAVED_CLOSE_MESSAGE, useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard'
 import { useFormDialogOpenChange } from '@/lib/formDialogOpenChange'
 import { useMasterUiSearchState } from '@/lib/useMasterUiSearchState'
@@ -22,15 +23,19 @@ import {
 import {
   computeQuotationTotals,
   emptyQuotationForm,
+  fillUntouched,
   emptyQuotationLine,
   parseMoney,
+  receiptAllocations,
   rowToForm,
   statusLabelForKind,
+  todayIsoDate,
   type QuotationForm as QuotationFormType,
   type QuotationRow,
   type QuotationStatus,
 } from '../quotation/types'
 import { DEFAULT_CONSULTANCY_GST, DEFAULT_CONSULTANCY_SAC, defaultLineGstForKind, formForDocumentKind } from './financeRules'
+import { isPreviewNumber, previewDocumentNumber, type NumberPreview } from './documentSeriesApi'
 import { InvoiceAgeingStrip } from './InvoiceAgeingStrip'
 import {
   emptyInvoiceAgeing,
@@ -47,11 +52,9 @@ import {
   fetchSaleDocumentById,
   fetchSaleDocumentsPage,
   formatSaleApiError,
-  previewNextSaleDocumentNumber,
   refreshSaleLedgerCache,
   releaseSaleDocumentNumber,
   saveSaleDocument,
-  takeSaleDocumentNumber,
   updateSaleDocumentStatus,
   type SaleDocumentKind,
 } from './saleDocumentsApi'
@@ -71,6 +74,7 @@ import {
   printQuotationsWithTemplate,
 } from '../quotation/outputQuotationDocument'
 import { SaleDocumentPreviewDialog } from './SaleDocumentPreviewDialog'
+import { useSeriesNumberForDate } from './useSeriesNumber'
 
 export type SaleDocumentModuleConfig = {
   title: string
@@ -80,34 +84,6 @@ export type SaleDocumentModuleConfig = {
   numberColumnLabel: string
 }
 
-function defaultNumberPrefix(kind: SaleDocumentKind): string {
-  const year = new Date().getFullYear()
-  switch (kind) {
-    case 'proformaInvoice':
-      return `PI-${year}-`
-    case 'invoice':
-      return `INV-${year}-`
-    case 'creditNote':
-      return `CN-${year}-`
-    case 'paymentReceipt':
-      return `PR-${year}-`
-    case 'purchase':
-      return `PU-${year}-`
-    case 'paymentMade':
-      return `PM-${year}-`
-    case 'debitNote':
-      return `DN-${year}-`
-    case 'purchaseOrder':
-      return `PO-${year}-`
-    case 'refund':
-      return `RF-${year}-`
-    case 'salesDebitNote':
-      return `SD-${year}-`
-    default:
-      return `DOC-${year}-`
-  }
-}
-
 function defaultStatus(kind: SaleDocumentKind): QuotationStatus {
   switch (kind) {
     case 'proformaInvoice':
@@ -115,11 +91,14 @@ function defaultStatus(kind: SaleDocumentKind): QuotationStatus {
     case 'invoice':
       return 'Invoice'
     // A note or a purchase bill is entered when it is issued or received, so it starts in the books.
-    // Draft keeps it out of every figure until it is finalized.
+    // Money is entered when it has come in or gone out. Draft keeps it out of every figure until it is finalized.
     case 'creditNote':
     case 'salesDebitNote':
     case 'purchase':
     case 'debitNote':
+    case 'paymentReceipt':
+    case 'paymentMade':
+    case 'refund':
       return 'Finalized'
     default:
       return 'Draft'
@@ -201,7 +180,20 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
   })
   const [form, setForm] = useState<QuotationFormType>(() => emptyQuotationForm())
   /** The number shown on a New form while it is still only a preview; it is taken from the series on save. */
-  const previewNumberRef = useRef<string | null>(null)
+  const shownNumberRef = useRef<NumberPreview | null>(null)
+  const newFormRunRef = useRef(0)
+  const replaceNumber = useCallback(
+    (from: string, to: string) =>
+      setForm((prev) => (prev.quotationNumber.trim() === from ? { ...prev, quotationNumber: to } : prev)),
+    [],
+  )
+  useSeriesNumberForDate({
+    kind: config.documentKind,
+    date: form.quotationDate,
+    enabled: editId === 'new',
+    shownRef: shownNumberRef,
+    replace: replaceNumber,
+  })
   // Closing with X or Escape asks first when something was changed and not saved.
   const unsaved = useUnsavedChangesGuard(form, showForm)
   const resetUnsaved = unsaved.reset
@@ -344,7 +336,10 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         setTotal(result.total)
         if (config.documentKind === 'invoice') {
           const [balances, summary] = await Promise.all([
-            listInvoiceOutstanding(result.rows.map((row) => row.id)).catch(() => []),
+            listInvoiceOutstanding(result.rows.map((row) => row.id)).catch((err: unknown) => {
+              setMessage(`Outstanding amounts could not be loaded: ${formatSaleApiError(err)}`)
+              return []
+            }),
             listInvoiceAgeing().catch(() => emptyInvoiceAgeing()),
           ])
           if (requestId !== requestRef.current) return
@@ -423,6 +418,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
             gstNumber: String(row.gst_number ?? '').trim(),
             address: addressParts.join(', '),
             state: String(row.state ?? '').trim(),
+            country: String(row.country ?? '').trim(),
             openingBalance: Number(row.opening_balance ?? 0) || 0,
             balanceType: String(row.balance_type ?? 'Dr').trim() === 'Cr' ? 'Cr' : 'Dr',
           }
@@ -515,33 +511,16 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
     setSearchInput('')
   }, [config.documentKind])
 
-  const allocateNextNumber = useCallback(async () => {
-    const prefix = defaultNumberPrefix(config.documentKind)
-    try {
-      const next = await previewNextSaleDocumentNumber(config.documentKind, prefix)
-      previewNumberRef.current = next.preview ? next.number : null
-      return next.number
-    } catch {
-      previewNumberRef.current = null
-      return `${prefix}0001`
-    }
-  }, [config.documentKind])
-
   const bootstrapNewForm = useCallback(async () => {
-    const [next, defaultTerm, defaultNote, defaultSign] = await Promise.all([
-      allocateNextNumber(),
-      fetchDefaultQuotationTerm(config.documentKind).catch(() => ''),
-      fetchDefaultQuotationNote(config.documentKind).catch(() => ''),
-      fetchDefaultSignatureForKind(config.documentKind).catch(() => ({
-        signatureText: '',
-        signatureImagePath: '',
-      })),
-    ])
-    const draft = emptyQuotationForm(next)
-    draft.lines = [emptyQuotationLine(defaultLineGstForKind(config.documentKind))]
+    const run = ++newFormRunRef.current
+    let numberError: string | null = null
+    shownNumberRef.current = null
+    const start = emptyQuotationForm()
+    start.status = defaultStatus(config.documentKind)
+    start.lines = [emptyQuotationLine(defaultLineGstForKind(config.documentKind))]
     if (config.documentKind === 'invoice') {
-      draft.gstPercent = DEFAULT_CONSULTANCY_GST
-      draft.lines = draft.lines.map((line) => ({
+      start.gstPercent = DEFAULT_CONSULTANCY_GST
+      start.lines = start.lines.map((line) => ({
         ...line,
         hsnSac: DEFAULT_CONSULTANCY_SAC,
         gstPercent: DEFAULT_CONSULTANCY_GST,
@@ -551,18 +530,40 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
       config.documentKind === 'debitNote' ||
       config.documentKind === 'purchaseOrder'
     ) {
-      draft.gstPercent = DEFAULT_CONSULTANCY_GST
-      draft.lines = draft.lines.map((line) => ({
+      start.gstPercent = DEFAULT_CONSULTANCY_GST
+      start.lines = start.lines.map((line) => ({
         ...line,
         gstPercent: DEFAULT_CONSULTANCY_GST,
       }))
     } else if (config.documentKind === 'salesDebitNote') {
-      draft.gstPercent = DEFAULT_CONSULTANCY_GST
-      draft.lines = draft.lines.map((line) => ({
+      start.gstPercent = DEFAULT_CONSULTANCY_GST
+      start.lines = start.lines.map((line) => ({
         ...line,
         hsnSac: DEFAULT_CONSULTANCY_SAC,
         gstPercent: DEFAULT_CONSULTANCY_GST,
       }))
+    }
+    // The empty form is ready at once. What is loaded below only fills the fields nobody has typed in meanwhile.
+    setForm(start)
+    const [shown, defaultTerm, defaultNote, defaultSign] = await Promise.all([
+      previewDocumentNumber(config.documentKind, todayIsoDate()).catch((err: unknown) => {
+        numberError = `The next number could not be read: ${formatSaleApiError(err)}`
+        return null
+      }),
+      fetchDefaultQuotationTerm(config.documentKind).catch(() => ''),
+      fetchDefaultQuotationNote(config.documentKind).catch(() => ''),
+      fetchDefaultSignatureForKind(config.documentKind).catch(() => ({
+        signatureText: '',
+        signatureImagePath: '',
+      })),
+    ])
+    const draft: QuotationFormType = {
+      ...start,
+      quotationNumber: shown?.number ?? '',
+      paymentTerms: defaultTerm,
+      notes: defaultNote,
+      signatureText: defaultSign.signatureText,
+      signatureImagePath: defaultSign.signatureImagePath,
     }
     // Opened from an invoice's Receipt Entry button: the party, the invoice and the amount due come filled in.
     const asked =
@@ -592,16 +593,11 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         if (Number.isFinite(due) && due > 0) draft.paymentAmount = String(due)
       }
     }
-    setForm({
-      ...draft,
-      status: defaultStatus(config.documentKind),
-      paymentTerms: defaultTerm,
-      notes: defaultNote,
-      signatureText: defaultSign.signatureText,
-      signatureImagePath: defaultSign.signatureImagePath,
-    })
-    setSaveMessage(null)
-  }, [allocateNextNumber, config.documentKind])
+    if (run !== newFormRunRef.current || hydratedEditRef.current !== 'new') return
+    shownNumberRef.current = shown
+    setForm((prev) => fillUntouched(prev, start, draft))
+    if (numberError) setSaveMessage(numberError)
+  }, [config.documentKind])
 
   useEffect(() => {
     if (!editId) {
@@ -611,10 +607,9 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
     if (hydratedEditRef.current === editId) return
 
     if (editId === 'new') {
-      void (async () => {
-        await bootstrapNewForm()
-        hydratedEditRef.current = 'new'
-      })()
+      // Marked first: the list finishing its load runs this effect again, and must not start the form over.
+      hydratedEditRef.current = 'new'
+      void bootstrapNewForm()
       return
     }
 
@@ -682,6 +677,11 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
       setSaveMessage('Enter a payment amount greater than 0.')
       return
     }
+    const onInvoices = receiptAllocations(form).reduce((sum, row) => sum + row.amount, 0)
+    if (isMoneyForm && onInvoices > parseMoney(String(form.paymentAmount ?? '')) + 0.009) {
+      setSaveMessage('The amounts on the invoices are more than the Gross Amount.')
+      return
+    }
     if (!isMoneyForm && !form.lines.some((l) => l.description.trim().length > 0)) {
       setSaveMessage('Add at least one line item.')
       return
@@ -689,38 +689,26 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
     setSaveLoading(true)
     setSaveMessage(null)
     const formOnScreen = form
-    // The number this save took from the series; given back if the save then fails.
-    let takenNow: string | null = null
     try {
-      // A new document takes its number from the series only now. A number typed by hand stays as typed.
-      // (`form` below is this save's copy, with the number it was really given.)
-      let form = formOnScreen
-      const convertAction = form.status
+      const convertAction = formOnScreen.status
       const persistStatus: QuotationStatus =
         ((convertAction === 'CreditNote' || convertAction === 'Payment') &&
           config.documentKind === 'invoice') ||
         (convertAction === 'Invoice' && config.documentKind === 'proformaInvoice')
           ? 'Finalized'
-          : form.status
-      if (!editingId && previewNumberRef.current && form.quotationNumber.trim() === previewNumberRef.current) {
-        const taken = await takeSaleDocumentNumber(config.documentKind)
-        previewNumberRef.current = null
-        takenNow = taken
-        if (taken && taken !== form.quotationNumber.trim()) {
-          form = { ...form, quotationNumber: taken }
-          // Kept on the form, so a save that fails is retried with the same number.
-          setForm((prev) => ({ ...prev, quotationNumber: taken }))
-        }
-      }
-      await saveSaleDocument(
+          : formOnScreen.status
+      // A new document takes its number from the series only now. A number typed by hand stays as typed.
+      const saved = await saveSaleDocument(
         config.documentKind,
-        persistStatus === form.status ? form : { ...form, status: persistStatus },
+        { ...formOnScreen, status: persistStatus },
         editingId,
+        { takeNumber: isPreviewNumber(formOnScreen.quotationNumber, shownNumberRef.current) },
       )
-      takenNow = null
+      // This save's copy, with the number it was really given.
+      const form = { ...formOnScreen, quotationNumber: saved.number }
       const totals = computeQuotationTotals(formForDocumentKind(config.documentKind, form))
       const convertSource: QuotationRow = {
-        id: editingId ?? 'new',
+        id: saved.id,
         quotation_number: form.quotationNumber,
         quotation_date: form.quotationDate,
         valid_until: form.validUntil || null,
@@ -753,7 +741,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
           .filter((l) => l.description.trim())
           .map((l, index) => ({
             id: `tmp-${index}`,
-            quotation_id: editingId ?? 'new',
+            quotation_id: saved.id,
             line_no: index + 1,
             description: l.description,
             details: l.details || null,
@@ -769,24 +757,24 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
           })),
       }
       let convertMsg: string | null = null
-      if (config.documentKind === 'invoice') {
-        convertMsg =
-          (await convertInvoiceToCreditNoteIfNeeded(convertSource, convertAction)) ??
-          (await convertInvoiceToPaymentReceiptIfNeeded(convertSource, convertAction))
-      } else if (config.documentKind === 'proformaInvoice' && convertAction === 'Invoice') {
-        // A proforma's own status is "Proforma"; only "Convert to Invoice" creates another document.
-        convertMsg = await convertQuotationIfNeeded(convertSource, convertAction)
+      try {
+        if (config.documentKind === 'invoice') {
+          convertMsg =
+            (await convertInvoiceToCreditNoteIfNeeded(convertSource, convertAction)) ??
+            (await convertInvoiceToPaymentReceiptIfNeeded(convertSource, convertAction))
+        } else if (config.documentKind === 'proformaInvoice' && convertAction === 'Invoice') {
+          // A proforma's own status is "Proforma"; only "Convert to Invoice" creates another document.
+          convertMsg = await convertQuotationIfNeeded(convertSource, convertAction)
+        }
+      } catch (err) {
+        // This document is saved, so the form must close: saving it again would make a second one.
+        convertMsg = `Saved ${saved.number}, but the next document was not created: ${formatSaleApiError(err)}`
       }
-      setMessage(convertMsg ?? `Saved ${form.quotationNumber.trim()}.`)
+      setMessage(convertMsg ?? `Saved ${saved.number}.`)
       hydratedEditRef.current = null
       setEdit(null)
       reload()
     } catch (err) {
-      if (takenNow) {
-        // Nothing was saved under this number: it goes back, so a failed save leaves no gap.
-        await releaseSaleDocumentNumber(config.documentKind, takenNow)
-        previewNumberRef.current = takenNow
-      }
       setSaveMessage(formatSaleApiError(err))
     } finally {
       setSaveLoading(false)
@@ -998,10 +986,10 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
                       setMessage(null)
                       try {
                         const note = await emailOverdueInvoiceReminders(
-                          pagedRows.map((row) => ({
-                            row,
-                            outstanding: outstandingById[row.id] ?? row.grand_total,
-                          })),
+                          // Only invoices whose amount due is known: a cancelled one has none.
+                          pagedRows.flatMap((row) =>
+                            row.id in outstandingById ? [{ row, outstanding: outstandingById[row.id] }] : [],
+                          ),
                         )
                         setMessage(note)
                       } catch (err) {
@@ -1055,7 +1043,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
             config.documentKind === 'invoice'
               ? (row) => {
                   // A new receipt for this party, against this invoice, for what is still due.
-                  const due = outstandingById[row.id] ?? row.grand_total
+                  const due = outstandingById[row.id]
                   // Sent as navigation state, not in the address: it is gone once the form is closed,
                   // so the next Add New on the receipt page starts empty.
                   navigate('/finance/sale/payment-receipt?edit=new', {
@@ -1159,7 +1147,12 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-gradient-to-b from-stone-100/80 to-white px-3 py-3 sm:px-5 sm:py-4 md:px-6 md:py-5">
             <div className="w-full">
               {saveMessage && showForm ? (
-                <p className="mb-4 border-l-2 border-destructive bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                <p
+                  key={saveMessage}
+                  ref={scrollToMessage}
+                  role="alert"
+                  className="mb-4 border-l-2 border-destructive bg-destructive/5 px-3 py-2 text-sm text-destructive"
+                >
                   {saveMessage}
                 </p>
               ) : null}

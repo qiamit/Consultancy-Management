@@ -6,6 +6,7 @@ import { Download } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { limsPanelClass } from '@/lib/limsThemeUi'
 import { listInvoiceAgeing } from '@/features/finance/sale/shared/invoiceBalanceApi'
+import { formatSaleApiError } from '@/features/finance/sale/shared/saleDocumentsApi'
 import { BookChrome, BookListSkeleton } from '../books/BookChrome'
 import { bookDate, bookMoney, bookQuantity } from '../books/bookFormat'
 import { useAppDateFormat } from '@/lib/AppDateFormatProvider'
@@ -26,6 +27,7 @@ import {
   type ReportRow,
   type StockRow,
 } from '../books/booksApi'
+import { BooksLockPanel } from './BooksLockPanel'
 import { GstReturnsPanel } from './GstReturnsPanel'
 import type { GstReturnKind } from './gstReturns'
 
@@ -128,7 +130,7 @@ export default function ReportsPage() {
       .catch((err: unknown) => {
         if (cancelled) return
         const fallback = report === 'tds_return' || report === 'tds_payable' ? 'TDS report could not be loaded' : 'Report could not be loaded'
-        setMessage(err instanceof Error ? err.message : fallback)
+        setMessage(`${fallback}: ${formatSaleApiError(err)}`)
       })
       .finally(() => {
         if (!cancelled) setLoadedKey(key)
@@ -251,6 +253,7 @@ export default function ReportsPage() {
 
   return (
     <BookChrome title="Reports" hint="The date range starts as this financial year, 1 April to 31 March.">
+      <BooksLockPanel />
       <div className={`${limsPanelClass} space-y-3 p-3 sm:p-4`}>
         <div className="flex flex-wrap gap-2">
           {REPORTS.map((item) => (
