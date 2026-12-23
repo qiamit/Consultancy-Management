@@ -69,7 +69,8 @@ Secret-looking keys (`password`, `secret`, `api_key`, `token`, …) are stripped
 - **Update only:** lab / company / website / renewal-reminder / AI settings and sale document signature defaults.
 - **Update and delete, no create:** file rows (project files, client certificate files, IS Code files, company documents, letterheads): a new one needs its file, which is uploaded in the app.
 - **History:** every automatic save is also written to `mcp_pending_changes` (kind `create_record` / `update_record`, already used) with its before / after values. With `mcp_audit_log`, that shows who changed what, and the old values to put back.
-- **Limits:** `create_record`, `update_record` and `apply_change` together are limited to 30 per minute per user.
+- `update_licence_validity` (module `/bis/license-renewals`, edit): the validity of many licences from a list, through the same database function as Validity List in Daily Work. It compares first; with `save` the later dates are saved at once.
+- **Limits:** `create_record`, `update_record`, `update_licence_validity` and `apply_change` together are limited to 30 per minute per user.
 
 ## Railway service `mcp`
 - Source: this repo, branch `main`, root directory `backend/services/mcp` (Dockerfile build, `/health` healthcheck).

@@ -113,7 +113,7 @@ deploy)। Database की गड़बड़ी के लिए release से
 - Mail भेजने वाला हर काम (renewal reminder "send now", customer portal invite, QE Assistant mail …) सिर्फ़ test
   client Quality International पर। ऐसी जाँच से पहले session owner से पक्का करे कि Quality International के
   email (और contacts के email) owner के अपने हैं।
-- Preview के अपने functions container में renewal reminders, QE Assistant के scheduled tasks और mail sync
+- Preview के अपने functions container में renewal reminders (client और office दोनों), QE Assistant के scheduled tasks और mail sync
   **बंद** रहते हैं। वे सिर्फ़ live functions चलाते हैं।
 
 ### 4. Backup

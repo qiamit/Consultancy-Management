@@ -48,10 +48,21 @@ SELECT pg_temp.eq('29 February', public.bis_first_anniversary('2028-02-29', '202
 
 SELECT pg_temp.eq('one year more: this renewal is done',
   public.bis_yearly_date_after_validity('2027-01-15', '2027-01-15', '2028-01-15', '2026-12-23'), '2028-01-15'::date);
-SELECT pg_temp.eq('five years more, renewal late: it stays open',
-  public.bis_yearly_date_after_validity('2026-12-10', '2026-12-10', '2031-12-10', '2026-12-23'), '2026-12-10'::date);
-SELECT pg_temp.eq('five years more, renewal coming: it stays open',
-  public.bis_yearly_date_after_validity('2027-01-15', '2027-01-15', '2032-01-15', '2026-12-23'), '2027-01-15'::date);
+-- BIS gives five years only when the renewal is done.
+SELECT pg_temp.eq('five years more, renewal was late: due a year after it',
+  public.bis_yearly_date_after_validity('2026-12-10', '2026-12-10', '2031-12-10', '2026-12-23'), '2027-12-10'::date);
+SELECT pg_temp.eq('five years more, renewed inside the window: due a year after it',
+  public.bis_yearly_date_after_validity('2027-01-15', '2027-01-15', '2032-01-15', '2026-12-23'), '2028-01-15'::date);
+SELECT pg_temp.eq('four years more (the app had the renewal, not the five years): the yearly date stays',
+  public.bis_yearly_date_after_validity('2027-10-20', '2027-10-20', '2031-10-20', '2026-12-23'), '2027-10-20'::date);
+SELECT pg_temp.eq('the same, with that date already late: it stays open',
+  public.bis_yearly_date_after_validity('2027-03-10', '2027-03-10', '2031-03-10', '2027-04-01'), '2027-03-10'::date);
+SELECT pg_temp.eq('a corrected day keeps the year that was renewed',
+  public.bis_yearly_date_after_validity('2031-06-10', '2028-06-10', '2031-06-12', '2027-04-01'), '2028-06-12'::date);
+SELECT pg_temp.eq('a new licence for five years: due after one year',
+  public.bis_yearly_date_after_validity(NULL, NULL, '2031-12-22', '2026-12-23'), '2027-12-22'::date);
+SELECT pg_temp.eq('a validity too far away does not stop the reminders',
+  public.bis_yearly_date_after_validity('2027-01-15', '2027-01-15', '2036-01-15', '2026-12-23'), '2027-01-15'::date);
 SELECT pg_temp.eq('an old date in the app: the next anniversary',
   public.bis_yearly_date_after_validity('2024-05-01', '2024-05-01', '2029-05-01', '2026-12-23'), '2027-05-01'::date);
 SELECT pg_temp.eq('another day of the year: the next anniversary',
@@ -121,7 +132,7 @@ SELECT pg_temp.eq('list: unknown licence', pg_temp.result_of(current_setting('t.
 SELECT pg_temp.eq('the check saves nothing', pg_temp.validity('b103'), pg_temp.day(-10));
 SELECT public.bis_import_licence_validity(current_setting('t.rows')::jsonb, true);
 SELECT pg_temp.eq('list: saved', pg_temp.validity('b103'), pg_temp.day(-10, 5));
-SELECT pg_temp.eq('list: the late renewal stays open', pg_temp.due('b103'), pg_temp.day(-10));
+SELECT pg_temp.eq('list: the late renewal is done', pg_temp.due('b103'), pg_temp.day(-10, 1));
 SELECT pg_temp.eq('list: an earlier date is not saved by itself', pg_temp.validity('b102'), pg_temp.day(20, 4));
 SELECT public.bis_import_licence_validity(jsonb_build_array(jsonb_build_object('cm_l', '9900000102', 'validity', pg_temp.day(20, 1), 'force', true)), true);
 SELECT pg_temp.eq('list: an earlier date is saved when confirmed', pg_temp.validity('b102'), pg_temp.day(20, 1));
@@ -194,12 +205,23 @@ SELECT pg_temp.eq('a portal login is found by its user',
   (SELECT count(*)::int FROM public.audit_log WHERE table_name = 'portal_customers' AND row_id = '00000000-0000-4000-8000-00000000b003'), 1);
 INSERT INTO public.bis_renewal_reminder_settings (id) VALUES (1) ON CONFLICT DO NOTHING;
 SELECT set_config('t.n', (SELECT count(*) FROM public.audit_log WHERE table_name = 'bis_renewal_reminder_settings')::text, true);
-UPDATE public.bis_renewal_reminder_settings SET last_run_on = current_date - 1;
+UPDATE public.bis_renewal_reminder_settings SET last_run_on = current_date - 1, office_last_run_on = current_date - 1;
 SELECT pg_temp.eq('the daily reminder run is no history',
   (SELECT count(*)::text FROM public.audit_log WHERE table_name = 'bis_renewal_reminder_settings'), current_setting('t.n'));
 UPDATE public.bis_renewal_reminder_settings SET enabled = NOT enabled;
 SELECT pg_temp.eq('switching reminders is',
   (SELECT count(*)::text FROM public.audit_log WHERE table_name = 'bis_renewal_reminder_settings'), (current_setting('t.n')::int + 1)::text);
+UPDATE public.bis_renewal_reminder_settings SET office_emails = 'office@example.invalid', office_enabled = true;
+SELECT pg_temp.eq('so is the email to the office',
+  (SELECT count(*)::text FROM public.audit_log WHERE table_name = 'bis_renewal_reminder_settings'), (current_setting('t.n')::int + 2)::text);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.sign_in('00000000-0000-4000-8000-00000000b002', 'aal1');
+UPDATE public.bis_renewal_reminder_settings SET office_emails = 'staff@example.invalid';
+SELECT pg_temp.eq('only an admin says who gets it', (SELECT office_emails FROM public.bis_renewal_reminder_settings), 'office@example.invalid');
+SELECT pg_temp.sign_in('00000000-0000-4000-8000-00000000b001', 'aal2');
+UPDATE public.bis_renewal_reminder_settings SET office_emails = 'admin@example.invalid';
+SELECT pg_temp.eq('an admin can', (SELECT office_emails FROM public.bis_renewal_reminder_settings), 'admin@example.invalid');
+RESET ROLE;
 SELECT pg_temp.eq('renewals have a change history',
   (SELECT count(*) > 0 FROM public.audit_log WHERE table_name = 'bis_licence_yearly_renewals'), true);
 

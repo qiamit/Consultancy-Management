@@ -6,12 +6,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@/lib/utils'
 import { FmcsFollowUpButton } from '../fmcs/FmcsFollowUpDialog'
 import { formatDisplayDate } from '../projects/types'
-import type { DailyWorkRow } from './dailyWorkApi'
+import { RENEWAL_LISTS, type DailyWorkRow } from './dailyWorkApi'
 import { missingText, timing, workText, type ListMeta } from './dailyWorkLists'
 
 const HEAD = 'bg-stone-800 text-center text-[11px] font-bold uppercase tracking-[0.14em] text-amber-200'
 const ACTION = 'h-10 gap-1.5 px-2 text-amber-800 hover:bg-amber-50'
-const isRenewal = (row: DailyWorkRow) => row.list === 'late' || row.list === 'due' || row.list === 'expired'
+const isRenewalList = (list: string) => RENEWAL_LISTS.some((l) => l === list)
+const isRenewal = (row: DailyWorkRow) => isRenewalList(row.list)
 
 export function DailyWorkTable({
   list,
@@ -32,7 +33,7 @@ export function DailyWorkTable({
 }) {
   const navigate = useNavigate()
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
-  const canTick = canRenew && (list.key === 'late' || list.key === 'due' || list.key === 'expired')
+  const canTick = canRenew && isRenewalList(list.key)
   // A row that has left the list since it was ticked no longer counts.
   const selected = canTick ? rows.filter((r) => ticked.has(r.id)) : []
   const missing = list.key === 'missing'
@@ -138,7 +139,7 @@ export function DailyWorkTable({
                           <CalendarClock className="h-4 w-4" aria-hidden="true" /> {missing ? 'Fill' : 'Plan'}
                         </Button>
                       ) : null}
-                      {canRenew && (r.list === 'late' || r.list === 'due') ? (
+                      {canRenew && isRenewal(r) && r.list !== 'expired' ? (
                         <Button type="button" size="sm" variant="ghost" className={cn(ACTION, 'w-10 px-0')} onClick={() => navigate(`/bis/license-renewals?projectId=${encodeURIComponent(r.id)}`)} aria-label={`Renewal Sheet of ${name}`} title="Renewal Sheet">
                           <RefreshCw className="h-4 w-4" aria-hidden="true" />
                         </Button>

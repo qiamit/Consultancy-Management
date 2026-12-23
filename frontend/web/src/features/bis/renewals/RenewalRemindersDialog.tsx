@@ -8,6 +8,7 @@ import { useIsLaboratoryDirector } from '@/components/lims/LaboratoryDirectorOnl
 import { cn } from '@/lib/utils'
 import { limsDialogClass } from '@/lib/limsThemeUi'
 import { formatDisplayDate } from '../projects/types'
+import { OfficeReminderPanel } from './OfficeReminderPanel'
 import {
   enableRenewalReminders,
   fetchRenewalReminderPlan,
@@ -33,7 +34,7 @@ function actionText(item: RenewalReminderPlanItem, enabled: boolean, serverOff =
   return item.reason
 }
 
-/** Automatic renewal reminders: on / off, today's plan and a per-licence pause. */
+/** Renewal reminders: the daily email to the office, and the automatic emails to clients (on / off, today's plan, a per-licence pause). */
 export function RenewalRemindersDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const isAdmin = useIsLaboratoryDirector()
   const [confirm, confirmDialog] = useConfirmDialog()
@@ -113,14 +114,15 @@ export function RenewalRemindersDialog({ open, onOpenChange }: { open: boolean; 
         <DialogHeader className="bg-gradient-to-br from-stone-800 via-stone-900 to-stone-950 py-2.5 pl-4 pr-12 text-left">
           <DialogTitle className="flex items-center gap-2 text-base font-semibold text-white">
             <BellRing className="size-4 text-amber-300" aria-hidden />
-            Automatic Renewal Reminders
+            Renewal Reminders
           </DialogTitle>
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-3 overflow-auto bg-[#fffcf7] p-4 text-sm">
+          {plan?.office ? <OfficeReminderPanel office={plan.office} isAdmin={isAdmin} onSaved={load} /> : null}
           <div className="flex flex-wrap items-center justify-between gap-3 border border-stone-300 bg-white p-3">
             <div className="space-y-1">
               <p className="font-semibold">
-                Status:{' '}
+                Emails to Clients:{' '}
                 <span className={settings?.enabled && !serverOff ? 'text-emerald-700' : 'text-red-700'}>
                   {settings ? (settings.enabled ? (serverOff ? 'ON in the App, but OFF on the Server' : 'ON') : 'OFF') : '—'}
                 </span>

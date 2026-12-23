@@ -17,14 +17,16 @@ export type Asked = { table: string; url: URL; request: Request }
 /** Rows of a table, or the result of a function; `undefined` means "no rows". A thrown error is sent as a failed answer. */
 export type Answer = (asked: Asked) => unknown
 
-/** Signs in a staff user who may open `modules`; `answer` gives the rows for the app's queries. */
-export async function signIn(page: Page, modules: string[], answer: Answer): Promise<Asked[]> {
+/** Signs in a staff user who may open `modules` (or an admin); `answer` gives the rows for the app's queries. */
+export async function signIn(page: Page, modules: string[], answer: Answer, { role = 'staff' }: { role?: 'staff' | 'admin' } = {}): Promise<Asked[]> {
   const seen: Asked[] = []
   const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
   const now = new Date().toISOString()
   const exp = Math.floor(Date.now() / 1000) + 3600
-  const user = { id: STAFF_ID, aud: 'authenticated', role: 'authenticated', email: 'staff@example.invalid', factors: [], app_metadata: {}, user_metadata: {}, created_at: now }
-  const token = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: user.id, exp, aal: 'aal1', amr: [], role: 'authenticated' })}.c2ln`
+  // An admin must have passed the second step of the login.
+  const factors = role === 'admin' ? [{ id: 'f1', factor_type: 'totp', status: 'verified', created_at: now, updated_at: now }] : []
+  const user = { id: STAFF_ID, aud: 'authenticated', role: 'authenticated', email: 'staff@example.invalid', factors, app_metadata: {}, user_metadata: {}, created_at: now }
+  const token = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: user.id, exp, aal: role === 'admin' ? 'aal2' : 'aal1', amr: [], role: 'authenticated' })}.c2ln`
   const session = { access_token: token, refresh_token: 'r', token_type: 'bearer', expires_in: 3600, expires_at: exp, user }
   await page.addInitScript((s) => localStorage.setItem('sb-api-auth-token', JSON.stringify(s)), session)
 
@@ -37,7 +39,7 @@ export async function signIn(page: Page, modules: string[], answer: Answer): Pro
     const asked = { table, url, request }
     seen.push(asked)
     let result: unknown
-    if (table === 'user_profiles') result = [{ id: user.id, full_name: 'Test Staff', role: 'staff', designation: 'Executive', status: 'active', must_change_password: false }]
+    if (table === 'user_profiles') result = [{ id: user.id, full_name: 'Test Staff', role, designation: 'Executive', status: 'active', must_change_password: false }]
     else if (table === 'module_access_rules') result = modules.map((m, i) => ({ id: String(i), subject_type: 'user', subject_key: user.id, subject_label: '', module_key: m, access_level: 'edit', updated_at: now }))
     else {
       try {

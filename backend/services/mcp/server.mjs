@@ -158,7 +158,7 @@ async function buildServer(auth) {
       },
       async (args) => {
         const started = Date.now()
-        const writes = tool.name === 'apply_change' || tool.name === 'create_record' || tool.name === 'update_record'
+        const writes = ['apply_change', 'create_record', 'update_record', 'update_licence_validity'].includes(tool.name)
         if (!hit(`tool:${userId}`, 60, 60) || (writes && !hit(`write:${userId}`, 30, 60))) {
           void audit({ user_id: userId, client_id: auth.clientId, tool: tool.name, args: redact(args), status: 'rate_limited', ms: 0 })
           return { isError: true, content: [{ type: 'text', text: 'Too many requests. Wait a minute and try again.' }] }
