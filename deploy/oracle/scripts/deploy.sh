@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Deploy the latest main on the Oracle server: database backup, pull, build the web app, (re)start the containers,
-# apply DB migrations. Run on the server (GitHub Actions calls it over SSH after a merge to main):
+# Deploy the latest main on the Oracle server: database backup, pull, build the web app and the containers, apply DB
+# migrations, then switch the site and the containers over. The database is always ready before the code that needs it,
+# and a build or migration that fails stops the release while the old version keeps running. Run on the server (GitHub Actions calls it over SSH after a merge to main):
 #   bash /opt/qe/app/deploy/oracle/scripts/deploy.sh            # latest origin/main
 #   bash /opt/qe/app/deploy/oracle/scripts/deploy.sh --no-pull  # the checkout as it is
 set -euo pipefail
@@ -83,32 +84,52 @@ docker run --rm \
   -e VITE_SUPABASE_ANON_KEY="$ANON_KEY" \
   -e VITE_PDF_SERVICE_URL="https://$PDF_DOMAIN/pdf" \
   node:22.23-bookworm-slim sh -c "npm ci --no-audit --no-fund --loglevel=error && npx vite build --outDir /web/dist-oracle --emptyOutDir"
-# Swap the served folder in one step so visitors never see a half-copied build.
-rm -rf "$DATA_DIR/web.next" && cp -a "$APP/frontend/web/dist-oracle" "$DATA_DIR/web.next"
-rm -rf "$DATA_DIR/web.prev" && { [ -d "$DATA_DIR/web" ] && mv "$DATA_DIR/web" "$DATA_DIR/web.prev" || true; }
-mv "$DATA_DIR/web.next" "$DATA_DIR/web"
 
-echo "== Containers"
+echo "== Container build"
 # A broken Caddyfile must not take the site down: validate it first.
 compose run --rm --no-deps -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null \
   || { echo "Caddyfile is invalid — deploy stopped, the running site is unchanged."; exit 1; }
-compose up -d --build --remove-orphans
-# Caddy keeps the bind-mounted web folder open; restart it so it serves the new one.
-compose restart caddy >/dev/null
+compose build
 
 echo "== Database migrations"
+# Before the switch: migrations keep the running (old) code working (docs/workflow.md, rule 1), while new code may
+# need the new tables at once.
+compose up -d --wait db
 if compose exec -T db psql -U supabase_admin -d postgres -tAc "select to_regclass('public.app_schema_migrations') is not null" | grep -q t; then
   # Only pg is needed to run migrations; --ignore-scripts keeps package install scripts off the server.
   (cd "$APP" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null)
   DATABASE_URL="postgres://supabase_admin:${POSTGRES_PASSWORD}@127.0.0.1:5432/postgres" node "$APP/backend/scripts/apply-migrations.mjs"
+  # PostgREST keeps the schema in memory: make it read the new one even when a migration forgot to say so.
+  compose exec -T db psql -U supabase_admin -d postgres -qc "NOTIFY pgrst, 'reload schema'"
 else
   echo "Skipped: the database has not been restored from Railway yet (scripts/migrate-db.sh)."
 fi
 
+echo "== Switch to the new version"
+# Swap the served folder in one step so visitors never see a half-copied build.
+rm -rf "$DATA_DIR/web.next" && cp -a "$APP/frontend/web/dist-oracle" "$DATA_DIR/web.next"
+rm -rf "$DATA_DIR/web.prev" && { [ -d "$DATA_DIR/web" ] && mv "$DATA_DIR/web" "$DATA_DIR/web.prev" || true; }
+mv "$DATA_DIR/web.next" "$DATA_DIR/web"
+compose up -d --remove-orphans
+# Caddy keeps the bind-mounted web folder open; restart it so it serves the new one.
+compose restart caddy >/dev/null
+
 echo "== Health"
-sleep 3
+healthy=0
+for _ in $(seq 1 12); do
+  sleep 5
+  if curl -fsS --max-time 10 "https://$API_DOMAIN/health" && curl -fsS --max-time 10 -o /dev/null "https://$APP_DOMAIN/"; then
+    healthy=1; break
+  fi
+done
 compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
-curl -fsS --max-time 10 "https://$API_DOMAIN/health" && echo " <- api ok" || echo "api health check failed"
+if [ "$healthy" = 1 ]; then
+  echo "Site and API answer."
+else
+  # The release is out, but it does not answer: the GitHub run must show red, not green.
+  echo "The site or the API does not answer one minute after the release. Previous web build: $DATA_DIR/web.prev"
+  exit 1
+fi
 
 docker image prune -f >/dev/null
 echo "== Done"

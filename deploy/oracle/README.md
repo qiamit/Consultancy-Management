@@ -26,7 +26,8 @@ storage-api `v1.24.7` — इसलिए data जैसा का तैसा 
 | `db/roles.sql` | Supabase roles के passwords |
 | `scripts/server-bootstrap.sh` | नए server का एक बार setup (Docker, firewall, swap, updates, fail2ban, backup cron) |
 | `scripts/make-env-from-railway.mjs` | Mac पर: Railway से secrets लेकर `.env` बनाता है (वही JWT secret → logins/keys/extension चलते रहें) |
-| `scripts/deploy.sh` | Server पर: latest main, web build, containers, DB migrations |
+| `scripts/deploy.sh` | Server पर: backup, latest main, build, DB migrations, फिर नया version चालू और जाँच |
+| `scripts/restore-check.sh` | हर रविवार (backup.sh के साथ): सबसे नया dump एक अस्थायी database में सच में restore करके row counts live से मिलाता है। Live database सिर्फ़ पढ़ा जाता है। गड़बड़ी health-alert.sh की mail में आती है |
 | `scripts/migrate-db.sh` | Railway DB → Oracle (Railway सिर्फ़ पढ़ा जाता है) + हर table की row गिनती मिलाना |
 | `scripts/migrate-storage.mjs` | Railway bucket की files → server disk (resume हो सकता है) + जाँच |
 | `scripts/backup.sh` | रोज़ रात DB backup (14 दिन), हर रविवार files snapshot (4 हफ़्ते), encrypted copy Object Storage में, और (चाहें तो) हर रविवार एक copy owner के Google Drive / OneDrive में |
@@ -173,6 +174,9 @@ BACKUP_WEEKLY_REMOTE=gdrive-crypt:weekly
 8 हफ़्ते × (DB dump + files snapshot)। Restore नीचे जैसा ही है, बस `ociqe-crypt:qe/db/…` की जगह
 `gdrive-crypt:weekly/<तारीख>/…` (root key: `gdrive-crypt:weekly/<तारीख>/pgsodium_root.key`; files: `files-<stamp>.tar.gz` को
 `sudo tar --xattrs --xattrs-include='user.*' -xzf … -C /opt/qe/data` से खोलें)।
+
+Backup सच में restore होता है या नहीं, यह हर रविवार अपने-आप जाँचा जाता है (`scripts/restore-check.sh`, नतीजा
+`/opt/qe/backups/restore-check.state`)। हाथ से: `bash /opt/qe/app/deploy/oracle/scripts/restore-check.sh`।
 
 Restore (नए / खाली server पर, app बंद करके; db container चलाने से **पहले** root key वापस रखें):
 

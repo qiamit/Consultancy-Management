@@ -41,6 +41,6 @@ echo
 echo "Steps (docs/workflow.md):"
 echo "  1. The owner has checked the changes on the preview site and said OK."
 echo "  2. Merge testing -> main. The \"Deploy to Oracle\" workflow then releases main by itself:"
-echo "     database backup first, web build, containers, migrations."
+echo "     database backup first, build, migrations, then the switch to the new version."
 echo "  3. gh run watch \$(gh run list --workflow deploy-oracle.yml --limit 1 --json databaseId --jq '.[0].databaseId') --exit-status"
 echo "  4. Check https://qengineering.in loads the new build and smoke-test the changed areas."
