@@ -1,24 +1,27 @@
 import { supabase } from '@/lib/supabaseClient'
+import { resolveLabSettingsRowId } from '@/features/settings/lab-settings/labSettingsDb'
 import type { DocumentTemplateKind } from '@/features/settings/lab-settings/documentTemplateTypes'
 import {
   computeLineTaxBreakdowns,
   computeQuotationTotals,
   lineAmount,
-  nextQuotationNumber,
   normalizePaymentMethod,
   parseMoney,
+  receiptAllocations,
   type PaymentMethod,
   type QuotationForm,
   type QuotationLineRow,
   type QuotationRow,
   type QuotationStatus,
+  type ReceiptAllocation,
 } from '../quotation/types'
 import { refreshClientBalances, setSaleDocumentCache } from './clientSaleBalance'
-import { allocateDocumentNumber, peekDocumentNumber, releaseDocumentNumber } from './documentSeriesApi'
+import { allocateDocumentNumber, releaseDocumentNumber, saveFinanceDocument } from './documentSeriesApi'
 import {
   chargesLineGst,
   companyStateCode,
   formForDocumentKind,
+  isBookedDocument,
   partyStateCode,
   resolvePlaceOfSupply,
   supplyModeForStates,
@@ -37,14 +40,14 @@ export type SaleDocumentKind =
   | 'refund'
   | 'salesDebitNote'
 
-const MONEY_BOOK: Partial<Record<SaleDocumentKind, { flow: 'in' | 'out'; book: string }>> = {
+type MoneyKind = 'paymentReceipt' | 'paymentMade' | 'refund'
+type HeaderKind = Exclude<SaleDocumentKind, MoneyKind>
+
+const MONEY_BOOK: Record<MoneyKind, { flow: 'in' | 'out'; book: string }> = {
   paymentReceipt: { flow: 'in', book: '' },
   paymentMade: { flow: 'out', book: 'payment_made' },
   refund: { flow: 'out', book: 'refund' },
 }
-
-type MoneyKind = 'paymentReceipt' | 'paymentMade' | 'refund'
-type HeaderKind = Exclude<SaleDocumentKind, MoneyKind>
 
 function isMoneyKind(kind: SaleDocumentKind): kind is MoneyKind {
   return kind === 'paymentReceipt' || kind === 'paymentMade' || kind === 'refund'
@@ -293,6 +296,15 @@ function headerFromRaw(kind: HeaderKind, raw: RawRow): QuotationRow {
   }
 }
 
+function allocationsFromRaw(raw: unknown): ReceiptAllocation[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((item) => {
+    const row = (item ?? {}) as { invoice?: unknown; amount?: unknown }
+    const invoice = str(row.invoice).trim()
+    return invoice ? [{ invoice, amount: num(row.amount) }] : []
+  })
+}
+
 function receiptFromRaw(raw: RawRow): QuotationRow {
   const extra = raw.extra ?? {}
   const amount = num(raw.amount)
@@ -325,6 +337,7 @@ function receiptFromRaw(raw: RawRow): QuotationRow {
     client_gst_number: strOrNull(extra.client_gst_number),
     subject: strOrNull(raw.description),
     reference_no: invoiceRef,
+    allocations: allocationsFromRaw(extra.allocations),
     status: (strOrNull(extra.status_label) as QuotationStatus | null) ?? 'Draft',
     payment_terms: strOrNull(extra.payment_terms),
     notes: strOrNull(raw.notes),
@@ -379,7 +392,7 @@ export async function fetchSaleDocumentsPage({
   if (term) clientIds = await matchingClientIds(term)
 
   if (isMoneyKind(kind)) {
-    const money = MONEY_BOOK[kind]!
+    const money = MONEY_BOOK[kind]
     let query = supabase
       .from('transactions')
       .select(`*, ${CLIENT_JOIN}`, { count: 'exact' })
@@ -429,48 +442,7 @@ export async function fetchSaleDocumentById(kind: SaleDocumentKind, id: string):
   return rows[0] ?? null
 }
 
-export async function fetchNextSaleDocumentNumber(
-  kind: SaleDocumentKind,
-  prefix: string,
-): Promise<string> {
-  const allocated = await allocateDocumentNumber(kind)
-  if (allocated) return allocated
-  const money = isMoneyKind(kind)
-  const numberCol = money ? 'receipt_number' : HEADER_TABLES[kind].numberCol
-  const table = money ? 'transactions' : HEADER_TABLES[kind].table
-  let query = supabase
-    .from(table)
-    .select(numberCol)
-    .ilike(numberCol, `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`)
-  if (money) query = query.eq('payment_flow', MONEY_BOOK[kind]!.flow)
-  const { data, error } = await query.order(numberCol, { ascending: false }).limit(500)
-  if (error) throw error
-  const numbers = ((data ?? []) as unknown as Array<Record<string, unknown>>).map((r) =>
-    str(r[numberCol]),
-  )
-  return nextQuotationNumber(numbers, prefix)
-}
-
-/**
- * The number a New form shows. It is only a preview: `saveSaleDocument` takes the real number from the
- * series when the document is saved (`allocateNumber`). `preview` is false when the series could not
- * be read and the number was taken straight away, as before.
- */
-export async function previewNextSaleDocumentNumber(
-  kind: SaleDocumentKind,
-  prefix: string,
-): Promise<{ number: string; preview: boolean }> {
-  const peeked = await peekDocumentNumber(kind).catch(() => null)
-  if (peeked) return { number: peeked, preview: true }
-  return { number: await fetchNextSaleDocumentNumber(kind, prefix), preview: false }
-}
-
-function buildLines(
-  form: QuotationForm,
-  parentFk: string,
-  parentId: string,
-  supplyMode: GstSupplyMode,
-): Array<Record<string, unknown>> {
+function buildLines(form: QuotationForm, supplyMode: GstSupplyMode): Array<Record<string, unknown>> {
   // GST per line is on the value after this line's share of the header discount.
   const breakdowns = computeLineTaxBreakdowns(form, supplyMode)
   return form.lines
@@ -481,8 +453,6 @@ function buildLines(
       const gstPercent = b.gstPercent
       const tax = b.gstAmount
       return {
-        id: crypto.randomUUID(),
-        [parentFk]: parentId,
         sort_order: index + 1,
         item_description: l.description.trim(),
         unit_of_item: l.unit.trim() || 'Nos',
@@ -509,14 +479,16 @@ function buildLines(
 }
 
 /** Our own GSTIN and registered state, for the place of supply. */
-async function labGstIdentity(): Promise<{ gstin: string; state: string }> {
-  const { data } = await supabase
+export async function labGstIdentity(): Promise<{ gstin: string; state: string }> {
+  const { data, error } = await supabase
     .from('lab_settings')
     .select('gst_number, state')
-    .eq('id', '00000000-0000-0000-0000-000000000001')
+    .eq('id', await resolveLabSettingsRowId(supabase))
     .maybeSingle()
+  // Without our own state every sale would be saved as CGST + SGST, so a failed read stops the save.
+  if (error) throw error
   const row = data as { gst_number?: string | null; state?: string | null } | null
-  return { gstin: String(row?.gst_number ?? ''), state: String(row?.state ?? '') }
+  return { gstin: String(row?.gst_number ?? '').trim(), state: String(row?.state ?? '') }
 }
 
 /** Date of the document a note is raised against (a credit / debit note must name the invoice's date). */
@@ -560,6 +532,14 @@ export async function invoicePlaceOfSupply(invoiceNumber: string, clientId: stri
   }
 }
 
+/** Country of a client or vendor in the master: a party abroad is an export (or import) whatever its address says. */
+async function partyCountry(clientId: string): Promise<string> {
+  if (!clientId) return ''
+  const { data, error } = await supabase.from('clients').select('country').eq('id', clientId).maybeSingle()
+  if (error) throw error
+  return str((data as { country?: string | null } | null)?.country)
+}
+
 function clientSnapshot(form: QuotationForm): Extra {
   return {
     client_name: form.clientName.trim() || null,
@@ -571,21 +551,24 @@ function clientSnapshot(form: QuotationForm): Extra {
   }
 }
 
+export type SavedSaleDocument = { id: string; number: string }
+
 async function saveHeaderDocument(
   kind: HeaderKind,
   form: QuotationForm,
   editingId: string | null,
-): Promise<void> {
+  takeNumber: boolean,
+): Promise<SavedSaleDocument> {
   const cfg = HEADER_TABLES[kind]
   const prepared: QuotationForm = formForDocumentKind(kind, form)
   const purchaseSide = kind === 'purchase' || kind === 'debitNote' || kind === 'purchaseOrder'
   const saleSide = chargesLineGst(kind)
-  const party = { gstin: form.clientGstNumber, address: form.clientAddress }
   let supplyMode: GstSupplyMode = 'intra'
   let placeOfSupply: string | null = null
   if (purchaseSide || saleSide) {
     const company = await labGstIdentity()
     const ourState = companyStateCode(company.gstin, company.state)
+    const party = { gstin: form.clientGstNumber, country: await partyCountry(form.clientId), address: form.clientAddress }
     if (purchaseSide) {
       // The vendor supplies to us: the tax follows the vendor's state against ours.
       supplyMode = supplyModeForStates(partyStateCode(party), ourState)
@@ -598,7 +581,6 @@ async function saveHeaderDocument(
   const referenceDate = await referenceDocumentDate(kind, form)
   const totals = computeQuotationTotals(prepared, supplyMode)
   const date = form.quotationDate || todayLocalIso()
-  const id = editingId ?? crypto.randomUUID()
 
   const payload: Record<string, unknown> = {
     [cfg.numberCol]: form.quotationNumber.trim(),
@@ -634,31 +616,33 @@ async function saveHeaderDocument(
     updated_at: new Date().toISOString(),
   }
 
-  if (editingId) {
-    const { error } = await supabase.from(cfg.table).update(payload).eq('id', id)
-    if (error) throw error
-  } else {
-    const { error } = await supabase
-      .from(cfg.table)
-      .insert({ ...payload, id, invoice_type: 'service' })
-    if (error) throw error
-  }
-
-  const lines = buildLines(prepared, cfg.parentFk, id, supplyMode)
-  if (lines.length > 0) {
-    const { error } = await supabase.from(cfg.linesTable).insert(lines)
-    if (error) throw error
-  }
-  // Remove superseded lines only after the replacements are stored.
-  const keepIds = lines.map((l) => String(l.id))
-  let cleanup = supabase.from(cfg.linesTable).delete().eq(cfg.parentFk, id)
-  if (keepIds.length > 0) cleanup = cleanup.not('id', 'in', `(${keepIds.join(',')})`)
-  const { error: cleanupError } = await cleanup
-  if (cleanupError) throw cleanupError
+  return saveFinanceDocument({
+    kind,
+    id: editingId,
+    header: editingId ? payload : { ...payload, invoice_type: 'service' },
+    lines: buildLines(prepared, supplyMode),
+    takeNumber,
+  })
 }
 
-async function saveReceipt(kind: SaleDocumentKind, form: QuotationForm, editingId: string | null): Promise<void> {
-  const money = MONEY_BOOK[kind] ?? { flow: 'in' as const, book: '' }
+/** The invoices a receipt settles: a split over several, or the one invoice it names. */
+function receiptInvoices(form: QuotationForm, amount: number): { against: string | null; allocations: ReceiptAllocation[] | null } {
+  if (form.allocations.length === 0) return { against: form.referenceNo.trim() || null, allocations: null }
+  const split = receiptAllocations(form)
+  // Every amount was cleared: the whole receipt is on account.
+  if (split.length === 0) return { against: null, allocations: null }
+  // One invoice that takes the whole receipt is an ordinary receipt against that invoice.
+  if (split.length === 1 && split[0].amount >= amount - 0.009) return { against: split[0].invoice, allocations: null }
+  return { against: split.map((row) => row.invoice).join(', '), allocations: split }
+}
+
+async function saveReceipt(
+  kind: MoneyKind,
+  form: QuotationForm,
+  editingId: string | null,
+  takeNumber: boolean,
+): Promise<SavedSaleDocument> {
+  const money = MONEY_BOOK[kind]
   const amount = Math.max(0, parseMoney(String(form.paymentAmount ?? '')))
   const method = normalizePaymentMethod(form.paymentMethod)
   const percent = (kind === 'paymentReceipt' || kind === 'paymentMade') && Number.isFinite(Number(form.tdsPercent)) && Number(form.tdsPercent) > 0 && Number(form.tdsPercent) <= 100
@@ -668,14 +652,15 @@ async function saveReceipt(kind: SaleDocumentKind, form: QuotationForm, editingI
   const tdsSection = tdsPercent == null ? null : form.tdsSection.trim() || null
   const tdsTaxableAmount = tdsPercent == null ? 0 : Math.max(0, parseMoney(form.tdsTaxableAmount || String(amount)))
   const tdsAmountValue = tdsPercent == null ? 0 : Math.round(tdsTaxableAmount * tdsPercent) / 100
-  const against = form.referenceNo.trim() || null
+  const { against, allocations } =
+    kind === 'paymentReceipt' ? receiptInvoices(form, amount) : { against: form.referenceNo.trim() || null, allocations: null }
+  const date = form.quotationDate || todayLocalIso()
   const payload: Record<string, unknown> = {
     payment_flow: money.flow,
-    receipt_number: form.quotationNumber.trim(),
     client_id: form.clientId || null,
     amount,
     currency: 'INR',
-    txn_date: form.quotationDate || todayLocalIso(),
+    txn_date: date,
     status: 'completed',
     mode_of_payment: MODE_TO_DB[method],
     bank_account_id: method === 'Bank' ? form.bankAccountId || null : null,
@@ -696,6 +681,7 @@ async function saveReceipt(kind: SaleDocumentKind, form: QuotationForm, editingI
       payment_method: method,
       invoice_reference_no: kind === 'paymentReceipt' ? against : null,
       against_invoice_no: kind === 'paymentReceipt' ? against : null,
+      allocations,
       purchase_bill_number: kind === 'paymentMade' ? against : null,
       receipt_number: kind === 'refund' ? against : null,
       allocated_amount: amount,
@@ -707,37 +693,45 @@ async function saveReceipt(kind: SaleDocumentKind, form: QuotationForm, editingI
     },
     updated_at: new Date().toISOString(),
   }
-  const write = async (body: Record<string, unknown>) => {
-    if (editingId) {
-      return supabase.from('transactions').update(body).eq('id', editingId).eq('payment_flow', money.flow)
-    }
-    return supabase.from('transactions').insert(body)
+  if (editingId) {
+    const number = form.quotationNumber.trim()
+    const { data, error } = await supabase
+      .from('transactions')
+      .update({ ...payload, receipt_number: number })
+      .eq('id', editingId)
+      .eq('payment_flow', money.flow)
+      .select('id')
+    if (error) throw error
+    if (!data?.length) throw new Error('This record could not be saved. It may have been deleted, or you may not edit it.')
+    return { id: editingId, number }
   }
-  const first = await write(payload)
-  if (!first.error) return
-  const missingColumn = first.error.code === 'PGRST204' || /tds_percent/.test(first.error.message)
-  if (!missingColumn) throw first.error
-  const withoutColumn = { ...payload }
-  delete withoutColumn.tds_percent
-  const second = await write(withoutColumn)
-  if (second.error) throw second.error
+  const number = takeNumber ? await allocateDocumentNumber(kind, date) : form.quotationNumber.trim()
+  const { data, error } = await supabase
+    .from('transactions')
+    .insert({ ...payload, receipt_number: number })
+    .select('id')
+    .single()
+  if (error) {
+    // Nothing was saved under this number: it goes back, so a failed save leaves no gap.
+    if (takeNumber) await releaseDocumentNumber(kind, number)
+    throw error
+  }
+  return { id: String((data as { id: string }).id), number }
 }
 
+/**
+ * Saves a document and returns its id and number. With `takeNumber` a new document gets the next number of its
+ * series now (the number on the form is then only a preview); otherwise the number on the form is used.
+ */
 export async function saveSaleDocument(
   kind: SaleDocumentKind,
   form: QuotationForm,
   editingId: string | null,
-): Promise<void> {
-  if (isMoneyKind(kind)) return saveReceipt(kind, form, editingId)
-  return saveHeaderDocument(kind, form, editingId)
-}
-
-/**
- * Takes the next number of this kind's series for a document that is about to be saved.
- * Null when the kind has no series (the number on the form is then used as typed).
- */
-export async function takeSaleDocumentNumber(kind: SaleDocumentKind): Promise<string | null> {
-  return allocateDocumentNumber(kind)
+  options: { takeNumber?: boolean } = {},
+): Promise<SavedSaleDocument> {
+  const takeNumber = Boolean(options.takeNumber && !editingId)
+  if (isMoneyKind(kind)) return saveReceipt(kind, form, editingId, takeNumber)
+  return saveHeaderDocument(kind, form, editingId, takeNumber)
 }
 
 /** After a delete: hands the number back when it was the last one taken (see releaseDocumentNumber). */
@@ -748,7 +742,7 @@ export async function releaseSaleDocumentNumber(kind: SaleDocumentKind, number: 
 export async function deleteSaleDocuments(kind: SaleDocumentKind, ids: string[]): Promise<void> {
   if (ids.length === 0) return
   if (isMoneyKind(kind)) {
-    const money = MONEY_BOOK[kind]!
+    const money = MONEY_BOOK[kind]
     let query = supabase.from('transactions').delete().in('id', ids).eq('payment_flow', money.flow)
     if (money.book) query = query.eq('extra->>book', money.book)
     const { error } = await query
@@ -821,8 +815,8 @@ const LEDGER_SOURCES: LedgerSource[] = [
     amountCol: 'grand_total',
     statusCol: 'sales_debit_note_status',
   },
-  { kind: 'paymentReceipt', table: 'transactions', amountCol: 'amount', flow: 'in' },
-  { kind: 'refund', table: 'transactions', amountCol: 'amount', flow: 'out', book: 'refund' },
+  { kind: 'paymentReceipt', table: 'finance_booked_transactions', amountCol: 'amount', flow: 'in' },
+  { kind: 'refund', table: 'finance_booked_transactions', amountCol: 'amount', flow: 'out', book: 'refund' },
 ]
 
 async function fetchLedgerRows(source: LedgerSource): Promise<QuotationRow[]> {
@@ -830,7 +824,7 @@ async function fetchLedgerRows(source: LedgerSource): Promise<QuotationRow[]> {
   for (let from = 0; ; from += LEDGER_PAGE) {
     let query = supabase
       .from(source.table)
-      .select(`id, client_id, ${source.amountCol}, ${CLIENT_JOIN}`)
+      .select(`id, client_id, ${source.amountCol}, ${source.statusCol ? `db_status:${source.statusCol}, status_label:extra->>status_label, ` : ''}${CLIENT_JOIN}`)
     if (source.statusCol) query = query.neq(source.statusCol, 'cancelled')
     if (source.flow) query = query.eq('payment_flow', source.flow)
     if (source.book) query = query.eq('extra->>book', source.book)
@@ -840,6 +834,7 @@ async function fetchLedgerRows(source: LedgerSource): Promise<QuotationRow[]> {
     if (error) throw error
     const batch = (data ?? []) as unknown as RawRow[]
     for (const r of batch) {
+      if (source.statusCol && !isBookedDocument(r.db_status, r.status_label)) continue
       out.push({
         id: r.id,
         client_id: strOrNull(r.client_id),

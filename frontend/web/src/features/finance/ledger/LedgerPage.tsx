@@ -199,7 +199,7 @@ export default function LedgerPage() {
     setEntries([])
     setEntriesLoading(true)
     let query = supabase
-      .from('transactions')
+      .from('finance_booked_transactions')
       .select('id, receipt_number, txn_date, amount, mode_of_payment, payment_flow, description, bank_account_id, tds_amount, tds_percent, tds_taxable_amount, extra, client:clients(company_name)')
       .order('txn_date', { ascending: false })
       .limit(LEDGER_ENTRY_LIMIT)

@@ -1,6 +1,5 @@
 import { supabase } from '@/lib/supabaseClient'
 import {
-  fetchNextSaleDocumentNumber,
   formatSaleApiError,
   saveSaleDocument,
   type SaleDocumentKind,
@@ -43,13 +42,6 @@ async function savedInvoiceOutstanding(row: QuotationRow): Promise<number | null
 
 export type QuotationConvertTarget = 'proformaInvoice' | 'invoice' | 'creditNote'
 
-function defaultPrefix(kind: QuotationConvertTarget): string {
-  const year = new Date().getFullYear()
-  if (kind === 'proformaInvoice') return `PI-${year}-`
-  if (kind === 'creditNote') return `CN-${year}-`
-  return `INV-${year}-`
-}
-
 function targetKindFromQuotationStatus(status: QuotationStatus): QuotationConvertTarget | null {
   if (status === 'Proforma') return 'proformaInvoice'
   if (status === 'Invoice' || status === 'Converted') return 'invoice'
@@ -85,10 +77,8 @@ export async function convertQuotationToSaleDocument(
     throw new Error('Add at least one line item before converting.')
   }
 
-  const prefix = defaultPrefix(target)
-  const documentNumber = await fetchNextSaleDocumentNumber(target, prefix)
   const form = {
-    ...rowToForm(row, true, documentNumber),
+    ...rowToForm(row, true),
     // The new document is raised today: it must not inherit the source's date (an old quotation
     // would otherwise produce a back-dated tax invoice in the wrong GST month).
     quotationDate: todayLocalIso(),
@@ -97,8 +87,9 @@ export async function convertQuotationToSaleDocument(
     referenceNo: row.quotation_number,
   }
 
-  await saveSaleDocument(target, form, null)
-  return { kind: target, documentNumber }
+  // The number is taken in the same step as the save, so a save that fails leaves no gap in the series.
+  const saved = await saveSaleDocument(target, form, null, { takeNumber: true })
+  return { kind: target, documentNumber: saved.number }
 }
 
 /** Quotation / Proforma / Invoice status convert actions. */
@@ -154,10 +145,8 @@ export async function convertInvoiceToPaymentReceiptIfNeeded(
     if (amount <= 0.009) {
       return `Invoice ${row.quotation_number} is already fully settled (receipts / credit notes cover its total), so no Payment Receipt was created.`
     }
-    const year = new Date().getFullYear()
-    const documentNumber = await fetchNextSaleDocumentNumber('paymentReceipt', `PR-${year}-`)
     const form = {
-      ...rowToForm(row, true, documentNumber),
+      ...rowToForm(row, true),
       // Money is received today, not on the invoice date.
       quotationDate: todayLocalIso(),
       validUntil: '',
@@ -167,7 +156,7 @@ export async function convertInvoiceToPaymentReceiptIfNeeded(
       paymentMethod: normalizePaymentMethod(null),
       subject: (row.subject ?? '').trim() || `Payment against ${row.quotation_number}`,
     }
-    await saveSaleDocument('paymentReceipt', form, null)
+    const { number: documentNumber } = await saveSaleDocument('paymentReceipt', form, null, { takeNumber: true })
     const partly = outstanding != null && amount < grandTotal - 0.009
     return partly
       ? `Created Payment Receipt ${documentNumber} for the outstanding ${withCurrencySymbol(formatMoney(amount))} on ${row.quotation_number}.`
@@ -187,14 +176,15 @@ export async function convertPurchaseOrderToBillIfNeeded(
     if (!row.client_id && !row.client_name?.trim()) {
       throw new Error('Vendor is required before converting this order.')
     }
-    const year = new Date().getFullYear()
-    const documentNumber = await fetchNextSaleDocumentNumber('purchase', `PU-${year}-`)
+    const source = rowToForm(row, true)
     const form = {
-      ...rowToForm(row, true, documentNumber),
+      ...source,
+      // The bill is entered today; the order's own date may be in an earlier month or year.
+      quotationDate: todayLocalIso(),
       status: 'Draft' as QuotationStatus,
       referenceNo: row.quotation_number,
       gstPercent: '18',
-      lines: rowToForm(row, true, documentNumber).lines.map((line) => ({
+      lines: source.lines.map((line) => ({
         ...line,
         gstPercent: Number(line.gstPercent) > 0 ? line.gstPercent : '18',
       })),
@@ -235,7 +225,7 @@ export async function convertPurchaseOrderToBillIfNeeded(
     if (!form.lines.some((line) => line.description.trim())) {
       throw new Error('Add at least one line item before converting.')
     }
-    await saveSaleDocument('purchase', form, null)
+    const { number: documentNumber } = await saveSaleDocument('purchase', form, null, { takeNumber: true })
     return `Created Purchase Bill ${documentNumber} from ${row.quotation_number}.`
   } catch (err) {
     throw new Error(formatSaleApiError(err))

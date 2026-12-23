@@ -1,0 +1,54 @@
+name: Database checks
+
+# Builds the whole schema from the migrations on an empty Postgres and runs backend/database/tests. No real data, no
+# connection to the live server.
+on:
+  pull_request:
+    paths:
+      - "backend/database/**"
+      - "backend/local-dev/db/**"
+      - "backend/scripts/apply-migrations.mjs"
+      - ".github/workflows/database-checks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: supabase_admin
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U supabase_admin -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://supabase_admin:ci-only@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install
+        run: npm ci --prefix backend --no-audit --no-fund
+
+      - name: Migrations and tests
+        run: bash backend/database/tests/run.sh

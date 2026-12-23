@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useConfirmDialog } from '@/components/ui/useConfirmDialog'
 import { Input } from '@/components/ui/input'
@@ -26,6 +26,9 @@ import {
   type JournalRow,
   type NumberPreview,
 } from '../books/booksApi'
+import { formatSaleApiError } from '../sale/shared/saleDocumentsApi'
+import { isPreviewNumber } from '../sale/shared/documentSeriesApi'
+import { useSeriesNumberForDate } from '../sale/shared/useSeriesNumber'
 import { todayLocalIso } from '@/lib/localDate'
 import { useAppDateFormat } from '@/lib/AppDateFormatProvider'
 
@@ -46,6 +49,11 @@ export default function JournalPage() {
   const [saving, setSaving] = useState(false)
   /** The number shown on a new form while it is only a preview; it is taken from the series on save. */
   const shownNumber = useRef<NumberPreview | null>(null)
+  const replaceNumber = useCallback(
+    (from: string, to: string) => setNumber((prev) => (prev.trim() === from ? to : prev)),
+    [],
+  )
+  useSeriesNumberForDate({ kind: 'journal', date, enabled: open, shownRef: shownNumber, replace: replaceNumber })
   const [confirm, confirmDialog] = useConfirmDialog()
 
   const load = () => {
@@ -54,7 +62,7 @@ export default function JournalPage() {
         setAccounts(nextAccounts)
         setRows(journals)
       })
-      .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Journal could not be loaded'))
+      .catch((err: unknown) => setMessage(formatSaleApiError(err)))
       .finally(() => setLoading(false))
   }
 
@@ -69,10 +77,14 @@ export default function JournalPage() {
     setDebitAccount(accounts[0]?.id ?? '')
     setCreditAccount(accounts[1]?.id ?? accounts[0]?.id ?? '')
     setOpen(true)
-    void previewJournalNumber().then((next) => {
-      shownNumber.current = next
-      setNumber(next.number)
-    })
+    shownNumber.current = null
+    setNumber('')
+    void previewJournalNumber(todayLocalIso())
+      .then((next) => {
+        shownNumber.current = next
+        setNumber(next.number)
+      })
+      .catch((err: unknown) => setMessage(formatSaleApiError(err)))
   }
 
   const remove = (row: JournalRow) => {
@@ -87,7 +99,7 @@ export default function JournalPage() {
           setMessage('Journal deleted.')
           load()
         })
-        .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Delete failed'))
+        .catch((err: unknown) => setMessage(formatSaleApiError(err)))
     })
   }
 
@@ -95,6 +107,10 @@ export default function JournalPage() {
     if (saving) return
     // Accept Indian grouping ("1,25,000").
     const value = Number(amount.replace(/[,\s₹]/g, ''))
+    if (!number.trim()) {
+      setMessage('Enter a journal number.')
+      return
+    }
     if (!debitAccount || !creditAccount || debitAccount === creditAccount || !amount.trim() || !Number.isFinite(value) || value <= 0) {
       setMessage('Choose two different accounts and enter an amount.')
       return
@@ -103,8 +119,8 @@ export default function JournalPage() {
     void (async () => {
       // The number is taken from the series only now; a number typed by hand stays as typed.
       const shown = shownNumber.current
-      const fromSeries = Boolean(shown?.preview && number.trim() === shown.number)
-      const finalNumber = await settleJournalNumber(number, shown)
+      const fromSeries = isPreviewNumber(number, shown)
+      const finalNumber = await settleJournalNumber(number, shown, date)
       shownNumber.current = null
       setNumber(finalNumber)
       try {
@@ -131,7 +147,7 @@ export default function JournalPage() {
         setMessage('Journal saved. Debit and credit balance.')
         load()
       })
-      .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Save failed'))
+      .catch((err: unknown) => setMessage(formatSaleApiError(err)))
       .finally(() => setSaving(false))
   }
 

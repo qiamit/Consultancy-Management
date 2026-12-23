@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useConfirmDialog } from '@/components/ui/useConfirmDialog'
 import { Input } from '@/components/ui/input'
@@ -27,6 +27,9 @@ import {
   type ExpenseRow,
   type NumberPreview,
 } from '../books/booksApi'
+import { formatSaleApiError } from '../sale/shared/saleDocumentsApi'
+import { isPreviewNumber } from '../sale/shared/documentSeriesApi'
+import { useSeriesNumberForDate } from '../sale/shared/useSeriesNumber'
 import { todayLocalIso } from '@/lib/localDate'
 import { useAppDateFormat } from '@/lib/AppDateFormatProvider'
 import { useAppCurrency } from '@/lib/AppCurrencyProvider'
@@ -51,6 +54,11 @@ export default function ExpensePage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   /** The number shown on a new form while it is only a preview; it is taken from the series on save. */
   const shownNumber = useRef<NumberPreview | null>(null)
+  const replaceNumber = useCallback(
+    (from: string, to: string) => setNumber((prev) => (prev.trim() === from ? to : prev)),
+    [],
+  )
+  useSeriesNumberForDate({ kind: 'expense', date, enabled: open && !editingId, shownRef: shownNumber, replace: replaceNumber })
   const [confirm, confirmDialog] = useConfirmDialog()
 
   const load = () => {
@@ -59,7 +67,7 @@ export default function ExpensePage() {
         setRows(expenses)
         setCategories(cats)
       })
-      .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Expenses could not be loaded'))
+      .catch((err: unknown) => setMessage(formatSaleApiError(err)))
       .finally(() => setLoading(false))
   }
 
@@ -74,10 +82,14 @@ export default function ExpensePage() {
     setNotes('')
     setCategoryId(categories[0]?.id ?? '')
     setOpen(true)
-    void previewExpenseNumber().then((next) => {
-      shownNumber.current = next
-      setNumber(next.number)
-    })
+    shownNumber.current = null
+    setNumber('')
+    void previewExpenseNumber(todayLocalIso())
+      .then((next) => {
+        shownNumber.current = next
+        setNumber(next.number)
+      })
+      .catch((err: unknown) => setMessage(formatSaleApiError(err)))
   }
 
   const startEdit = (row: ExpenseRow) => {
@@ -105,7 +117,7 @@ export default function ExpensePage() {
           setMessage('Expense deleted.')
           load()
         })
-        .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Delete failed'))
+        .catch((err: unknown) => setMessage(formatSaleApiError(err)))
     })
   }
 
@@ -121,8 +133,8 @@ export default function ExpensePage() {
     void (async () => {
       // A new expense takes its number from the series only now; a number typed by hand stays as typed.
       const shown = shownNumber.current
-      const fromSeries = Boolean(!editingId && shown?.preview && number.trim() === shown.number)
-      const finalNumber = editingId ? number.trim() : await settleExpenseNumber(number, shown)
+      const fromSeries = !editingId && isPreviewNumber(number, shown)
+      const finalNumber = editingId ? number.trim() : await settleExpenseNumber(number, shown, date)
       shownNumber.current = null
       setNumber(finalNumber)
       try {
@@ -142,7 +154,7 @@ export default function ExpensePage() {
         setMessage('Expense saved.')
         load()
       })
-      .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Save failed'))
+      .catch((err: unknown) => setMessage(formatSaleApiError(err)))
       .finally(() => setSaving(false))
   }
 
@@ -157,7 +169,7 @@ export default function ExpensePage() {
         const added = cats.find((row) => row.name.toLowerCase() === name.toLowerCase())
         if (added) setCategoryId(added.id)
       })
-      .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Category could not be added'))
+      .catch((err: unknown) => setMessage(formatSaleApiError(err)))
   }
 
   return (

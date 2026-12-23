@@ -4,7 +4,7 @@ import { todayLocalIso, addDaysIso } from '@/lib/localDate'
 import { sendAppEmail } from '@/lib/sendAppEmail'
 import { parseRatePlans, type RatePlan } from '@/lib/ratePlans'
 import { emptyQuotationForm } from '@/features/finance/sale/quotation/types'
-import { fetchNextSaleDocumentNumber, saveSaleDocument } from '@/features/finance/sale/shared/saleDocumentsApi'
+import { saveSaleDocument } from '@/features/finance/sale/shared/saleDocumentsApi'
 import { formatDisplayDate } from '@/features/bis/projects/types'
 import { columnKeyFrom, type RecordColumn, type RecordColumnType } from '@/features/portal/recordLogic'
 
@@ -405,9 +405,8 @@ export async function recordPayment(input: {
     .single()
   if (clientError) throw clientError
 
-  // Same numbering as Finance → Payment Receipt (PR-<year>-0001 unless a series is set up).
-  const number = await fetchNextSaleDocumentNumber('paymentReceipt', `PR-${new Date().getFullYear()}-`)
-  const form = emptyQuotationForm(number)
+  const form = emptyQuotationForm()
+  form.status = 'Finalized'
   form.quotationDate = input.paidOn
   form.clientId = input.clientId
   form.clientName = String(client.company_name ?? '')
@@ -419,16 +418,9 @@ export async function recordPayment(input: {
   form.paymentMethod = input.mode
   form.subject = `Customer Portal Records Service: ${input.licence} (${dmy(period.from)} to ${dmy(period.to)})`
   form.remarks = input.reference.trim() ? `Ref / UTR: ${input.reference.trim()}` : ''
-  await saveSaleDocument('paymentReceipt', form, null)
-
-  const { data: receipt } = await supabase
-    .from('transactions')
-    .select('id')
-    .eq('receipt_number', number)
-    .eq('payment_flow', 'in')
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
+  // Same numbering as Finance → Payment Receipt.
+  const receipt = await saveSaleDocument('paymentReceipt', form, null, { takeNumber: true })
+  const number = receipt.number
 
   const { data: auth } = await supabase.auth.getUser()
   const { error: svcError } = await supabase.from('portal_services').upsert(
@@ -454,7 +446,7 @@ export async function recordPayment(input: {
     period_to: period.to,
     mode: input.mode,
     reference: input.reference.trim() || null,
-    receipt_id: (receipt as { id?: string } | null)?.id ?? null,
+    receipt_id: receipt.id,
   })
   if (error) throw error
   return number

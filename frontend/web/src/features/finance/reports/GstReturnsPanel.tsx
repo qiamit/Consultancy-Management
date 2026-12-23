@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { bookMoney } from '../books/bookFormat'
+import { formatSaleApiError } from '../sale/shared/saleDocumentsApi'
 import { buildGstr1, buildGstr3b, buildGstr9, downloadGstReturn, type GstReturnFile, type GstReturnKind } from './gstReturns'
 
 const TITLE: Record<GstReturnKind, string> = { gstr1: 'GSTR-1', gstr3b: 'GSTR-3B', gstr9: 'GSTR-9' }
@@ -46,7 +47,7 @@ export function GstReturnsPanel({ kind }: { kind: GstReturnKind }) {
       const built = kind === 'gstr1' ? await buildGstr1(month) : kind === 'gstr3b' ? await buildGstr3b(month) : await buildGstr9(fyStart)
       setFile({ key, file: built })
     } catch (err) {
-      setError(err instanceof Error ? err.message : `${TITLE[kind]} could not be prepared`)
+      setError(`${TITLE[kind]} could not be prepared: ${formatSaleApiError(err)}`)
     } finally {
       setBusy(false)
     }

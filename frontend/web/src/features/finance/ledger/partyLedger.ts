@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabaseClient'
+import { isBookedDocument } from '../sale/shared/financeRules'
 
 /** Which books of the party the statement covers. */
 export type PartyLedgerSide = 'sale' | 'purchase' | 'both'
@@ -36,13 +37,6 @@ export type PartyLedgerStatement = {
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
-
-/** Same rule as the database's finance_document_booked: cancelled and draft documents are not in the books. */
-function booked(status: unknown, statusLabel: unknown): boolean {
-  const s = String(status ?? '')
-  if (s === 'cancelled') return false
-  return !(s !== 'accepted' && String(statusLabel ?? '').trim().toLowerCase() === 'draft')
-}
 
 type DocSource = {
   table: string
@@ -88,8 +82,8 @@ export async function fetchPartyLedger(clientId: string, side: PartyLedgerSide):
       .limit(5000),
   )
   const txnRequest = supabase
-    .from('transactions')
-    .select('id, receipt_number, txn_date, amount, payment_flow, mode_of_payment, description, book:extra->>book, reference_no:extra->>reference_no')
+    .from('finance_booked_transactions')
+    .select('id, receipt_number, txn_date, amount, payment_flow, mode_of_payment, description, book:extra->>book, invoice_no:extra->>invoice_reference_no, bill_no:extra->>purchase_bill_number, refund_of:extra->>receipt_number, reference_no:extra->>reference_no')
     .eq('client_id', clientId)
     .limit(5000)
 
@@ -109,7 +103,7 @@ export async function fetchPartyLedger(clientId: string, side: PartyLedgerSide):
     if (result.error) throw result.error
     const source = sources[index]
     for (const raw of (result.data ?? []) as unknown as Record<string, unknown>[]) {
-      if (!booked(raw[source.status], raw.status_label)) continue
+      if (!isBookedDocument(raw[source.status], raw.status_label)) continue
       const amount = Number(raw.grand_total) || 0
       const reference = String(raw.reference_no ?? '').trim()
       const vendorInvoice = String(raw.vendor_invoice_no ?? '').trim()
@@ -146,7 +140,7 @@ export async function fetchPartyLedger(clientId: string, side: PartyLedgerSide):
       debit = true
     } else continue
     const mode = String(raw.mode_of_payment ?? '')
-    const reference = String(raw.reference_no ?? '').trim()
+    const reference = String(raw.invoice_no ?? raw.bill_no ?? raw.refund_of ?? raw.reference_no ?? '').trim()
     const note = String(raw.description ?? '').trim()
     entries.push({
       id: String(raw.id ?? ''),

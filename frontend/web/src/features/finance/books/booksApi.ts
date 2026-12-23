@@ -1,6 +1,5 @@
 import { supabase } from '@/lib/supabaseClient'
 import {
-  allocateDocumentNumber,
   previewDocumentNumber,
   releaseDocumentNumber,
   settleDocumentNumber,
@@ -108,23 +107,13 @@ export async function saveExpense(input: {
   if (error) throw error
 }
 
-export async function nextExpenseNumber(): Promise<string> {
-  try {
-    const allocated = await allocateDocumentNumber('expense')
-    if (allocated) return allocated
-  } catch {
-    /* series is not live yet */
-  }
-  return `EX-${new Date().getFullYear()}-0001`
-}
-
 /** Number for a new expense form; it is taken from the series only when the expense is saved. */
-export function previewExpenseNumber(): Promise<NumberPreview> {
-  return previewDocumentNumber('expense', nextExpenseNumber)
+export function previewExpenseNumber(date?: string): Promise<NumberPreview> {
+  return previewDocumentNumber('expense', date)
 }
 
-export function settleExpenseNumber(typed: string, shown: NumberPreview | null): Promise<string> {
-  return settleDocumentNumber('expense', typed, shown)
+export function settleExpenseNumber(typed: string, shown: NumberPreview | null, date: string): Promise<string> {
+  return settleDocumentNumber('expense', typed, shown, date)
 }
 
 /** Gives back a number taken for an expense that was then not saved. */
@@ -347,23 +336,13 @@ export async function saveJournal(input: {
   if (error) throw error
 }
 
-export async function nextJournalNumber(): Promise<string> {
-  try {
-    const allocated = await allocateDocumentNumber('journal')
-    if (allocated) return allocated
-  } catch {
-    /* series is not live yet */
-  }
-  return `JN-${new Date().getFullYear()}-0001`
-}
-
 /** Number for a new journal form; it is taken from the series only when the journal is saved. */
-export function previewJournalNumber(): Promise<NumberPreview> {
-  return previewDocumentNumber('journal', nextJournalNumber)
+export function previewJournalNumber(date?: string): Promise<NumberPreview> {
+  return previewDocumentNumber('journal', date)
 }
 
-export function settleJournalNumber(typed: string, shown: NumberPreview | null): Promise<string> {
-  return settleDocumentNumber('journal', typed, shown)
+export function settleJournalNumber(typed: string, shown: NumberPreview | null, date: string): Promise<string> {
+  return settleDocumentNumber('journal', typed, shown, date)
 }
 
 /** Gives back a number taken for a journal that was then not saved. */
