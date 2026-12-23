@@ -15,6 +15,9 @@ import { BisProjectsForm } from './BisProjectsForm'
 import { BisLicenseDocumentsDialog } from './BisLicenseDocumentsDialog'
 import { RenewalRemindersDialog } from '../renewals/RenewalRemindersDialog'
 import { RenewalReminderSendDialog } from '../renewals/RenewalReminderSendDialog'
+import { ValidityListDialog } from '../renewals/ValidityListDialog'
+import { YearlyRenewalDoneDialog } from '../renewals/YearlyRenewalDoneDialog'
+import { useModuleAccessOptional } from '@/features/settings/module-access/ModuleAccessProvider'
 import { IsCodeDetailsDialog } from '@/features/masters/is-codes/IsCodeDetailsDialog'
 import { ClientDetailsDialog } from '@/features/masters/clients/ClientDetailsDialog'
 import {
@@ -58,6 +61,7 @@ import {
   formatCmL,
   isCodeDisplayLabel,
   isInclusionKind,
+  licenceRenewalDate,
   projectStatusLabel,
   rowToBisProjectForm,
   sanitizeBisLicenseScopeNotes,
@@ -110,6 +114,9 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
   const [listError, setListError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [reminderRow, setReminderRow] = useState<BisProjectRow | null>(null)
+  const [renewedRow, setRenewedRow] = useState<BisProjectRow | null>(null)
+  const [validityListOpen, setValidityListOpen] = useState(false)
+  const canEditRenewals = useModuleAccessOptional()?.canEditPath('/bis/license-renewals') ?? true
   const [exporting, setExporting] = useState(false)
   /** Change history is readable by admins only (audit_log RLS). */
   const isAdmin = useIsLaboratoryDirector()
@@ -129,7 +136,7 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
   const [projectKindFilter, setProjectKindFilter] = useState<BisProjectKindFilter>('all')
   const [licenseStatusFilter, setLicenseStatusFilter] =
     useState<BisLicenseStatusFilter>('all')
-  /** Applications and inclusions in progress: last edited first. Licence lists: least days remaining on validity first. */
+  /** Applications and inclusions in progress: last edited first. Licence lists: least days to the yearly renewal first. */
   const lastEditedFirst = listMode === 'applications' || listMode === 'inclusion'
   const [sortKey, setSortKey] = useState<BisProjectSortKey>(lastEditedFirst ? 'updated' : 'validity')
   const [sortDir, setSortDir] = useState<BisProjectSortDir>(lastEditedFirst ? 'desc' : 'asc')
@@ -144,7 +151,7 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
     } else {
       setSortKey(key)
-      // New column: ascending (validity = least days remaining first).
+      // New column: ascending (yearly renewal = least days remaining first).
       setSortDir('asc')
     }
     setPage(1)
@@ -563,7 +570,10 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
         'Application Number',
         'Application Date',
         'Granted Date',
-        'Validity',
+        'Valid Till',
+        'Yearly Renewal Due',
+        'Next Action',
+        'Next Action Date',
         'Billing Amount',
         'Billing Frequency',
         'Case Handled By',
@@ -587,7 +597,10 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
           'Application Number': text(r.application_number),
           'Application Date': date(r.application_date),
           'Granted Date': date(r.granted_date),
-          Validity: date(r.license_validity_date),
+          'Valid Till': date(r.license_validity_date),
+          'Yearly Renewal Due': date(r.annual_renewal_due),
+          'Next Action': text(r.next_action),
+          'Next Action Date': date(r.next_action_date),
           'Billing Amount': text(r.billing_amount),
           'Billing Frequency': text(r.billing_frequency),
           'Case Handled By': text(r.case_handled_by),
@@ -774,6 +787,16 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
                 </SelectContent>
               </Select>
             ) : null}
+            {(showListFilters || listMode === 'due_soon') && canEditRenewals ? (
+              <button
+                type="button"
+                className={cn(limsDarkBarFieldClass, 'h-8 shrink-0 whitespace-nowrap px-3 text-[11px] font-medium sm:text-xs')}
+                title="New Validity Dates for Many Licences From a List"
+                onClick={() => setValidityListOpen(true)}
+              >
+                Validity List
+              </button>
+            ) : null}
             </>
           }
         />
@@ -796,6 +819,7 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
           onStageChange={(row, stage) => void handleStageChange(row, stage)}
           noticeCounts={noticeCounts}
           onStartRenewal={startRenewalForRow}
+          onRenewalDone={canEditRenewals ? setRenewedRow : undefined}
           onRenewalReminder={prepareRenewalReminder}
           onHistory={isAdmin ? setHistoryRow : undefined}
           onEmailDocument={
@@ -903,6 +927,23 @@ export default function BisProjectsMasterPage({ listMode }: { listMode: BisProje
 
       <RenewalReminderSendDialog row={reminderRow} onOpenChange={(next) => { if (!next) setReminderRow(null) }} />
       <RenewalRemindersDialog open={remindersOpen} onOpenChange={setRemindersOpen} />
+      <YearlyRenewalDoneDialog
+        rows={
+          renewedRow
+            ? [{
+                id: renewedRow.id,
+                client: clientDisplayName(renewedRow),
+                isCode: isCodeDisplayLabel(renewedRow),
+                cmL: formatCmL(renewedRow.cm_l_digits) || '—',
+                due: licenceRenewalDate(renewedRow) ?? '',
+                validity: renewedRow.license_validity_date ?? '',
+              }]
+            : null
+        }
+        onOpenChange={(next) => { if (!next) setRenewedRow(null) }}
+        onDone={reload}
+      />
+      <ValidityListDialog open={validityListOpen} onOpenChange={setValidityListOpen} onSaved={reload} />
 
       <IsCodeDetailsDialog
         open={detailId != null}

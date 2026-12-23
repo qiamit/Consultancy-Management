@@ -266,7 +266,7 @@ export function BisRenewalsTable({
                         {formatDisplayDate(r.new_validity_to ?? r.project?.license_validity_date)}
                       </p>
                       <p className="text-[11px] text-muted-foreground">
-                        {r.new_validity_to ? 'Renewed till' : 'Current validity'}
+                        {r.new_validity_to ? 'Valid Till (Renewed)' : 'Valid Till'}
                       </p>
                     </TableCell>
                     <TableCell className="align-middle text-center text-xs">

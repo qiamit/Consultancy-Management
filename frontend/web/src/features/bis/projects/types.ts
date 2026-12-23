@@ -144,7 +144,12 @@ export type BisProjectRow = {
   notes: string | null
   is_code_id: string | null
   cm_l_digits: string | null
+  /** The date printed on the licence (up to 5 years). */
   license_validity_date: string | null
+  /** The next yearly renewal; filled by the database from the validity when it is not given. */
+  annual_renewal_due?: string | null
+  next_action?: string | null
+  next_action_date?: string | null
   case_handled_by: string | null
   case_referred_by: string | null
   billing_amount: number | string | null
@@ -229,6 +234,12 @@ export type BisProjectForm = {
   isCodeLabel: string
   cmLDigits: string
   licenseValidityDate: string
+  annualRenewalDue: string
+  /** The yearly date as loaded: it is sent only when it was changed, else the database sets it from the validity. */
+  loadedAnnualRenewalDue: string
+  loadedLicenseValidityDate: string
+  nextAction: string
+  nextActionDate: string
   grantedDate: string
   /** Read only here (Application Details owns it); used to check the date order. */
   applicationDate: string
@@ -429,6 +440,11 @@ export function emptyBisProjectForm(projectKind: string = DEFAULT_PROJECT_KIND):
     isCodeLabel: '',
     cmLDigits: '',
     licenseValidityDate: '',
+    annualRenewalDue: '',
+    loadedAnnualRenewalDue: '',
+    loadedLicenseValidityDate: '',
+    nextAction: '',
+    nextActionDate: '',
     grantedDate: '',
     applicationDate: '',
     status: 'in_progress',
@@ -479,6 +495,11 @@ export function rowToBisProjectForm(row: BisProjectRow): BisProjectForm {
     isCodeLabel: isCodeDisplayLabel(row),
     cmLDigits: String(row.cm_l_digits ?? '').replace(/\D/g, '').slice(0, 10),
     licenseValidityDate: row.license_validity_date ?? '',
+    annualRenewalDue: row.annual_renewal_due ?? '',
+    loadedAnnualRenewalDue: row.annual_renewal_due ?? '',
+    loadedLicenseValidityDate: row.license_validity_date ?? '',
+    nextAction: row.next_action ?? '',
+    nextActionDate: row.next_action_date ?? '',
     grantedDate: row.granted_date ?? '',
     applicationDate: row.application_date ?? '',
     status: row.status?.trim() || 'in_progress',
@@ -526,6 +547,12 @@ export function bisLicenseFormIssue(form: BisProjectForm): string | null {
   if (form.projectKind.trim().toLowerCase() === 'application') return null
   if (form.cmLDigits && form.cmLDigits.length !== CM_L_DIGITS_LENGTH) {
     return 'CM/L Number Must Be Exactly 10 Digits.'
+  }
+  if (
+    form.annualRenewalDue !== form.loadedAnnualRenewalDue &&
+    form.annualRenewalDue && form.licenseValidityDate && form.annualRenewalDue > form.licenseValidityDate
+  ) {
+    return 'Next Yearly Renewal Cannot Be After the License Validity.'
   }
   return bisDateOrderIssue({
     applicationDate: form.applicationDate,
@@ -661,12 +688,20 @@ export function projectStatusLabel(status: string | null | undefined): string {
   )
 }
 
+/** The date the licence must be renewed next: the yearly renewal, inside a validity of up to 5 years. */
+export function licenceRenewalDate(
+  row: { annual_renewal_due?: string | null; license_validity_date?: string | null } | null | undefined,
+): string | null {
+  return row?.annual_renewal_due || row?.license_validity_date || null
+}
+
+/** The state of a licence comes from its yearly renewal date (licenceRenewalDate), not from the 5-year validity. */
 export type LicenseValidityState = 'operative' | 'expiring' | 'deferred' | 'expired' | 'unknown'
 
-/** BIS opens licence renewal this many days before the validity date. */
+/** BIS opens the yearly renewal this many days before its date. */
 export const RENEWAL_WINDOW_DAYS = 90
 /**
- * After the validity date BIS still renews (Deferred) with a late fee of Rs 5,000 for this many days;
+ * After the renewal date BIS still renews (Deferred) with a late fee of Rs 5,000 for this many days;
  * after that the licence is expired and can no longer be renewed.
  */
 export const RENEWAL_DEFERRED_DAYS = 90
@@ -677,12 +712,12 @@ export function dueSoonEndIsoDate(today: string = todayIsoDate(), days = RENEWAL
 }
 
 export function licenseValidityState(
-  validityDate: string | null | undefined,
+  renewalDate: string | null | undefined,
   today: string = todayIsoDate(),
 ): { state: LicenseValidityState; daysLeft: number | null } {
-  if (!validityDate) return { state: 'unknown', daysLeft: null }
+  if (!renewalDate) return { state: 'unknown', daysLeft: null }
   // Whole calendar days, independent of time zone and time of day.
-  const daysLeft = diffDaysIso(today.slice(0, 10), validityDate.slice(0, 10))
+  const daysLeft = diffDaysIso(today.slice(0, 10), renewalDate.slice(0, 10))
   if (daysLeft == null) return { state: 'unknown', daysLeft: null }
   if (daysLeft < -RENEWAL_DEFERRED_DAYS) return { state: 'expired', daysLeft }
   if (daysLeft < 0) return { state: 'deferred', daysLeft }

@@ -15,4 +15,6 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f backend/database/tests/empty-serve
 # The tables the old app made, from before the migrations.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f backend/local-dev/db/legacy_schema.sql -f backend/local-dev/db/legacy_functions.sql >/dev/null
 node backend/scripts/apply-migrations.mjs | grep -vE '^(OK|APPLY|MARK SKIPPED) '
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -At -f backend/database/tests/finance.sql
+for test in finance bis; do
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -At -f "backend/database/tests/$test.sql"
+done

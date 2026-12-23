@@ -3,6 +3,7 @@ import {
   formatCmL,
   formatDisplayDate,
   isCodeDisplayLabel,
+  licenceRenewalDate,
   projectStatusLabel,
   type BisProjectRow,
 } from './types'
@@ -36,6 +37,7 @@ export function buildBisProjectsListPrintHtml(
       const isCode = isCodeDisplayLabel(row) || '—'
       const cmL = formatCmL(row.cm_l_digits)
       const validity = formatDisplayDate(row.license_validity_date)
+      const renewal = formatDisplayDate(licenceRenewalDate(row))
       const status = projectStatusLabel(row.status)
       const caseHandledBy = (row.case_handled_by ?? '').trim() || '—'
 
@@ -43,6 +45,7 @@ export function buildBisProjectsListPrintHtml(
         <td>${esc(client)}</td>
         <td>${esc(isCode)}</td>
         <td class="mono">${esc(cmL)}</td>
+        <td class="mono">${esc(renewal)}</td>
         <td class="mono">${esc(validity)}</td>
         <td>${esc(status)}</td>
         <td>${esc(caseHandledBy)}</td>
@@ -81,13 +84,14 @@ export function buildBisProjectsListPrintHtml(
         <th>Client</th>
         <th>IS Code</th>
         <th>CM/L</th>
-        <th>Validity</th>
+        <th>Yearly Renewal</th>
+        <th>Valid Till</th>
         <th>Status</th>
         <th>Case Handled By</th>
       </tr>
     </thead>
     <tbody>
-      ${tableRows || '<tr><td colspan="6">No rows to print.</td></tr>'}
+      ${tableRows || '<tr><td colspan="7">No rows to print.</td></tr>'}
     </tbody>
   </table>
   <script>

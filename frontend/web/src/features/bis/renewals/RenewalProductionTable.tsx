@@ -23,7 +23,7 @@ import {
 } from './types'
 
 export type RenewalFeeContext = Pick<BisRenewalForm, 'firmScale' | 'minimumFees' | 'renewalPeriodFrom' | 'renewalPeriodTo'>
-  & Partial<Pick<BisRenewalForm, 'currentValidity' | 'applicationDate'>>
+  & Partial<Pick<BisRenewalForm, 'renewalDue' | 'applicationDate'>>
 
 /** Marking fee payable → + application fee + licence fee → + GST → total fee to pay BIS. */
 function FeeBreakup({ fee, className }: { fee: RenewalMarkingFeeSummary; className?: string }) {

@@ -17,6 +17,8 @@ export type RenewalReminderPlanItem = {
   email: string
   cml: string
   isLabel: string
+  /** The yearly renewal date the reminder is about. */
+  due: string
   validity: string
   daysLeft: number
   paused: boolean

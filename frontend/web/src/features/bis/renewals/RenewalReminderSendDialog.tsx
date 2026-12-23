@@ -5,12 +5,12 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { limsFieldClass, limsManageDialogClass, limsPrimaryBtnClass } from '@/lib/limsThemeUi'
-import { formatCmL, formatDisplayDate, licenseValidityState, type BisProjectRow } from '../projects/types'
+import { formatCmL, formatDisplayDate, licenceRenewalDate, licenseValidityState, type BisProjectRow } from '../projects/types'
 import { fetchRenewalReminderHistory, reminderStageLabel, sendRenewalReminderNow, type RenewalReminderRow } from './renewalRemindersApi'
 
-/** Same period the server attaches: the 12 months ending 3 months before validity. */
-function productionPeriod(validity: string): { from: string; to: string } | null {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(validity) ? new Date(`${validity}T00:00:00Z`) : null
+/** Same period the server attaches: the 12 months ending 3 months before the yearly renewal date. */
+function productionPeriod(renewalDue: string): { from: string; to: string } | null {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(renewalDue) ? new Date(`${renewalDue}T00:00:00Z`) : null
   if (!date) return null
   const shift = (months: number) => {
     const day = date.getUTCDate()
@@ -43,9 +43,9 @@ function SendDialog({ row, onOpenChange }: { row: BisProjectRow | null; onOpenCh
     return () => { active = false }
   }, [row])
 
-  const validity = String(row?.license_validity_date ?? '').slice(0, 10)
-  const period = productionPeriod(validity)
-  const state = row ? licenseValidityState(row.license_validity_date) : null
+  const due = String(licenceRenewalDate(row) ?? '').slice(0, 10)
+  const period = productionPeriod(due)
+  const state = row ? licenseValidityState(due) : null
 
   const send = async () => {
     if (!row) return
@@ -72,7 +72,7 @@ function SendDialog({ row, onOpenChange }: { row: BisProjectRow | null; onOpenCh
             <div className="border border-stone-300 bg-white p-3">
               <div className="font-semibold">{row.client?.company_name || '—'}</div>
               <div className="text-xs text-stone-600">
-                {formatCmL(row.cm_l_digits)} · valid till {formatDisplayDate(validity)}
+                {formatCmL(row.cm_l_digits)} · yearly renewal due {formatDisplayDate(due)}
                 {state && state.daysLeft != null ? ` (${state.daysLeft} day${state.daysLeft === 1 ? '' : 's'} left)` : ''}
               </div>
             </div>

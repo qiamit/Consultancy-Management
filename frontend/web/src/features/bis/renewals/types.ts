@@ -1,5 +1,5 @@
 import { formatIsCodeLabel } from '@/features/masters/is-codes/formatIsCodeLabel'
-import { formatDisplayDate, RENEWAL_DEFERRED_DAYS, todayIsoDate } from '../projects/types'
+import { formatDisplayDate, licenceRenewalDate, RENEWAL_DEFERRED_DAYS, todayIsoDate } from '../projects/types'
 
 export {
   formatCmL,
@@ -41,6 +41,7 @@ export type RenewalProjectJoin = {
   title: string | null
   cm_l_digits: string | null
   license_validity_date: string | null
+  annual_renewal_due?: string | null
   status: string | null
   client_id: string | null
   is_code: {
@@ -133,10 +134,10 @@ function isoUtcDate(date: Date): string {
 
 /**
  * Production period BIS asks for at renewal (Manak Production Return): the last 3 months of the previous
- * operative year plus the first 9 months of the current one — the 12 months ending 3 months before validity.
+ * operative year plus the first 9 months of the current one — the 12 months ending 3 months before the yearly renewal date.
  */
-export function defaultRenewalProductionPeriod(validity: string): { from: string; to: string } | null {
-  const date = parseIsoUtcDate(validity.slice(0, 10))
+export function defaultRenewalProductionPeriod(renewalDue: string): { from: string; to: string } | null {
+  const date = parseIsoUtcDate(renewalDue.slice(0, 10))
   if (!date) return null
   const shift = (months: number) => {
     const out = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1))
@@ -149,19 +150,19 @@ export function defaultRenewalProductionPeriod(validity: string): { from: string
 }
 
 /**
- * Monthly rows for the period. With the licence validity date, the month holding the licence anniversary
+ * Monthly rows for the period. With the yearly renewal date, the month holding the licence anniversary
  * is split there (e.g. 01–20 Oct / 21–31 Oct), as Manak's Production Return lists it.
  */
 export function generateMonthlyRenewalRows(
   periodStart: string,
   periodEnd: string,
   currentRows: RenewalProductionRow[],
-  validity = '',
+  renewalDue = '',
 ): RenewalProductionRow[] {
   const start = parseIsoUtcDate(periodStart)
   const end = parseIsoUtcDate(periodEnd)
   if (!start || !end || start > end) return currentRows
-  const anniversary = parseIsoUtcDate(validity.slice(0, 10))
+  const anniversary = parseIsoUtcDate(renewalDue.slice(0, 10))
 
   const existingByStart = new Map(currentRows.map((row) => [row.periodFrom, row]))
   const generated: RenewalProductionRow[] = []
@@ -486,7 +487,10 @@ export type BisRenewalForm = {
   clientLabel: string
   clientAddress: string
   clientEmail: string
-  currentValidity: string
+  /** The yearly renewal this sheet is for. */
+  renewalDue: string
+  /** The date printed on the licence (up to 5 years). */
+  licenceValidity: string
   cmLDigits: string
   isCodeLabel: string
   /** The standard's title (IS Code Master). */
@@ -536,7 +540,8 @@ export function emptyRenewalForm(): BisRenewalForm {
     clientLabel: '',
     clientAddress: '',
     clientEmail: '',
-    currentValidity: '',
+    renewalDue: '',
+    licenceValidity: '',
     cmLDigits: '',
     isCodeLabel: '',
     isCodeTitle: '',
@@ -601,7 +606,8 @@ export function rowToRenewalForm(row: BisRenewalRow): BisRenewalForm {
     clientLabel: renewalClientName(row),
     clientAddress: row.client?.address?.trim() ?? '',
     clientEmail: row.client?.email?.trim() ?? '',
-    currentValidity: row.project?.license_validity_date ?? '',
+    renewalDue: licenceRenewalDate(row.project) ?? '',
+    licenceValidity: row.project?.license_validity_date ?? '',
     cmLDigits: String(row.project?.cm_l_digits ?? '').replace(/\D/g, ''),
     isCodeLabel: renewalIsCodeLabel(row),
     isCodeTitle: row.project?.is_code?.title?.trim() ?? '',
@@ -695,7 +701,7 @@ export type RenewalMarkingFeeSummary = {
   applicationFee: number
   /** BIS annual licence fee (₹1,000 per year). */
   licenceFee: number
-  /** ₹5,000 when the renewal is applied after the validity date, within the deferred window (else 0). */
+  /** ₹5,000 when the renewal is applied after the yearly renewal date, within the deferred window (else 0). */
   lateFee: number
   /** Marking fee payable + application fee + licence fee + late fee. */
   subtotal: number
@@ -708,16 +714,16 @@ export type RenewalMarkingFeeSummary = {
 /** BIS Conformity Assessment Regulations, Scheme-I: renewal application fee and annual licence fee. */
 export const RENEWAL_APPLICATION_FEE = 1000
 export const ANNUAL_LICENCE_FEE = 1000
-/** Deferred renewal (applied after validity, within RENEWAL_DEFERRED_DAYS): late fee per licence. */
+/** Deferred renewal (applied after the renewal date, within RENEWAL_DEFERRED_DAYS): late fee per licence. */
 export const RENEWAL_LATE_FEE = 5000
 export const RENEWAL_GST_RATE = 18
 
 /**
- * Deferred renewal: applied (or, before the application date is known, today) after the validity date
+ * Deferred renewal: applied (or, before the application date is known, today) after the yearly renewal date
  * and no more than RENEWAL_DEFERRED_DAYS after it.
  */
-export function isDeferredRenewal(validity: string | null | undefined, applicationDate?: string | null): boolean {
-  const end = parseIsoUtcDate(String(validity ?? '').slice(0, 10))
+export function isDeferredRenewal(renewalDue: string | null | undefined, applicationDate?: string | null): boolean {
+  const end = parseIsoUtcDate(String(renewalDue ?? '').slice(0, 10))
   const applied = parseIsoUtcDate(String(applicationDate ?? '').slice(0, 10) || todayIsoDate())
   if (!end || !applied) return false
   const daysLate = Math.round((applied.getTime() - end.getTime()) / 86_400_000)
@@ -731,7 +737,7 @@ export function isDeferredRenewal(validity: string | null | undefined, applicati
 export function renewalMarkingFeeSummary(
   rows: RenewalProductionRow[],
   form: Pick<BisRenewalForm, 'firmScale' | 'minimumFees' | 'renewalPeriodFrom' | 'renewalPeriodTo'>
-    & Partial<Pick<BisRenewalForm, 'currentValidity' | 'applicationDate'>>,
+    & Partial<Pick<BisRenewalForm, 'renewalDue' | 'applicationDate'>>,
 ): RenewalMarkingFeeSummary {
   const calculated = rows.reduce((sum, row) => sum + (finiteNumber(row.markingFee) ?? 0), 0)
   const scale = renewalFirmScale(form.firmScale)
@@ -744,7 +750,7 @@ export function renewalMarkingFeeSummary(
   const payable = Math.max(calculated, minimumTotal)
   const applicationFee = RENEWAL_APPLICATION_FEE
   const licenceFee = ANNUAL_LICENCE_FEE * years
-  const lateFee = isDeferredRenewal(form.currentValidity, form.applicationDate) ? RENEWAL_LATE_FEE : 0
+  const lateFee = isDeferredRenewal(form.renewalDue, form.applicationDate) ? RENEWAL_LATE_FEE : 0
   const subtotal = payable + applicationFee + licenceFee + lateFee
   const gst = Math.round(subtotal * RENEWAL_GST_RATE) / 100
   return {

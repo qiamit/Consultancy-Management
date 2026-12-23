@@ -244,20 +244,21 @@ export async function fetchBisProjectsPage(
           : 'all'
   const deferredFrom = dueSoonEndIsoDate(today, -RENEWAL_DEFERRED_DAYS)
 
+  // The state of a licence comes from its yearly renewal date; the validity itself can be years ahead.
   if (effectiveLicenseStatus === 'expired') {
-    query = query.lt('license_validity_date', deferredFrom)
+    query = query.lt('annual_renewal_due', deferredFrom)
   } else if (effectiveLicenseStatus === 'renewal') {
     query = query
-      .gte('license_validity_date', today)
-      .lte('license_validity_date', dueSoonEndIsoDate(today))
+      .gte('annual_renewal_due', today)
+      .lte('annual_renewal_due', dueSoonEndIsoDate(today))
   } else if (effectiveLicenseStatus === 'deferred') {
-    query = query.gte('license_validity_date', deferredFrom).lt('license_validity_date', today)
+    query = query.gte('annual_renewal_due', deferredFrom).lt('annual_renewal_due', today)
   } else if (effectiveLicenseStatus === 'renewal_or_deferred') {
     query = query
-      .gte('license_validity_date', deferredFrom)
-      .lte('license_validity_date', dueSoonEndIsoDate(today))
+      .gte('annual_renewal_due', deferredFrom)
+      .lte('annual_renewal_due', dueSoonEndIsoDate(today))
   } else if (effectiveLicenseStatus === 'operative') {
-    query = query.gt('license_validity_date', dueSoonEndIsoDate(today))
+    query = query.gt('annual_renewal_due', dueSoonEndIsoDate(today))
   } else if (effectiveLicenseStatus === 'no_validity') {
     query = query.is('license_validity_date', null)
   }
@@ -266,7 +267,7 @@ export async function fetchBisProjectsPage(
   // validity is updated or they are turned into a new Application (unless the header filter asks for Expired).
   if ((listMode === 'all' || listMode === 'our') && licenseStatusFilter === 'all') {
     query = query.or(
-      `license_validity_date.is.null,license_validity_date.gte.${deferredFrom},project_kind.in.(Application,application)`,
+      `annual_renewal_due.is.null,annual_renewal_due.gte.${deferredFrom},project_kind.in.(Application,application)`,
     )
   }
   if (listMode === 'expired') {
@@ -317,9 +318,9 @@ export async function fetchBisProjectsPage(
     // Last edited first (module data and file changes also bump updated_at).
     query = query.order('updated_at', { ascending, nullsFirst }).order('id', { ascending: true })
   } else {
-    // validity — least days remaining first when ascending
+    // validity — least days to the yearly renewal first when ascending
     query = query
-      .order('license_validity_date', { ascending, nullsFirst })
+      .order('annual_renewal_due', { ascending, nullsFirst })
       .order('id', { ascending: true })
   }
 
@@ -347,22 +348,20 @@ export async function fetchBisProjectsPage(
     if (cmLDigits.length) {
       const { data: licenses, error: licenseError } = await supabase
         .from('bis_projects')
-        .select('cm_l_digits, license_validity_date')
+        .select('cm_l_digits, license_validity_date, annual_renewal_due')
         .in('cm_l_digits', cmLDigits)
         .in('project_kind', LICENCE_KINDS)
       if (licenseError) throw licenseError
-      const validityByCmL = new Map<string, string>()
-      for (const license of licenses ?? []) {
-        const row = license as { cm_l_digits?: string | null; license_validity_date?: string | null }
-        const key = String(row.cm_l_digits ?? '').replace(/\D/g, '')
-        if (key && row.license_validity_date && !validityByCmL.has(key)) {
-          validityByCmL.set(key, row.license_validity_date)
-        }
+      type LicenceDates = Pick<BisProjectRow, 'cm_l_digits' | 'license_validity_date' | 'annual_renewal_due'>
+      const datesByCmL = new Map<string, LicenceDates>()
+      for (const license of (licenses ?? []) as LicenceDates[]) {
+        const key = String(license.cm_l_digits ?? '').replace(/\D/g, '')
+        if (key && license.license_validity_date && !datesByCmL.has(key)) datesByCmL.set(key, license)
       }
       rows = rows.map((row) => {
-        const key = String(row.cm_l_digits ?? '').replace(/\D/g, '')
-        return key && validityByCmL.has(key)
-          ? { ...row, license_validity_date: validityByCmL.get(key) ?? row.license_validity_date }
+        const dates = datesByCmL.get(String(row.cm_l_digits ?? '').replace(/\D/g, ''))
+        return dates
+          ? { ...row, license_validity_date: dates.license_validity_date, annual_renewal_due: dates.annual_renewal_due }
           : row
       })
     }
@@ -655,6 +654,9 @@ export async function saveBisProject(
     // Prints prefer license_number; keep it in step with the CM/L typed here.
     ...(form.cmLDigits ? { license_number: `CM/L-${form.cmLDigits}` } : {}),
     license_validity_date: form.licenseValidityDate || null,
+    ...(form.annualRenewalDue !== form.loadedAnnualRenewalDue ? { annual_renewal_due: form.annualRenewalDue || null } : {}),
+    next_action: form.nextAction.trim(),
+    next_action_date: form.nextActionDate || null,
     granted_date: form.grantedDate || null,
     is_qe_managed: form.isQeManaged,
     case_handled_by: form.caseHandledBy.trim() || DEFAULT_CASE_HANDLED_BY,

@@ -17,6 +17,7 @@ export const BIS_LICENCE_AUDIT_RELATED: AuditRelatedTable[] = [
   },
   // Files are added and removed, hardly ever edited: found through the licence id in the stored row.
   { table: 'bis_project_files', foreignKey: 'bis_project_id', label: 'File', nameColumn: 'file_name' },
+  { table: 'bis_licence_yearly_renewals', foreignKey: 'project_id', label: 'Yearly Renewal', nameColumn: 'due_date' },
 ]
 
 export const BIS_LICENCE_AUDIT_LABELS: Record<string, string> = {
@@ -33,6 +34,9 @@ export const BIS_LICENCE_AUDIT_LABELS: Record<string, string> = {
   cm_l_digits: 'CM/L Number',
   license_number: 'Licence Number',
   license_validity_date: 'Licence Validity',
+  annual_renewal_due: 'Yearly Renewal Due',
+  next_action: 'Next Action',
+  next_action_date: 'Next Action Date',
   granted_date: 'Granted Date',
   application_number: 'Application Number',
   application_date: 'Application Date',
@@ -49,6 +53,13 @@ export const BIS_LICENCE_AUDIT_LABELS: Record<string, string> = {
   inclusion_scope_draft: 'Inclusion New Scope',
   portal_user_id: 'Manak User ID',
   portal_password_set: 'Manak Password Saved',
+  // bis_licence_yearly_renewals
+  due_date: 'Renewal Due',
+  done_on: 'Done On',
+  next_due: 'Next Renewal',
+  old_validity: 'Old Validity',
+  new_validity: 'New Validity',
+  note: 'Note',
   // bis_project_files
   doc_kind: 'Document Type',
   file_name: 'File Name',
