@@ -128,3 +128,25 @@ export function normalizeDateFieldValue(value: string | null | undefined): strin
   const iso = `${y}-${pad2(p.m)}-${pad2(p.d)}`
   return parseIsoDateParts(iso) ? iso : null
 }
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+/** A date as lists write it (31/03/2031, 31-Mar-2031, 2031-03-31, with or without a time), day before month; '' when it is none. */
+export function parseListDate(value: string): string {
+  const text = value.trim()
+  const iso = (y: string, m: number, d: string) => {
+    const year = y.length === 2 ? `20${y}` : y
+    const out = `${year}-${String(m).padStart(2, '0')}-${d.padStart(2, '0')}`
+    return isValidIsoDate(out) && Number(year) >= MIN_DATE_YEAR && Number(year) <= MAX_DATE_YEAR ? out : ''
+  }
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?$/.exec(text)
+  if (m) return iso(m[1]!, Number(m[2]), m[3]!)
+  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?:\s.*)?$/.exec(text)
+  if (m) return iso(m[3]!, Number(m[2]), m[1]!)
+  m = /^(\d{1,2})[\s/.-]*([a-z]{3})[a-z]*[\s/.,-]*(\d{4}|\d{2})(?:\s.*)?$/i.exec(text)
+  if (m) {
+    const month = MONTHS.indexOf(m[2]!.toLowerCase())
+    return month < 0 ? '' : iso(m[3]!, month + 1, m[1]!)
+  }
+  return ''
+}

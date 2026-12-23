@@ -16,7 +16,7 @@ export async function importCmpfSpreadsheetRows<T extends object>(
   columns: CmpfSpreadsheetColumn[],
   hasContent: (row: T) => boolean,
 ): Promise<T[]> {
-  const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true })
+  const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true, dateNF: 'yyyy-mm-dd' })
   const firstSheet = workbook.Sheets[workbook.SheetNames[0]]
   if (!firstSheet) throw new Error('The workbook has no sheets.')
 
