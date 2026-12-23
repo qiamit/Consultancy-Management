@@ -2,6 +2,8 @@
 # Nightly backup on the Oracle server (cron 02:30 IST, installed by server-bootstrap.sh):
 #   - full database dump every night, kept 14 days;
 #   - files (storage) snapshot every Sunday, kept 4 weeks;
+#   - every dump is read back from start to end, and every Sunday it is really restored into a throw-away database
+#     (restore-check.sh);
 #   - off the server when BACKUP_RCLONE_REMOTE is set (an rclone crypt remote over the Oracle Object Storage bucket,
 #     see README): every night's dump (kept 30 days there) and a daily sync of the files — changed or deleted files
 #     move to files-old/<date> (kept 60 days), so a deletion on the server never wipes the off-site copy;
@@ -26,6 +28,8 @@ mkdir -p "$DB_DIR" "$FILES_DIR"
 echo "[$(date)] database dump"
 compose exec -T db pg_dump -U supabase_admin -d postgres -Fc \
   -n public -n private -n auth -n storage -n vault > "$DB_DIR/qe-$STAMP.dump.part"
+# A dump that cannot be read back is no backup: reading it costs a minute and changes nothing.
+compose exec -T db pg_restore -f /dev/null < "$DB_DIR/qe-$STAMP.dump.part"
 mv "$DB_DIR/qe-$STAMP.dump.part" "$DB_DIR/qe-$STAMP.dump"
 find "$DB_DIR" -name 'qe-*.dump' -mtime +14 -delete
 # Content-Type / Cache-Control of every stored file live in xattrs, which the off-site file sync cannot carry:
@@ -84,6 +88,11 @@ if [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
   { rclone lsf --dirs-only "$REMOTE/files-old" 2>/dev/null || true; } | while read -r d; do
     if [[ "${d%%_*}" < "$CUTOFF" ]]; then rclone purge "$REMOTE/files-old/${d%/}"; fi
   done
+fi
+
+if [ "$(date +%u)" = "7" ]; then
+  # Its own result file is what health-alert.sh reads; a failure never undoes the backup above.
+  bash "$ORACLE/scripts/restore-check.sh" "$DB_DIR/qe-$STAMP.dump" || echo "[$(date)] RESTORE CHECK FAILED"
 fi
 
 df -h "$BACKUP_DIR" | tail -1

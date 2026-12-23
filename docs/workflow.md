@@ -62,13 +62,14 @@ Check, AI prompts और सारे screens browser का code हैं, व
    (5–10 मिनट)।
 3. Owner **https://preview.qengineering.in** पर अपने असली login से जाँचते हैं, सिर्फ़ test client **Quality International** पर (नियम 2)।
 4. Owner OK कहें तो session **`testing` → `main`** का PR बनाता है, और owner के OK पर merge करता है।
-   Merge होते ही "Deploy to Oracle" चलता है: **database backup** → web build → containers → migrations।
+   Merge होते ही "Deploy to Oracle" चलता है: **database backup** → web और containers का build → migrations → नया
+   version चालू → जाँच (site और API जवाब न दें तो run लाल होता है)।
 5. Session https://qengineering.in पर बदला हुआ हिस्सा जाँचकर owner को बताता है।
 
 ## Release (Mac और cloud दोनों के लिए)
 
-काम की branch → `main` का PR, owner के OK पर merge। Merge होते ही "Deploy to Oracle": **database backup** → web
-build → containers → migrations। Session https://qengineering.in पर बदला हुआ हिस्सा जाँचकर owner को बताता है।
+काम की branch → `main` का PR, owner के OK पर merge। Merge होते ही "Deploy to Oracle": **database backup** → web और
+containers का build → migrations → नया version चालू → जाँच। Build या migration रुके तो पुराना version ही चलता रहता है। Session https://qengineering.in पर बदला हुआ हिस्सा जाँचकर owner को बताता है।
 जोखिम वाला काम `testing` से आया हो तो release के बाद `testing` को `main` के बराबर करें
 (`git push origin origin/main:testing`)।
 
@@ -168,7 +169,7 @@ deploy)। Database की गड़बड़ी के लिए release से
 
 | File | काम |
 |---|---|
-| `.github/workflows/deploy-oracle.yml` | `main` → live (backup, build, containers, migrations) |
+| `.github/workflows/deploy-oracle.yml` | `main` → live (backup, build, migrations, नया version, जाँच) |
 | `.github/workflows/deploy-preview.yml` | `testing` → preview |
 | `deploy/oracle/scripts/deploy.sh` | Server पर live release |
 | `deploy/oracle/scripts/preview-deploy.sh` | Server पर preview: `/opt/qe/preview` में `testing`, web build, preview backend |

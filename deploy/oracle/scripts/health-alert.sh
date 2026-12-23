@@ -4,6 +4,7 @@
 #   - disk use of DATA_DIR or BACKUP_DIR above ALERT_DISK_PCT (default 80 %);
 #   - the newest nightly / release database dump is older than ALERT_BACKUP_MAX_HOURS (default 36);
 #   - the off-site copy (BACKUP_RCLONE_REMOTE set) has not finished in the last ALERT_BACKUP_MAX_HOURS;
+#   - the weekly restore check of the backup (restore-check.sh) failed, or has not run for 9 days;
 #   - a compose service is not running;
 #   - https://$API_DOMAIN/health or https://$APP_DOMAIN does not answer.
 # The same problem is reported once, then again every ALERT_REPEAT_HOURS (default 24) while it lasts, and a
@@ -65,6 +66,16 @@ if [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
     if [ "$done_s" = 0 ] || [ "$done_h" -ge "$ALERT_BACKUP_MAX_HOURS" ]; then
       note "Last completed backup run (incl. off-site copy) was ${done_h} h ago"
     fi
+  fi
+fi
+
+# 3b) Weekly restore check of the backup. No state file yet: it has not had its first Sunday.
+if [ -f "$BACKUP_DIR/restore-check.state" ]; then
+  { read -r rc_result; read -r rc_at; read -r rc_details; } < "$BACKUP_DIR/restore-check.state" || true
+  if [ "${rc_result:-}" != ok ]; then
+    note "The database backup could not be restored in the weekly check: ${rc_details:-no details}"
+  elif [ $(( ( $(date +%s) - ${rc_at:-0} ) / 86400 )) -ge 9 ]; then
+    note "The weekly restore check of the backup last ran $(( ( $(date +%s) - ${rc_at:-0} ) / 86400 )) days ago"
   fi
 fi
 
