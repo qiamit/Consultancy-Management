@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createQiAssistantHandler } from './qiAssistant.mjs'
 import { createRenewalReminders } from './renewalReminders.mjs'
+import { createOfficeRenewalReminder } from './officeRenewalReminder.mjs'
 import { startAssistantScheduler } from './assistantScheduler.mjs'
 import { createAssistantMail } from './assistantMail.mjs'
 import { createMailApi } from './mailApi.mjs'
@@ -1311,6 +1312,7 @@ async function handleResetUserMfa(req, res) {
 }
 
 const renewalReminders = createRenewalReminders({ rest, sendResendEmail, logEmail })
+const officeRenewalReminder = createOfficeRenewalReminder({ rest, sendResendEmail, logEmail, appUrl: APP_URL })
 const RENEWALS_PATH = '/bis/license-renewals'
 
 /** Today's renewal reminder plan: who gets which reminder, and why others are skipped. */
@@ -1321,9 +1323,9 @@ async function handleRenewalRemindersPreview(req, res) {
     json(res, 403, { error: 'You need access to BIS License Renewals.' })
     return
   }
-  const plan = await renewalReminders.plan(renewalReminders.istNow().date)
+  const [plan, office] = await Promise.all([renewalReminders.plan(renewalReminders.istNow().date), officeRenewalReminder.settings()])
   // True when this server's automatic run is switched off by RENEWAL_REMINDERS_DISABLED, whatever the setting says.
-  json(res, 200, { ...plan, schedulerDisabledByServer: renewalReminders.schedulerDisabledByServer() })
+  json(res, 200, { ...plan, schedulerDisabledByServer: renewalReminders.schedulerDisabledByServer(), office })
 }
 
 /** Send the renewal reminder for one licence now (to the client, or to the given address). */
@@ -1348,6 +1350,12 @@ async function handleRenewalRemindersEnable(req, res) {
   const caller = await requireFullAccess(req)
   const result = await renewalReminders.enable(String(caller?.id ?? ''))
   json(res, 200, { ok: true, ...result })
+}
+
+/** Admin: email the office its full renewal list now. */
+async function handleOfficeReminderSend(req, res) {
+  const caller = await requireFullAccess(req)
+  json(res, 200, { ok: true, ...(await officeRenewalReminder.sendNow(String(caller?.id ?? ''))) })
 }
 
 const assistantMail = createAssistantMail({ rest })
@@ -1436,6 +1444,7 @@ const routes = {
   'GET /renewal-reminders/preview': handleRenewalRemindersPreview,
   'POST /renewal-reminders/send': handleRenewalReminderSend,
   'POST /renewal-reminders/enable': handleRenewalRemindersEnable,
+  'POST /renewal-reminders/office-send': handleOfficeReminderSend,
   'POST /create-user': handleCreateUser,
   'POST /delete-user': handleDeleteUser,
   'POST /set-user-password': handleSetUserPassword,
@@ -1494,6 +1503,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`functions listening on ${PORT}`)
   renewalReminders.startScheduler()
+  officeRenewalReminder.startScheduler()
   // QE Assistant scheduled tasks: read-only runs as the service, results emailed (ASSISTANT_TASKS_DISABLED=1 stops it).
   startAssistantScheduler({
     rest,

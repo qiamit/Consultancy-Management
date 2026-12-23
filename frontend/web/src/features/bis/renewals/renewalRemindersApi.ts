@@ -29,12 +29,24 @@ export type RenewalReminderPlanItem = {
   sentStages: number[]
 }
 
+/** The daily email to the office about the yearly renewals (officeRenewalReminder.mjs); apart from the client emails. */
+export type OfficeReminderSettings = {
+  enabled: boolean
+  /** One or more addresses, separated by commas. */
+  emails: string
+  lastRunOn: string | null
+  sendHourIst: number
+  disabledByServer: boolean
+}
+
 export type RenewalReminderPlan = {
   settings: RenewalReminderSettings
   today: string
   items: RenewalReminderPlanItem[]
   /** True when the server's RENEWAL_REMINDERS_DISABLED switch stops the automatic run, whatever the app setting says. */
   schedulerDisabledByServer?: boolean
+  /** Missing while an older functions service answers. */
+  office?: OfficeReminderSettings
 }
 
 export type RenewalReminderRow = {
@@ -81,15 +93,24 @@ export async function sendRenewalReminderNow(projectId: string, to?: string): Pr
 /** Admin: turn automatic reminders on; reminders already due today are marked skipped (no backlog mail). */
 export const enableRenewalReminders = () => callFunctions<{ skipped: number }>('/renewal-reminders/enable', { method: 'POST', body: '{}' })
 
-export async function setRenewalRemindersEnabled(enabled: boolean): Promise<void> {
+export const setRenewalRemindersEnabled = (enabled: boolean) => updateSettings({ enabled })
+
+export const saveOfficeReminder = (office: Pick<OfficeReminderSettings, 'enabled' | 'emails'>) =>
+  updateSettings({ office_enabled: office.enabled, office_emails: office.emails })
+
+/** Admin: the full renewal list to the saved office addresses, now. `sent` is false when nothing is due. */
+export const sendOfficeReminderNow = () =>
+  callFunctions<{ sent: boolean; to: string[] }>('/renewal-reminders/office-send', { method: 'POST', body: '{}' })
+
+async function updateSettings(patch: Record<string, unknown>): Promise<void> {
   const { data: user } = await supabase.auth.getUser()
   const { data, error } = await supabase
     .from('bis_renewal_reminder_settings')
-    .update({ enabled, updated_by: user.user?.id ?? null, updated_at: new Date().toISOString() })
+    .update({ ...patch, updated_by: user.user?.id ?? null, updated_at: new Date().toISOString() })
     .eq('id', 1)
     .select('id')
   if (error) throw new Error(error.message)
-  if (!data?.length) throw new Error('Only an admin can turn automatic reminders on or off.')
+  if (!data?.length) throw new Error('Only an Admin Can Change the Reminders.')
 }
 
 export async function setRenewalRemindersPaused(projectId: string, paused: boolean): Promise<void> {

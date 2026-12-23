@@ -601,7 +601,49 @@ export const WRITE_TOOLS = [
   },
 ]
 
-WRITE_TOOLS.push(...RECORD_TOOLS)
+/** "8400112233 2031-03-14" per line → rows for the database; throws on a line it cannot read. */
+export function validityRows(list) {
+  const rows = list.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const m = /^(\d{7,10})[\s,;]+(\d{4}-\d{2}-\d{2})$/.exec(line)
+    if (!m || !isRealDate(m[2])) throw new Error(`Cannot read the line "${line.slice(0, 80)}": give the CM/L number, a space and the validity as YYYY-MM-DD.`)
+    return { cm_l: m[1], validity: m[2] }
+  })
+  if (!rows.length) throw new Error('The list is empty.')
+  return rows
+}
+
+WRITE_TOOLS.push(...RECORD_TOOLS, {
+  name: 'update_licence_validity',
+  path: '/bis/license-renewals',
+  title: 'Update licence validity from a list',
+  description:
+    'Set the validity date of many BIS licences from a list the user gave, such as the one from Manak: the same as Validity List in Daily Work. ' +
+    'With save false (default) it only compares the list with the app; with save true the later dates are saved at once, as the user. ' +
+    'The next yearly renewal follows from the new validity. Dates earlier than the one in the app and unknown CM/L numbers are reported, never saved.',
+  inputSchema: {
+    list: z.string().min(1).max(250_000).describe('One licence per line: CM/L number, a space, validity as YYYY-MM-DD (at most 5000 lines)'),
+    save: z.boolean().optional().describe('true: save the later dates; false (default): only compare'),
+  },
+  run: async ({ list, save }, ctx) => {
+    const results = await userRpc(ctx.jwt, 'bis_import_licence_validity', { p_rows: validityRows(list), p_apply: save === true })
+    const of = (status) => results.filter((r) => r.status === status)
+    const line = (r) => `- ${r.cm_l} ${r.client ?? ''}: ${show(r.old_validity)} → ${show(r.new_validity)}${r.status === 'change' ? `, next yearly renewal ${r.new_due}` : ''}`
+    const changed = of('change')
+    const summary = [
+      `${save === true ? 'Saved' : 'PREVIEW, nothing saved'}. Later date: ${changed.length}. Same as in the app: ${of('same').length}.`,
+      ...changed.slice(0, 20).map(line),
+      ...(changed.length > 20 ? [`… and ${changed.length - 20} more`] : []),
+      ...[['earlier', 'Earlier than in the app (not saved)'], ['repeated', 'Twice with different dates (not saved)'], ['not_found', 'No licence with this CM/L number']].flatMap(([status, title]) =>
+        of(status).length ? [`${title}: ${of(status).length}`, ...of(status).slice(0, 50).map(line)] : [],
+      ),
+    ].join('\n')
+    if (save === true && changed.length) {
+      const dates = (key) => Object.fromEntries(changed.map((r) => [r.cm_l, r[key]]))
+      await keepHistory(ctx, 'update_licence_validity', randomUUID(), dates('new_validity'), dates('old_validity'), summary)
+    }
+    return asText(summary)
+  },
+})
 
 export function writesEnabled() {
   return config.writeEnabled

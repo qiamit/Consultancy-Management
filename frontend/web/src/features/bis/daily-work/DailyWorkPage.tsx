@@ -174,7 +174,7 @@ export default function DailyWorkPage() {
               </Select>
             </div>
           ) : null}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 2xl:grid-cols-8" role="group" aria-label="Lists">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-9" role="group" aria-label="Lists">
             {lists.map((l) => {
               const s = data?.[l.key]
               const on = l.key === active?.key

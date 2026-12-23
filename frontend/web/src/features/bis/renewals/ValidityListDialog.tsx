@@ -13,6 +13,7 @@ import {
   cellsOfText,
   checkValidityList,
   readValidityList,
+  rowsOfTheApp,
   type ValidityListResult,
   type ValidityListRow,
   type ValidityListStatus,
@@ -25,10 +26,11 @@ const STATUS: Record<ValidityListStatus, { label: string; className: string }> =
   not_found: { label: 'CM/L Not in the App', className: 'text-red-700' },
   no_date: { label: 'No Date', className: 'text-red-700' },
   repeated: { label: 'Twice With Different Dates', className: 'text-red-700' },
+  missing: { label: 'Not in the List', className: 'text-red-700' },
 }
-const ORDER: ValidityListStatus[] = ['earlier', 'repeated', 'not_found', 'no_date', 'change', 'same']
+const ORDER: ValidityListStatus[] = ['earlier', 'repeated', 'missing', 'not_found', 'no_date', 'change', 'same']
 
-/** New validity dates for many licences from a list (Manak): paste or file, check, then save. */
+/** New validity dates for many licences from a list, also Manak's list of all licences: paste or file, check, then save. */
 export function ValidityListDialog({ open, onOpenChange, onSaved }: { open: boolean; onOpenChange: (open: boolean) => void; onSaved: () => void }) {
   return open ? <ListForm onOpenChange={onOpenChange} onSaved={onSaved} /> : null
 }
@@ -43,18 +45,19 @@ function ListForm({ onOpenChange, onSaved }: { onOpenChange: (open: boolean) => 
   const [error, setError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
 
-  const check = async (cells: string[][]) => {
-    setError(null)
-    const read = readValidityList(cells)
-    setUnread(read.unread)
-    if (!read.rows.length) {
-      setError('No CM/L Number With a Validity Date Was Found in This List.')
-      return
-    }
+  const check = async (load: () => Promise<string[][]> | string[][]) => {
     setBusy(true)
+    setError(null)
     try {
-      setRows(read.rows)
-      setResults(await checkValidityList(read.rows))
+      const read = readValidityList(await load())
+      setUnread(read.unread)
+      if (!read.rows.length) {
+        setError('No CM/L Number With a Validity Date Was Found in This List.')
+        return
+      }
+      const own = await rowsOfTheApp(read.rows)
+      setRows(own.rows)
+      setResults([...(own.rows.length ? await checkValidityList(own.rows) : []), ...own.missing])
     } catch (err) {
       setError(formatBisApiError(err))
     } finally {
@@ -69,7 +72,7 @@ function ListForm({ onOpenChange, onSaved }: { onOpenChange: (open: boolean) => 
     setBusy(true)
     setError(null)
     try {
-      await checkValidityList(withEarlier ? rows.map((r) => ({ ...r, force: true })) : rows, true)
+      await checkValidityList(rows, { apply: true, earlier: withEarlier })
       toast.success(`Validity Saved for ${toSave} ${toSave === 1 ? 'Licence' : 'Licences'}.`)
       onSaved()
       onOpenChange(false)
@@ -80,6 +83,8 @@ function ListForm({ onOpenChange, onSaved }: { onOpenChange: (open: boolean) => 
     }
   }
 
+  // Operative is the rule; any other status on Manak is worth a look.
+  const manak = new Map(rows.filter((r) => r.manak && !/^operative$/i.test(r.manak)).map((r) => [r.cm_l, r.manak]))
   const sorted = [...(results ?? [])].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status))
 
   return (
@@ -91,7 +96,7 @@ function ListForm({ onOpenChange, onSaved }: { onOpenChange: (open: boolean) => 
       canSave={results ? toSave > 0 : Boolean(text.trim())}
       saving={busy}
       errorMessage={error}
-      onSave={() => void (results ? save() : check(cellsOfText(text)))}
+      onSave={() => void (results ? save() : check(() => cellsOfText(text)))}
       footerExtra={results ? (
         <Button type="button" variant="outline" className="rounded-none border-stone-500" disabled={busy} onClick={() => { setResults(null); setWithEarlier(false) }}>
           Another List
@@ -121,12 +126,15 @@ function ListForm({ onOpenChange, onSaved }: { onOpenChange: (open: boolean) => 
               onChange={(e) => {
                 const file = e.target.files?.[0]
                 e.target.value = ''
-                if (file) void cellsOfFile(file).then(check, (err) => setError(formatBisApiError(err)))
+                if (file) void check(() => cellsOfFile(file))
               }}
             />
             <Button type="button" variant="outline" className="h-10 rounded-none border-stone-500" disabled={busy} onClick={() => fileRef.current?.click()}>
               <FileUp className="mr-2 h-4 w-4" aria-hidden="true" /> Open Excel or CSV File
             </Button>
+            <p className="mt-1.5 text-xs text-muted-foreground" role="status">
+              {busy ? 'Reading the List. The Full Manak List Takes Up to a Minute.' : 'The Full Manak List of All Licences Works Too.'}
+            </p>
           </div>
         </>
       ) : (
@@ -165,7 +173,10 @@ function ListForm({ onOpenChange, onSaved }: { onOpenChange: (open: boolean) => 
                     <td className="text-center tabular-nums">{formatDisplayDate(r.old_validity)}</td>
                     <td className="text-center tabular-nums">{r.status === 'repeated' ? '—' : formatDisplayDate(r.new_validity)}</td>
                     <td className="text-center tabular-nums">{r.project_id ? formatDisplayDate(r.new_due) : '—'}</td>
-                    <td className={cn('text-center font-medium', STATUS[r.status].className)}>{STATUS[r.status].label}</td>
+                    <td className={cn('text-center font-medium', STATUS[r.status].className)}>
+                      {STATUS[r.status].label}
+                      {manak.has(r.cm_l) ? <span className="block text-xs font-normal text-red-700">Manak: {manak.get(r.cm_l)}</span> : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>

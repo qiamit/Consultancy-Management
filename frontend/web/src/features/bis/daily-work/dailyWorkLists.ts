@@ -1,4 +1,5 @@
 import { GUARANTEE_NOTICE_DAYS } from '../fmcs/fmcsFollowUp'
+import { RENEWAL_WINDOW_DAYS } from '../projects/types'
 import { ACTION_DAYS, DUE_DAYS, GUARANTEE_TODAY_DAYS, IDLE_DAYS, type DailyWorkList, type DailyWorkRow, type MissingDetail } from './dailyWorkApi'
 
 export type ListMeta = {
@@ -33,12 +34,12 @@ export const LISTS: ListMeta[] = [
   },
   {
     key: 'late',
-    label: 'Late Renewals',
+    label: 'Deferred',
     color: '#FF9500',
     hint: 'Past the Yearly Renewal Date, Still Renewable for 90 Days With ₹5,000 Late Fee. If the Renewal Is Already Done, Press Done.',
     dateLabel: 'Renewal Due',
     statusLabel: 'Renewal',
-    empty: 'No Late Renewals',
+    empty: 'No Licence Is Deferred',
   },
   {
     key: 'due',
@@ -48,6 +49,15 @@ export const LISTS: ListMeta[] = [
     dateLabel: 'Renewal Due',
     statusLabel: 'Renewal',
     empty: `No Renewal Is Due in ${DUE_DAYS} Days`,
+  },
+  {
+    key: 'window',
+    label: 'Window Open',
+    color: '#00A3A3',
+    hint: `BIS Takes the Yearly Renewal From ${RENEWAL_WINDOW_DAYS} Days Before Its Date. These Have ${DUE_DAYS + 1} to ${RENEWAL_WINDOW_DAYS} Days Left.`,
+    dateLabel: 'Renewal Due',
+    statusLabel: 'Renewal',
+    empty: 'No Other Renewal Window Is Open',
   },
   {
     key: 'notices',

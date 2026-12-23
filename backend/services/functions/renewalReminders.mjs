@@ -10,7 +10,7 @@
  */
 import ExcelJS from 'exceljs'
 
-const SOURCE_PATH = '/bis/license-renewals'
+export const SOURCE_PATH = '/bis/license-renewals'
 const MAX_ATTEMPTS = 3
 const SENDING_STALE_MS = 30 * 60 * 1000
 const CHECK_EVERY_MS = 10 * 60 * 1000
@@ -18,7 +18,7 @@ const SEND_GAP_MS = 700 // Resend allows a few requests per second
 // A manual "send now" to the client within this many days stands in for the next automatic stage.
 const MANUAL_COVERS_DAYS = 7
 // A renewal filed in the app (any status past Initiated) stops the reminders for that year.
-const FILED_STATUSES = ['Application Filed', 'Fee Paid', 'Test Report Submitted', 'Inspection Scheduled', 'Inspection Done', 'Renewal Granted']
+export const FILED_STATUSES = ['Application Filed', 'Fee Paid', 'Test Report Submitted', 'Inspection Scheduled', 'Inspection Done', 'Renewal Granted']
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -50,7 +50,7 @@ const parseIso = (value) => {
   return Number.isNaN(date.getTime()) ? null : date
 }
 const iso = (date) => date.toISOString().slice(0, 10)
-const addDays = (value, days) => {
+export const addDays = (value, days) => {
   const date = parseIso(value)
   date.setUTCDate(date.getUTCDate() + days)
   return iso(date)
@@ -64,11 +64,11 @@ const addMonths = (value, months) => {
   return iso(shifted)
 }
 export const daysBetween = (from, to) => Math.round((parseIso(to) - parseIso(from)) / 86_400_000)
-const displayDate = (value) => {
+export const displayDate = (value) => {
   const date = parseIso(value)
   return date ? `${String(date.getUTCDate()).padStart(2, '0')} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}` : '—'
 }
-const escapeHtml = (value) =>
+export const escapeHtml = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 
 /** The stage due today: the smallest stage the days left have reached (none once expired or too early). */
@@ -111,7 +111,7 @@ export function monthlyRows(from, to, renewalDue = '') {
 
 const textOf = (value) => String(value ?? '').trim()
 
-function isCodeLabel(code) {
+export function isCodeLabel(code) {
   if (!code) return ''
   const prefix = textOf(code.standard_prefix) || 'IS'
   let head = `${prefix} ${textOf(code.is_number).replace(/^IS\s*/i, '')}`.trim()

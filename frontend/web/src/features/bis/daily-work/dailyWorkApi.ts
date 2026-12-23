@@ -3,7 +3,7 @@ import { fetchAllRows } from '@/lib/fetchAllRows'
 import { addDaysIso, diffDaysIso } from '@/lib/localDate'
 import { formatIsCodeLabel } from '@/features/masters/is-codes/formatIsCodeLabel'
 import { FMCS_FOLLOW_UP_KIND, GUARANTEE_NOTICE_DAYS, guaranteeReminderDate, parseFollowUp } from '../fmcs/fmcsFollowUp'
-import { LICENCE_KINDS, RENEWAL_DEFERRED_DAYS, formatCmL, licenceRenewalDate, projectStatusLabel } from '../projects/types'
+import { LICENCE_KINDS, RENEWAL_DEFERRED_DAYS, RENEWAL_WINDOW_DAYS, formatCmL, licenceRenewalDate, projectStatusLabel } from '../projects/types'
 import { noticeTypeLabel, stopMarkingStatusLabel } from '../stop-marking/types'
 
 /**
@@ -11,9 +11,9 @@ import { noticeTypeLabel, stopMarkingStatusLabel } from '../stop-marking/types'
  * through the normal client, so Module Access (RLS) decides what comes back.
  */
 
-export type DailyWorkList = 'today' | 'actions' | 'late' | 'due' | 'expired' | 'notices' | 'idle' | 'missing'
+export type DailyWorkList = 'today' | 'actions' | 'late' | 'due' | 'window' | 'expired' | 'notices' | 'idle' | 'missing'
 
-/** Licences whose yearly renewal falls within this many days are on the list. */
+/** Licences whose yearly renewal falls within this many days are on the list "Due"; before that they are on "Window Open". */
 export const DUE_DAYS = 30
 /** Next actions due within this many days (or already late) are on the list. */
 export const ACTION_DAYS = 7
@@ -135,18 +135,22 @@ function sortRows(rows: DailyWorkRow[]): DailyWorkRow[] {
   return [...rows].sort(byDays)
 }
 
-/** Same limits as the licence lists: up to 90 days past the renewal date BIS still renews, after that it does not. */
+/** The lists of yearly renewals. */
+export const RENEWAL_LISTS = ['late', 'due', 'window', 'expired'] as const
+type RenewalList = (typeof RENEWAL_LISTS)[number]
+
+/** Same limits as the licence lists: BIS opens the renewal 90 days before its date; up to 90 days past the renewal date BIS still renews, after that it does not. */
 export function licenceRows(
   rows: LicenceSource[],
   renewalStatus: Map<string, string>,
   today: string,
-): Record<'late' | 'due' | 'expired', DailyWorkRow[]> {
-  const out: Record<'late' | 'due' | 'expired', DailyWorkRow[]> = { late: [], due: [], expired: [] }
+): Record<RenewalList, DailyWorkRow[]> {
+  const out: Record<RenewalList, DailyWorkRow[]> = { late: [], due: [], window: [], expired: [] }
   for (const row of rows) {
     const due = licenceRenewalDate(row)?.slice(0, 10)
     const left = due ? diffDaysIso(today, due) : null
-    if (!due || left == null || left > DUE_DAYS) continue
-    const list = left < -RENEWAL_DEFERRED_DAYS ? 'expired' : left < 0 ? 'late' : 'due'
+    if (!due || left == null || left > RENEWAL_WINDOW_DAYS) continue
+    const list = left < -RENEWAL_DEFERRED_DAYS ? 'expired' : left < 0 ? 'late' : left <= DUE_DAYS ? 'due' : 'window'
     out[list].push({
       ...common(row),
       list,
@@ -159,7 +163,7 @@ export function licenceRows(
     })
   }
   // Expired: the most recent first, as those are the likeliest to have been renewed already.
-  return { late: sortRows(out.late), due: sortRows(out.due), expired: sortRows(out.expired).reverse() }
+  return { late: sortRows(out.late), due: sortRows(out.due), window: sortRows(out.window), expired: sortRows(out.expired).reverse() }
 }
 
 export function noticeRows(rows: NoticeSource[], today: string): DailyWorkRow[] {
@@ -300,7 +304,7 @@ async function loadLicences(today: string) {
       .select(`id, cm_l_digits, license_validity_date, annual_renewal_due, ${WORK_COLUMNS}, ${CLIENT_JOIN}, ${IS_CODE_JOIN}`)
       .in('project_kind', LICENCE_KINDS)
       .eq('is_qe_managed', true)
-      .lte('annual_renewal_due', addDaysIso(today, DUE_DAYS))
+      .lte('annual_renewal_due', addDaysIso(today, RENEWAL_WINDOW_DAYS))
       .order('id', { ascending: true })
       .range(from, to)
       .returns<LicenceSource[]>(),
@@ -464,15 +468,10 @@ export async function loadDailyWork(access: DailyWorkAccess, today: string): Pro
     access.licences
       ? loadLicences(today).then(
           (r) => {
-            data.late = { rows: r.late, error: null }
-            data.due = { rows: r.due, error: null }
-            data.expired = { rows: r.expired, error: null }
+            for (const list of RENEWAL_LISTS) data[list] = { rows: r[list], error: null }
           },
           (err) => {
-            const failed = { rows: [], error: errorText(err) }
-            data.late = failed
-            data.due = failed
-            data.expired = failed
+            for (const list of RENEWAL_LISTS) data[list] = { rows: [], error: errorText(err) }
           },
         )
       : null,

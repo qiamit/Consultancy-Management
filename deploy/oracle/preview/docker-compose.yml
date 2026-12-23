@@ -31,6 +31,8 @@ services:
       RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
       # 1 = no automatic renewal reminders from the preview stack (same meaning as in the main compose file).
       RENEWAL_REMINDERS_DISABLED: "1"
+      # The same for the daily renewal email to the office.
+      OFFICE_REMINDERS_DISABLED: "1"
       ASSISTANT_TASKS_DISABLED: "1"
       ALLOW_LOCALHOST_ORIGINS: "0"
       APP_URL: https://${PREVIEW_DOMAIN}
