@@ -6,7 +6,7 @@ import {
   limsDeleteBtnClass,
   limsPanelClass,
 } from '@/lib/limsThemeUi'
-import { ChevronLeft, ChevronRight, Download, LayoutTemplate, Printer, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, Landmark, LayoutTemplate, Printer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { LaboratoryDirectorOnly } from '@/components/lims/LaboratoryDirectorOnly'
@@ -28,6 +28,7 @@ export function QuotationFooterBar({
   showTemplates = true,
   onTemplates,
   onExport,
+  onBankStatement,
   onPrintSelected,
   onDeleteSelected,
   onPrevPage,
@@ -44,6 +45,8 @@ export function QuotationFooterBar({
   showTemplates?: boolean
   onTemplates: () => void
   onExport?: () => void
+  /** Payment Receipt: compare a bank statement with the receipts. */
+  onBankStatement?: () => void
   onPrintSelected: () => void
   onDeleteSelected: () => void
   onPrevPage: () => void
@@ -96,6 +99,20 @@ export function QuotationFooterBar({
                 >
                   <Download size={14} />
                   <span className="hidden md:inline">Export</span>
+                </Button>
+              ) : null}
+              {onBankStatement ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={actionBtnClass}
+                  onClick={onBankStatement}
+                  aria-label="Bank Statement"
+                  title="Bank Statement: Find Payments Without a Receipt"
+                >
+                  <Landmark size={14} />
+                  <span className="hidden md:inline">Bank Statement</span>
                 </Button>
               ) : null}
               <LaboratoryDirectorOnly>

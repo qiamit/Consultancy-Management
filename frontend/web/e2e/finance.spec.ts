@@ -152,3 +152,54 @@ test('GSTR-1 puts each invoice in its own table', async ({ page }) => {
   expect(json.b2cs[0]).toMatchObject({ sply_ty: 'INTER', pos: '21', rt: 18, txval: 2000, iamt: 360 })
   expect(json.doc_issue.doc_det[0].docs).toEqual([{ num: 1, from: 'SL-001', to: 'SL-006', totnum: 5, cancel: 1, net_issue: 4 }])
 })
+
+test('a bank statement shows the payments without a receipt, and a receipt starts from one', async ({ page }) => {
+  const invoice = (id: string, number: string, clientId: string, client: string, taxable: number) => ({
+    id, tax_invoice_number: number, tax_date: '2026-11-20', client_id: clientId, grand_total: taxable * 1.18, tax_total: taxable * 0.18, client: { company_name: client },
+  })
+  const INVOICES = [invoice('i-1', 'SL-1', 'c-raipur', 'Raipur Steel', 40000), invoice('i-2', 'SL-2', 'c-odisha', 'Odisha Buyer', 12345), invoice('i-3', 'SL-3', 'c-odisha', 'Odisha Buyer', 30000)]
+  const receipt = (id: string, date: string, amount: number, tds: number, mode = 'bank') => ({
+    id, receipt_number: id, txn_date: date, client_id: 'c-odisha', amount, tds_amount: tds, mode_of_payment: mode, remarks: null, client: { company_name: 'Odisha Buyer' },
+  })
+  await signIn(page, ['/finance/sale/payment-receipt'], answers(({ table, url }) => {
+    // The bank got 35,400 less 3,000 TDS; the second one never reached it.
+    if (table === 'finance_booked_transactions' && url.searchParams.has('txn_date')) return [receipt('PR-1', '2026-12-04', 35400, 3000), receipt('PR-2', '2026-12-05', 5000, 0), receipt('PR-3', '2026-12-05', 900, 0, 'cash')]
+    if (table === 'finance_tax_invoices') return INVOICES
+    if (table === 'invoice_outstanding_for') return INVOICES.map((i) => ({ invoice_id: i.id, invoice_number: i.tax_invoice_number, grand_total: i.grand_total, received: 0, credited: 0, outstanding: i.grand_total }))
+    return undefined
+  }))
+  await page.goto('/finance/sale/payment-receipt')
+  await page.getByRole('button', { name: 'Bank Statement' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Bank Statement File').setInputFiles({
+    name: 'statement.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from([
+      'Statement of Account,,,,,',
+      'Tran Date,CHQNO,PARTICULARS,DR,CR,BAL',
+      ',,OPENING BALANCE,,,"1,00,000.00"',
+      '03-12-2026,,NEFT/N1/RAIPUR STEEL PVT LTD/HDFC,,"46,400.00","1,46,400.00"',
+      '05-12-2026,,RTGS/ODISHABUYER/ICICI,,"32,400.00","1,78,800.00"',
+      '06-12-2026,,CHARGES,118.00,,"1,78,682.00"',
+      '07-12-2026,,UPI/998877,,"14,567.10","1,93,249.10"',
+      ',,CLOSING BALANCE,,,"1,93,249.10"',
+    ].join('\r\n')),
+  })
+  await expect(dialog.getByRole('status')).toContainText('Without Receipt: 2')
+  const rows = dialog.locator('table').first().locator('tbody tr')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText('Raipur Steel, SL-1')
+  await expect(rows.nth(0)).toContainText('2% TDS')
+  await expect(rows.nth(1)).toContainText('Odisha Buyer, SL-2')
+  await expect(dialog.getByRole('heading', { name: /Not in This Statement: 1/ })).toBeVisible()
+  await dialog.getByLabel('Show All Payments').check()
+  await expect(rows.nth(1)).toContainText('PR-1')
+
+  await rows.nth(0).getByRole('button', { name: /^Add Receipt/ }).click()
+  await expect(page.locator('#payment-amount')).toHaveValue(/^47200/)
+  await expect(page.locator('#quotation-client')).toHaveValue('Raipur Steel')
+  await expect(page.getByText('Net received')).toContainText('46,400')
+  // Closing the form brings the statement back.
+  await page.getByRole('dialog').getByLabel('Close', { exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Bank Statement' }).getByRole('status')).toContainText('Without Receipt: 2')
+})

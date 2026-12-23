@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import * as XLSX from 'xlsx'
 import { signIn as signInAs } from './signIn'
 
 /** Daily Work for a signed-in staff user. */
@@ -224,4 +225,19 @@ test('an FMCS bank guarantee that ends is on the list until its new date is ente
   await expect(firms(page)).toHaveCount(0)
   expect(saved).toHaveLength(1)
   expect(saved[0]).toMatchObject({ guaranteeValidUntil: iso(365), guaranteeOn: iso(0), guaranteeNumber: 'BG-1' })
+})
+
+test('the validity list reads the dates of an Excel file day before month', async ({ page }) => {
+  const sheet = XLSX.utils.aoa_to_sheet([['Firm', 'CM/L No.', 'Validity'], ['First Steels', 'CM/L-8400112233', new Date(2031, 11, 3)], ['Second Steels', 'CM/L-8400112244', '04/11/2030']])
+  const book = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(book, sheet, 'List')
+  let asked: unknown
+  await signInAs(page, ALL, ({ table, request }) => {
+    if (table === 'bis_import_licence_validity') asked = (request.postDataJSON() as { p_rows: unknown }).p_rows
+    return []
+  })
+  await page.goto('/bis/daily-work')
+  await page.getByRole('button', { name: 'Validity List' }).click()
+  await page.getByLabel('Validity List File').setInputFiles({ name: 'list.xlsx', mimeType: 'application/octet-stream', buffer: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer })
+  await expect.poll(() => asked).toEqual([{ cm_l: '8400112233', validity: '2031-12-03' }, { cm_l: '8400112244', validity: '2030-11-04' }])
 })

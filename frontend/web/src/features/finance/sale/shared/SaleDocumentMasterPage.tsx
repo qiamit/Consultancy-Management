@@ -15,6 +15,8 @@ import { QuotationTemplatesDialog } from '../quotation/QuotationTemplatesDialog'
 import { QuotationFooterBar } from '../quotation/QuotationFooterBar'
 import { QuotationHeaderBar } from '../quotation/QuotationHeaderBar'
 import { QuotationTable } from '../quotation/QuotationTable'
+import { BankStatementDialog } from '../bank-statement/BankStatementDialog'
+import type { BankStatement } from '../bank-statement/bankStatement'
 import {
   QuotationFormView,
   type QuotationClientContact,
@@ -75,6 +77,19 @@ import {
 } from '../quotation/outputQuotationDocument'
 import { SaleDocumentPreviewDialog } from './SaleDocumentPreviewDialog'
 import { useSeriesNumberForDate } from './useSeriesNumber'
+
+/** What another page hands to a new payment receipt (navigation state). */
+type ReceiptFor = {
+  /** Client id. */
+  party: string
+  invoice: string
+  /** With the TDS. */
+  amount: number
+  date?: string
+  tdsPercent?: number
+  tdsTaxable?: number
+  remarks?: string
+}
 
 export type SaleDocumentModuleConfig = {
   title: string
@@ -166,6 +181,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
   const [jumpTo, setJumpTo] = useState('')
   const [message, setMessage] = useState<string | null>(null)
   const [showTemplates, setShowTemplates] = useState(false)
+  const [bankStatement, setBankStatement] = useState<{ open: boolean; statement: BankStatement | null }>({ open: false, statement: null })
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewRow, setPreviewRow] = useState<QuotationRow | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
@@ -565,12 +581,19 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
       signatureText: defaultSign.signatureText,
       signatureImagePath: defaultSign.signatureImagePath,
     }
-    // Opened from an invoice's Receipt Entry button: the party, the invoice and the amount due come filled in.
+    // Opened from an invoice's Receipt Entry button or from the bank statement: what is known comes filled in.
     const asked =
       config.documentKind === 'paymentReceipt'
-        ? ((window.history.state as { usr?: { receiptFor?: { party?: string; invoice?: string; amount?: number } } } | null)?.usr
-            ?.receiptFor ?? null)
+        ? ((window.history.state as { usr?: { receiptFor?: ReceiptFor } } | null)?.usr?.receiptFor ?? null)
         : null
+    const amount = Number(asked?.amount)
+    if (Number.isFinite(amount) && amount > 0) draft.paymentAmount = String(amount)
+    if (asked?.date) draft.quotationDate = asked.date
+    if (asked?.remarks) draft.remarks = asked.remarks
+    if (asked?.tdsPercent) {
+      draft.tdsPercent = String(asked.tdsPercent)
+      draft.tdsTaxableAmount = String(asked.tdsTaxable ?? asked.amount ?? '')
+    }
     const partyId = String(asked?.party ?? '').trim()
     const invoiceNo = String(asked?.invoice ?? '').trim()
     if (partyId) {
@@ -589,8 +612,6 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
           .filter(Boolean)
           .join(', ')
         draft.referenceNo = invoiceNo
-        const due = Number(asked?.amount)
-        if (Number.isFinite(due) && due > 0) draft.paymentAmount = String(due)
       }
     }
     if (run !== newFormRunRef.current || hydratedEditRef.current !== 'new') return
@@ -1047,7 +1068,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
                   // Sent as navigation state, not in the address: it is gone once the form is closed,
                   // so the next Add New on the receipt page starts empty.
                   navigate('/finance/sale/payment-receipt?edit=new', {
-                    state: { receiptFor: { party: row.client_id ?? '', invoice: row.quotation_number, amount: due } },
+                    state: { receiptFor: { party: row.client_id ?? '', invoice: row.quotation_number, amount: due } satisfies ReceiptFor },
                   })
                 }
               : undefined
@@ -1091,6 +1112,7 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
           pageCount={pageCount}
           onTemplates={() => setShowTemplates(true)}
           onExport={handleExport}
+          onBankStatement={isPaymentReceipt ? () => setBankStatement((old) => ({ ...old, open: true })) : undefined}
           onPrintSelected={handlePrintSelected}
           onDeleteSelected={() => void handleDeleteSelected()}
           onPrevPage={() => setPage((p) => Math.max(1, p - 1))}
@@ -1109,6 +1131,31 @@ export function SaleDocumentMasterPage({ config }: { config: SaleDocumentModuleC
         onOpenChange={setShowTemplates}
         documentKind={config.documentKind}
       />
+
+      {/* It steps aside while a receipt is entered and comes back with that payment found. */}
+      {bankStatement.open && !showForm ? (
+        <BankStatementDialog
+          statement={bankStatement.statement}
+          onStatement={(statement) => setBankStatement({ open: true, statement })}
+          onOpenChange={(open) => setBankStatement((old) => ({ ...old, open }))}
+          onAdd={(credit) => {
+            const s = credit.suggestion
+            navigate('/finance/sale/payment-receipt?edit=new', {
+              state: {
+                receiptFor: {
+                  party: s?.clientId ?? '',
+                  invoice: s?.invoice ?? '',
+                  amount: s?.gross ?? credit.amount,
+                  date: credit.date,
+                  tdsPercent: s?.tdsPercent ?? 0,
+                  tdsTaxable: s?.taxable ?? 0,
+                  remarks: credit.details,
+                } satisfies ReceiptFor,
+              },
+            })
+          }}
+        />
+      ) : null}
 
       <SaleDocumentPreviewDialog
         open={previewOpen}
