@@ -4,6 +4,13 @@ Date: 22 Oct 2026. Sources: the app code (BIS Licences / New Applications, Clien
 extension (v2.7.6), and a read-only walk through the FMCS portal (`manakonline.in/FMCS`, draft application 41000532, IS 6603,
 ASOFORGE S.r.l., Italy). Nothing was saved or submitted on Manak.
 
+**Status, 23 Dec 2026.** Built since this plan: AIR details with the nomination letter, Form IV test report, supplier country, consent
+letter and undertakings (`ManakManagementStep`, `ManakTestReportsStep`, `ManakTestingStep`, `ManakDeclarationStep`), and the filling of
+the FMCS portal by the extension. For the time after submission each FMCS row has **FMCS Follow-Up** (`features/bis/fmcs`): STI and
+marking fee accepted, inspection, agreement, indemnity bond and performance bank guarantee with their files. It is the module
+`fmcs-follow-up` of `bis_project_module_data`. Daily Work shows a bank guarantee 60 days before it ends, and counts it as work for today
+from 30 days before.
+
 ## 1. What the FMCS portal asks for
 
 The FMCS portal is a separate login (`/FMCS/login`, not `/MANAK/eBISLogin`) with the same 9-step application. Most field ids are the

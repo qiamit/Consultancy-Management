@@ -4,6 +4,9 @@ Walked read-only on draft 74001988 (IS 17631:2022, Option 2, Indmet Press Metal)
 Steps 1–4 captured. Step 5 (Testing & Inspection) blocks on an Excel upload, so steps 6–9 were NOT reached.
 Side effect: step 1 was saved (SIT = Yes); steps 2–4 were saved empty by pressing Next.
 
+**Status, 23 Dec 2026.** This is the walk of October 2026. File upload and steps 5 to 7 were built afterwards (`manakNewAppPayload.ts` and the
+QE Consultancy extension); read the code for what is filled today.
+
 ## Portal flow
 Login (eBISLogin: user id, password, captcha) → Product Certification → Apply for new licence (or Draft Applications → edit) →
 1 General Info → 2 Management → 3 Manufacturing → 4 Packaging/Brand → 5 Testing → 6 Test Reports → 7 Declaration → 8 Preview → 9 Pay Fee.

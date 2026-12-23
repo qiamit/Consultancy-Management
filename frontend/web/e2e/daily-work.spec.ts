@@ -184,3 +184,44 @@ test('Renewal Done asks for the new validity only when the validity ends with it
   await page.getByRole('button', { name: /^Renewal Done for Thirty Days Steels/ }).click()
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled()
 })
+
+test('an FMCS bank guarantee that ends is on the list until its new date is entered', async ({ page }) => {
+  const guarantee = (id: string, name: string, days: number) => ({
+    id: `m-${id}`, updated_at: ago(1), payload: { guaranteeValidUntil: iso(days), guaranteeStatus: 'Submitted to BIS', guaranteeNumber: 'BG-1' },
+    project: application(id, name, 'in_progress', ago(2)),
+  })
+  const rows = [guarantee('g1', 'Ending Cables', 20), guarantee('g2', 'Next Month Cables', 50), guarantee('g3', 'Far Cables', 61)]
+  const saved: Array<Record<string, unknown>> = []
+  await signInAs(page, ALL, ({ table, url, request }) => {
+    if (table !== 'bis_project_module_data') return []
+    if (request.method() !== 'GET') {
+      const { payload } = request.postDataJSON() as { payload: Record<string, unknown> }
+      saved.push(payload)
+      Object.assign(rows[0]!, { payload, updated_at: new Date().toISOString() })
+      return [rows[0]]
+    }
+    const id = url.searchParams.get('bis_project_id')
+    return id ? rows.filter((r) => id === `eq.${r.project.id}`) : rows
+  })
+
+  await page.goto('/bis/daily-work?list=actions')
+  await expect(firms(page)).toHaveText(['Ending Cables', 'Next Month Cables'])
+  await tile(page, 'Today').click()
+  await expect(firms(page)).toHaveText(['Ending Cables'])
+  await expect(page.locator('tbody tr')).toContainText('Renew the Bank Guarantee')
+
+  await page.getByRole('button', { name: 'FMCS Follow-Up for Ending Cables' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Guarantee Number')).toHaveValue('BG-1')
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await dialog.getByLabel('Issued On', { exact: true }).fill(iso(400))
+  await dialog.getByLabel('Valid Until', { exact: true }).fill(iso(365))
+  await expect(dialog.getByText('The Bank Guarantee Cannot End Before It Is Issued.')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await dialog.getByLabel('Issued On', { exact: true }).fill(iso(0))
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(firms(page)).toHaveCount(0)
+  expect(saved).toHaveLength(1)
+  expect(saved[0]).toMatchObject({ guaranteeValidUntil: iso(365), guaranteeOn: iso(0), guaranteeNumber: 'BG-1' })
+})

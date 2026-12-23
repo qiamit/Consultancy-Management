@@ -59,6 +59,7 @@ import {
   openManakEbisAssist,
   openManakLicenceRelatedRpt,
 } from './manakExtensionBridge'
+import { FmcsFollowUpButton } from '../fmcs/FmcsFollowUpDialog'
 import { buildManakRenewalPayload } from '../renewals/renewalPayload'
 
 export type { BisProjectSortDir, BisProjectSortKey }
@@ -386,6 +387,9 @@ function RowActions({
       ) : null}
         </>
       )}
+      {isFmcsProject(row) && !inclusionMode ? (
+        <FmcsFollowUpButton row={{ id: row.id, client, isCode: isCodeDisplayLabel(row) }} className={actionGhostBtnClass} />
+      ) : null}
       {onHistory ? (
         <Button
           type="button"
