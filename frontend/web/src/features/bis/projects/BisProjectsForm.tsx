@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { Calendar } from 'lucide-react'
 import { LimsFieldAddButton, LimsFieldWithAdd } from '@/components/lims/LimsFieldWithAdd'
+import { CalendarDateField } from '@/features/masters/clients/CalendarDateField'
 import { AddClientDialog } from '@/features/sample-handling/receiving/AddClientDialog'
 import { supabase } from '@/lib/supabaseClient'
 import { Button } from '@/components/ui/button'
@@ -23,7 +23,6 @@ import {
 import {
   limsDarkBarGlowStyle,
   limsDialogClass,
-  limsFieldAddBtnClass,
   limsPrimaryBtnClass,
   limsRegistryFormClass,
 } from '@/lib/limsThemeUi'
@@ -185,8 +184,10 @@ export function BisProjectsForm({
   const isApplicationProject =
     form.projectKind.trim().toLowerCase() === 'application'
 
-  const validityInputRef = useRef<HTMLInputElement | null>(null)
-  const grantedInputRef = useRef<HTMLInputElement | null>(null)
+  // A new validity moves the yearly date too, unless it is typed here: the database works it out on save.
+  const yearlyRenewalFollows =
+    form.annualRenewalDue === form.loadedAnnualRenewalDue &&
+    (!form.annualRenewalDue || form.licenseValidityDate !== form.loadedLicenseValidityDate)
   const cmLLookupRequestRef = useRef(0)
   const [cmLLookupMessage, setCmLLookupMessage] = useState('')
   const [handledByOptions, setHandledByOptions] = useState<string[]>([DEFAULT_CASE_HANDLED_BY])
@@ -264,23 +265,6 @@ export function BisProjectsForm({
       applySchemeFromClient(clientId)
     }
   }
-
-  const openDatePicker = (el: HTMLInputElement | null) => {
-    if (!el) return
-    try {
-      if (typeof el.showPicker === 'function') {
-        el.showPicker()
-        return
-      }
-    } catch {
-      // fall through
-    }
-    el.focus()
-    el.click()
-  }
-
-  const openValidityPicker = () => openDatePicker(validityInputRef.current)
-  const openGrantedPicker = () => openDatePicker(grantedInputRef.current)
 
   const selectInclusionIsCode = (next: { id: string; label: string }) => {
     const clientId = form.clientId
@@ -560,7 +544,7 @@ export function BisProjectsForm({
               {/* Line 3 (License only): CM/L + Validity + Granted */}
               {!isApplicationProject && !inclusionMode ? (
                 <div className="grid grid-cols-12 gap-4">
-                  <div className="col-span-12 space-y-2 md:col-span-4">
+                  <div className="col-span-12 space-y-2 md:col-span-3">
                     <Label htmlFor="bis-cml">
                       CM/L Number <span className="text-destructive">*</span>
                     </Label>
@@ -582,66 +566,22 @@ export function BisProjectsForm({
                     </div>
                   </div>
 
-                  <div className="col-span-12 space-y-2 md:col-span-4">
+                  <div className="col-span-12 space-y-2 md:col-span-3">
                     <Label htmlFor="bis-validity">
                       License Validity <span className="text-destructive">*</span>
                     </Label>
-                    <LimsFieldWithAdd
-                      addButton={
-                        <button
-                          type="button"
-                          className={limsFieldAddBtnClass}
-                          aria-label="Open Calendar"
-                          title="Pick Date"
-                          onClick={openValidityPicker}
-                        >
-                          <Calendar size={14} strokeWidth={2.25} aria-hidden />
-                        </button>
-                      }
-                    >
-                      <Input
-                        ref={validityInputRef}
-                        id="bis-validity"
-                        type="date"
-                        value={form.licenseValidityDate}
-                        onChange={(e) => set('licenseValidityDate', e.target.value)}
-                        className={cn(
-                          'min-w-0 pr-2 tabular-nums',
-                          '[&::-webkit-calendar-picker-indicator]:pointer-events-none',
-                          '[&::-webkit-calendar-picker-indicator]:opacity-0',
-                        )}
-                      />
-                    </LimsFieldWithAdd>
+                    <CalendarDateField id="bis-validity" label="License Validity" value={form.licenseValidityDate} onChange={(v) => set('licenseValidityDate', v)} />
                   </div>
-
-                  <div className="col-span-12 space-y-2 md:col-span-4">
+                  <div className="col-span-12 space-y-2 md:col-span-3">
+                    <Label htmlFor="bis-yearly-renewal">Next Yearly Renewal</Label>
+                    <CalendarDateField id="bis-yearly-renewal" label="Next Yearly Renewal" value={yearlyRenewalFollows ? '' : form.annualRenewalDue} onChange={(v) => set('annualRenewalDue', v)} />
+                    {yearlyRenewalFollows && form.licenseValidityDate ? (
+                      <p className="text-xs text-muted-foreground">Set From the Validity on Save</p>
+                    ) : null}
+                  </div>
+                  <div className="col-span-12 space-y-2 md:col-span-3">
                     <Label htmlFor="bis-granted">Granted Date</Label>
-                    <LimsFieldWithAdd
-                      addButton={
-                        <button
-                          type="button"
-                          className={limsFieldAddBtnClass}
-                          aria-label="Open Calendar"
-                          title="Pick Date"
-                          onClick={openGrantedPicker}
-                        >
-                          <Calendar size={14} strokeWidth={2.25} aria-hidden />
-                        </button>
-                      }
-                    >
-                      <Input
-                        ref={grantedInputRef}
-                        id="bis-granted"
-                        type="date"
-                        value={form.grantedDate}
-                        onChange={(e) => set('grantedDate', e.target.value)}
-                        className={cn(
-                          'min-w-0 pr-2 tabular-nums',
-                          '[&::-webkit-calendar-picker-indicator]:pointer-events-none',
-                          '[&::-webkit-calendar-picker-indicator]:opacity-0',
-                        )}
-                      />
-                    </LimsFieldWithAdd>
+                    <CalendarDateField id="bis-granted" label="Granted Date" value={form.grantedDate} onChange={(v) => set('grantedDate', v)} />
                   </div>
                 </div>
               ) : null}
@@ -726,6 +666,25 @@ export function BisProjectsForm({
               </div>
 
               </div>
+
+              {!inclusionMode ? (
+                <div className="grid grid-cols-12 gap-4">
+                  <div className="col-span-12 space-y-2 md:col-span-9">
+                    <Label htmlFor="bis-next-action">Next Action</Label>
+                    <Input
+                      id="bis-next-action"
+                      maxLength={300}
+                      placeholder="What Has to Be Done Next"
+                      value={form.nextAction}
+                      onChange={(e) => set('nextAction', e.target.value)}
+                    />
+                  </div>
+                  <div className="col-span-12 space-y-2 md:col-span-3">
+                    <Label htmlFor="bis-next-action-date">Next Action Date</Label>
+                    <CalendarDateField id="bis-next-action-date" label="Next Action Date" value={form.nextActionDate} onChange={(v) => set('nextActionDate', v)} />
+                  </div>
+                </div>
+              ) : null}
 
               {inclusionMode ? <ExistingLicenseScope cmLDigits={form.cmLDigits} /> : null}
 

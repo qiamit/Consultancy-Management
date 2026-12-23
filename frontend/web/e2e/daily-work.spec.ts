@@ -15,32 +15,44 @@ const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString()
 
 const isCode = { is_number: 'IS 1786', revision_year: '2008', part_no: null, section_no: null, standard_prefix: 'IS' }
 const client = (name: string, email: string | null = 'a@example.invalid') => ({ company_name: name, email })
-const licence = (id: string, name: string, validity: string, email?: string | null) => ({
-  id, cm_l_digits: '1234567890', license_validity_date: validity, client: client(name, email), is_code: isCode,
+const plan = { case_handled_by: 'First Person', next_action: '', next_action_date: null as string | null }
+/** `due` is the yearly renewal; the licence itself is valid until `validity`. */
+const licence = (id: string, name: string, due: string, email?: string | null, validity = due) => ({
+  ...plan, id, project_kind: 'Licence', status: 'completed', application_stage: '', cm_l_digits: '1234567890',
+  license_validity_date: validity, annual_renewal_due: due, client: client(name, email), is_code: isCode,
 })
 const LICENCES = [
   licence('l-90', 'Last Day Steels', iso(-90)),
   licence('l-1', 'Just Late Steels', iso(-1), null),
   licence('l-91', 'Expired Steels', iso(-91)),
   licence('l0', 'Ends Today Steels', iso(0)),
-  licence('l30', 'Thirty Days Steels', iso(30)),
+  licence('l30', 'Thirty Days Steels', iso(30), undefined, iso(30 + 365 * 4)),
 ]
 const RENEWALS = [
   { id: 'r1', project_id: 'l-1', renewal_status: 'Initiated', created_at: ago(5) },
   { id: 'r2', project_id: 'l0', renewal_status: 'Renewal Granted', created_at: ago(400) },
 ]
 const notice = (id: string, name: string, deadline: string | null) => ({
-  id, case_type: 'sample_failure', status: 'open', bis_deadline: deadline, cm_l_digits: '1234567890', client: client(name), is_code: isCode,
+  ...plan, case_handled_by: 'Second Person', id, case_type: 'sample_failure', status: 'open', bis_deadline: deadline, cm_l_digits: '1234567890', client: client(name), is_code: isCode,
 })
 const NOTICES = [notice('n1', 'Later Pipes', iso(10)), notice('n2', 'Overdue Pipes', iso(-4)), notice('n3', 'No Date Pipes', null)]
 const application = (id: string, name: string, status: string, updated: string) => ({
-  id, status, application_stage: 'Inspection Done', updated_at: updated, cm_l_digits: null, client: client(name), is_code: isCode,
+  ...plan, id, project_kind: 'Application', status, application_stage: 'Inspection Done', updated_at: updated, cm_l_digits: null, client: client(name), is_code: isCode,
 })
 const APPLICATIONS = [
   application('a1', 'Idle Cables', 'in_progress', ago(45)),
   application('a2', 'Held Cables', 'on_hold', ago(100)),
   application('a3', 'Fresh Cables', 'in_progress', ago(2)),
   application('a4', 'Finished Cables', 'completed', ago(200)),
+]
+const ACTIONS = [
+  { ...licence('l-1', 'Just Late Steels', iso(-1), null), next_action: 'Call the client', next_action_date: iso(0) },
+  { ...APPLICATIONS[2]!, next_action: 'Send the form', next_action_date: iso(5) },
+]
+const CLIENTS = [
+  { id: 'c1', company_name: 'No Email Works', email: null, gst_number: '22AAACQ1234A1Z', country: 'India' },
+  { id: 'c2', company_name: 'Nepal Works', email: 'a@example.invalid', gst_number: null, country: 'Nepal' },
+  { id: 'c3', company_name: 'Without QE Works', email: null, gst_number: null, country: 'India' },
 ]
 
 /** The app's queries: the lists above, and a made-up failure for the tables in `failing`. */
@@ -49,7 +61,14 @@ const signIn = (page: Page, modules: string[], failing: string[] = []) =>
     if (failing.includes(table)) throw new Error('made-up failure')
     if (table === 'bis_renewal_applications') return RENEWALS
     if (table === 'bis_stop_marking_cases') return NOTICES
-    if (table === 'bis_projects') return /application/i.test(url.searchParams.get('project_kind') ?? '') ? APPLICATIONS : LICENCES
+    if (table === 'clients') return CLIENTS
+    if (table === 'bis_projects') {
+      const q = url.searchParams
+      if (q.has('next_action_date')) return ACTIONS
+      if (q.has('application_date')) return [APPLICATIONS[0], APPLICATIONS[3]]
+      if (q.get('select')?.startsWith('client_id')) return [{ client_id: 'c1', status: 'completed', case_handled_by: 'First Person' }, { client_id: 'c2', status: 'completed', case_handled_by: '' }]
+      return /application/i.test(q.get('project_kind') ?? '') ? APPLICATIONS : LICENCES
+    }
     return []
   })
 
@@ -61,7 +80,11 @@ test('each licence, notice and application is in the right list, most urgent fir
   await signIn(page, ALL)
   await page.goto('/bis/daily-work')
 
+  // Opens on the work of today: one line per licence or notice, the ones without a date first.
+  await expect(firms(page)).toHaveText(['No Date Pipes', 'Overdue Pipes', 'Ends Today Steels', 'Just Late Steels', 'Last Day Steels'])
+
   await expect(tile(page, 'Late Renewals')).toHaveText('2Late Renewals')
+  await tile(page, 'Late Renewals').click()
   await expect(firms(page)).toHaveText(['Last Day Steels', 'Just Late Steels'])
   await expect(page.locator('tbody tr').nth(0)).toContainText('Last Day Today')
   await expect(page.locator('tbody tr').nth(0)).toContainText('Not Started')
@@ -73,6 +96,13 @@ test('each licence, notice and application is in the right list, most urgent fir
   await expect(firms(page)).toHaveText(['Ends Today Steels', 'Thirty Days Steels'])
   // A renewal granted for the last period does not count as this one.
   await expect(page.locator('tbody tr').nth(0)).toContainText('Not Started')
+  // Valid for years, and still due every year.
+  await expect(page.locator('tbody tr').nth(1)).toContainText('Valid Till')
+  await expect(page.locator('tbody tr').nth(0)).not.toContainText('Valid Till')
+
+  await tile(page, 'Next Actions').click()
+  await expect(firms(page)).toHaveText(['Just Late Steels', 'Fresh Cables'])
+  await expect(page.locator('tbody tr').nth(0)).toContainText('Call the client')
 
   await tile(page, 'Expired').click()
   await expect(firms(page)).toHaveText(['Expired Steels'])
@@ -90,7 +120,8 @@ test('each licence, notice and application is in the right list, most urgent fir
 test('a user sees only the lists of their own modules', async ({ page }) => {
   const seen = await signIn(page, ['/bis/stop-marking'])
   await page.goto('/bis/daily-work')
-  await expect(page.getByRole('group', { name: 'Lists' }).getByRole('button')).toHaveCount(1)
+  await expect(page.getByRole('group', { name: 'Lists' }).getByRole('button')).toHaveCount(3)
+  await tile(page, 'BIS Notices').click()
   await expect(firms(page)).toHaveCount(3)
   expect(seen.some((asked) => asked.table === 'bis_projects')).toBe(false)
 })
@@ -117,4 +148,39 @@ test('Edit opens the record on its own page', async ({ page }) => {
   await expect(page).toHaveURL(/\/bis\/projects\?.*edit=l-90/)
   await page.goBack()
   await expect(firms(page)).toHaveCount(2)
+})
+
+test('the person filter keeps only that person, on every list', async ({ page }) => {
+  await signIn(page, ALL)
+  await page.goto('/bis/daily-work?list=late')
+  await page.getByRole('combobox', { name: 'Handled By' }).click()
+  await page.getByRole('option', { name: 'Second Person' }).click()
+  await expect(page).toHaveURL(/list=late.*by=Second/)
+  await expect(tile(page, 'Late Renewals')).toHaveText('0Late Renewals')
+  await expect(tile(page, 'BIS Notices')).toHaveText('3BIS Notices')
+})
+
+test('missing details: only clients QE works for, and a GSTIN only in India', async ({ page }) => {
+  await signIn(page, [...ALL, '/masters/clients'])
+  await page.goto('/bis/daily-work?list=missing')
+  await expect(firms(page)).toHaveText(['Idle Cables', 'No Email Works'])
+  await page.getByRole('button', { name: /^Fill No Email Works/ }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('GSTIN')).toHaveCount(0)
+  await dialog.getByLabel('Email').fill('not an email')
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+})
+
+test('Renewal Done asks for the new validity only when the validity ends with it', async ({ page }) => {
+  await signIn(page, ALL)
+  await page.goto('/bis/daily-work?list=due')
+  const dialog = page.getByRole('dialog')
+  await page.getByRole('button', { name: /^Renewal Done for Ends Today Steels/ }).click()
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await dialog.getByRole('button', { name: /^5 Years/ }).click()
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: /^Renewal Done for Thirty Days Steels/ }).click()
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled()
 })

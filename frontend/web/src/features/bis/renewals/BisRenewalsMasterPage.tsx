@@ -178,7 +178,8 @@ export default function BisRenewalsMasterPage({ dialogOnly = false }: { dialogOn
           clientLabel: summary.clientLabel,
           clientAddress: summary.clientAddress,
           clientEmail: summary.clientEmail,
-          currentValidity: summary.currentValidity,
+          renewalDue: summary.renewalDue,
+          licenceValidity: summary.licenceValidity,
           cmLDigits: summary.cmLDigits,
           isCodeLabel: summary.isCodeLabel,
           isCodeTitle: summary.isCodeTitle,
@@ -189,7 +190,7 @@ export default function BisRenewalsMasterPage({ dialogOnly = false }: { dialogOn
         }
         const savedDraft = readRenewalDraft('new')
         // A new renewal starts on Manak's production period, with its monthly rows.
-        const period = defaultRenewalProductionPeriod(summary.currentValidity ?? '')
+        const period = defaultRenewalProductionPeriod(summary.renewalDue)
         const fresh = { ...emptyRenewalForm(), ...projectMetadata }
         setForm(savedDraft?.form.projectId === projectId
           ? { ...savedDraft.form, ...projectMetadata }
@@ -198,7 +199,7 @@ export default function BisRenewalsMasterPage({ dialogOnly = false }: { dialogOn
                 ...fresh,
                 renewalPeriodFrom: period.from,
                 renewalPeriodTo: period.to,
-                productionRows: generateMonthlyRenewalRows(period.from, period.to, [], summary.currentValidity ?? ''),
+                productionRows: generateMonthlyRenewalRows(period.from, period.to, [], summary.renewalDue),
               }
             : fresh)
         setFormError(null)

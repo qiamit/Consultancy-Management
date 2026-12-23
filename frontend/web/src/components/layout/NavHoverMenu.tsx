@@ -15,6 +15,7 @@ import { ChevronRight, LayoutDashboard, Menu, Pin } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { SIDEBAR_NAV_SECTIONS, type NavItem } from '@/lib/appNav'
 import { writeSidebarMode } from '@/lib/sidebarMode'
+import { WORK_TODAY_PATH, WorkForTodayBadge } from './WorkForTodayBadge'
 import { formatNavLabel, navItemAccessible, useNavCanAccess, visibleNavItems, type NavCanAccess } from './navAccess'
 
 /*
@@ -481,6 +482,7 @@ function MenuRow({
     <NavLink to={node.to ?? '/'} end={node.to === '/'} {...common} className={rowClass} onClick={onNavigate}>
       {icon}
       {text}
+      {node.to === WORK_TODAY_PATH ? <WorkForTodayBadge /> : null}
     </NavLink>
   )
 }

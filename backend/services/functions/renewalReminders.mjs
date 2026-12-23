@@ -1,10 +1,11 @@
 /**
- * BIS licence renewal reminders: an email to the client at 85 / 50 / 10 days before validity
+ * BIS licence renewal reminders: an email to the client at 85 / 50 / 10 days before the yearly renewal date
+ * (annual_renewal_due; the validity itself runs up to 5 years)
  * (stages in bis_renewal_reminder_settings), with the blank monthly production sheet attached.
  *
  * Once a day after send_hour_ist (IST) the scheduler claims the day in the settings row, so only one
  * replica runs it. Each stage is claimed by inserting its bis_renewal_reminders row first (unique per
- * licence, validity date and stage), so a stage is never mailed twice. Failed sends retry on the
+ * licence, renewal date and stage; the renewal date is kept in its validity_date column), so a stage is never mailed twice. Failed sends retry on the
  * next runs, up to MAX_ATTEMPTS.
  */
 import ExcelJS from 'exceljs'
@@ -16,7 +17,7 @@ const CHECK_EVERY_MS = 10 * 60 * 1000
 const SEND_GAP_MS = 700 // Resend allows a few requests per second
 // A manual "send now" to the client within this many days stands in for the next automatic stage.
 const MANUAL_COVERS_DAYS = 7
-// A renewal filed in the app (any status past Initiated) stops the reminders for that validity.
+// A renewal filed in the app (any status past Initiated) stops the reminders for that year.
 const FILED_STATUSES = ['Application Filed', 'Fee Paid', 'Test Report Submitted', 'Inspection Scheduled', 'Inspection Done', 'Renewal Granted']
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -79,22 +80,22 @@ export function dueStage(daysLeft, stages) {
 
 /**
  * Production statement period BIS asks for at renewal: the last 3 months of the previous operative
- * year plus the first 9 months of the current one, i.e. the 12 months ending 3 months before validity.
+ * year plus the first 9 months of the current one, i.e. the 12 months ending 3 months before the yearly renewal date.
  */
-export function productionPeriod(validityDate) {
-  const to = addMonths(validityDate, -3)
-  return { from: addDays(addMonths(validityDate, -15), 1), to }
+export function productionPeriod(renewalDue) {
+  const to = addMonths(renewalDue, -3)
+  return { from: addDays(addMonths(renewalDue, -15), 1), to }
 }
 
 /**
  * One row per calendar month (part months at the ends), as Manak's Production Return lists them:
- * the month holding the licence anniversary (validity day) is split there, e.g. 01–20 Oct / 21–31 Oct.
+ * the month holding the licence anniversary (renewal day) is split there, e.g. 01–20 Oct / 21–31 Oct.
  */
-export function monthlyRows(from, to, validityDate = '') {
+export function monthlyRows(from, to, renewalDue = '') {
   const rows = []
   let cursor = parseIso(from)
   const end = parseIso(to)
-  const anniversary = parseIso(validityDate)
+  const anniversary = parseIso(renewalDue)
   while (cursor && end && cursor <= end && rows.length < 150) {
     const monthEnd = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0))
     let rowEnd = monthEnd < end ? monthEnd : end
@@ -122,8 +123,8 @@ function isCodeLabel(code) {
 }
 
 /** Blank client production sheet — the same layout the app's renewal form downloads. */
-export async function buildProductionWorkbook({ firm, isLabel, cml, unit, period, validity = '', termYears = '' }) {
-  const rows = monthlyRows(period.from, period.to, validity)
+export async function buildProductionWorkbook({ firm, isLabel, cml, unit, period, due = '', termYears = '' }) {
+  const rows = monthlyRows(period.from, period.to, due)
   const workbook = new ExcelJS.Workbook()
   workbook.creator = 'Consultancy Management'
   workbook.title = 'BIS License Renewal Client Production Statement'
@@ -271,13 +272,13 @@ function addConsigneeSheet(workbook, { firm, cml, period }) {
   }
 }
 
-export function reminderEmail({ firm, contact, cml, isLabel, product, validity, daysLeft, period, stage }) {
+export function reminderEmail({ firm, contact, cml, isLabel, product, due, validity, daysLeft, period, stage }) {
   const urgent = stage > 0 && stage <= 10
   const when = daysLeft === 0 ? 'today' : `in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`
-  const subject = `${urgent ? 'Urgent: ' : ''}BIS Licence Renewal Reminder — CM/L-${cml} (${isLabel}) valid till ${displayDate(validity)}`
+  const subject = `${urgent ? 'Urgent: ' : ''}BIS Licence Renewal Reminder — CM/L-${cml} (${isLabel}) due on ${displayDate(due)}`
   const lead = urgent
-    ? `Your BIS licence expires ${when}. Please send the production details right away so that the renewal can be filed on Manak Online before the validity date.`
-    : `Your BIS licence is due for renewal: its validity ends ${when}. The renewal application can now be filed on Manak Online.`
+    ? `The yearly renewal of your BIS licence is due ${when}. Please send the production details right away so that it can be filed on Manak Online before the due date.`
+    : `The yearly renewal of your BIS licence is due ${when}. It can now be filed on Manak Online.`
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1c1917;max-width:640px">
 <p>Dear ${escapeHtml(contact || 'Sir/Madam')},</p>
 <p>${escapeHtml(lead)}</p>
@@ -285,7 +286,8 @@ export function reminderEmail({ firm, contact, cml, isLabel, product, validity, 
 <tr><td style="border:1px solid #d6d3d1;background:#f5f5f4;font-weight:bold">Firm</td><td style="border:1px solid #d6d3d1">${escapeHtml(firm)}</td></tr>
 <tr><td style="border:1px solid #d6d3d1;background:#f5f5f4;font-weight:bold">Licence No.</td><td style="border:1px solid #d6d3d1">CM/L-${escapeHtml(cml)}</td></tr>
 <tr><td style="border:1px solid #d6d3d1;background:#f5f5f4;font-weight:bold">Indian Standard</td><td style="border:1px solid #d6d3d1">${escapeHtml(isLabel)}${product ? ` — ${escapeHtml(product)}` : ''}</td></tr>
-<tr><td style="border:1px solid #d6d3d1;background:#f5f5f4;font-weight:bold">Valid till</td><td style="border:1px solid #d6d3d1"><b>${escapeHtml(displayDate(validity))}</b> (${daysLeft} day${daysLeft === 1 ? '' : 's'} left)</td></tr>
+<tr><td style="border:1px solid #d6d3d1;background:#f5f5f4;font-weight:bold">Yearly renewal due</td><td style="border:1px solid #d6d3d1"><b>${escapeHtml(displayDate(due))}</b> (${daysLeft} day${daysLeft === 1 ? '' : 's'} left)</td></tr>
+<tr><td style="border:1px solid #d6d3d1;background:#f5f5f4;font-weight:bold">Licence valid till</td><td style="border:1px solid #d6d3d1">${escapeHtml(displayDate(validity))}</td></tr>
 </table>
 <p>Please fill the attached Excel and reply to this email with it:</p>
 <ul>
@@ -295,7 +297,7 @@ export function reminderEmail({ firm, contact, cml, isLabel, product, validity, 
 <p>Regards,<br/>Q Engineering<br/>info@qengineering.in</p>
 <p style="font-size:12px;color:#78716c">This is an automatic reminder for your BIS licence renewal. If the renewal is already filed, please ignore this email.</p>
 </div>`
-  const text = `${lead}\n\nFirm: ${firm}\nLicence No.: CM/L-${cml}\nIndian Standard: ${isLabel}\nValid till: ${displayDate(validity)} (${daysLeft} days left)\n\nPlease fill the attached Excel and reply with it: the Production Data sheet (month-wise total production and rejection for ${displayDate(period.from)} to ${displayDate(period.to)}) and the Consignee Details sheet (buyers supplied in the same period).\n\nRegards,\nQ Engineering`
+  const text = `${lead}\n\nFirm: ${firm}\nLicence No.: CM/L-${cml}\nIndian Standard: ${isLabel}\nYearly renewal due: ${displayDate(due)} (${daysLeft} days left)\nLicence valid till: ${displayDate(validity)}\n\nPlease fill the attached Excel and reply with it: the Production Data sheet (month-wise total production and rejection for ${displayDate(period.from)} to ${displayDate(period.to)}) and the Consignee Details sheet (buyers supplied in the same period).\n\nRegards,\nQ Engineering`
   return { subject, html, text }
 }
 
@@ -316,7 +318,7 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
   }
 
   const PROJECT_SELECT =
-    'id,cm_l_digits,license_validity_date,renewal_reminders_paused,' +
+    'id,cm_l_digits,license_validity_date,annual_renewal_due,renewal_reminders_paused,' +
     'client:clients(company_name,contact_person_name,email),' +
     'is_code:is_codes(is_number,title,revision_year,part_no,section_no,standard_prefix,unit_of_is)'
 
@@ -330,12 +332,12 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
     const query = [
       `select=${PROJECT_SELECT}`,
       'is_qe_managed=eq.true',
-      `license_validity_date=gte.${today}`,
-      `license_validity_date=lte.${until}`,
+      `annual_renewal_due=gte.${today}`,
+      `annual_renewal_due=lte.${until}`,
       // Same licences as the "BIS License Renewals" list: no applications or inclusion rows.
       'or=(project_kind.is.null,project_kind.not.in.("Application","application","Inclusion","inclusion"))',
       'and=(or(status.is.null,status.not.in.("cancelled","stop_marking")))',
-      'order=license_validity_date.asc',
+      'order=annual_renewal_due.asc',
       'limit=1000',
     ].join('&')
     const rows = await rest(`/bis_projects?${query}`)
@@ -362,6 +364,7 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
 
   function describe(project, today) {
     const validity = textOf(project.license_validity_date).slice(0, 10)
+    const due = textOf(project.annual_renewal_due).slice(0, 10) || validity
     const code = project.is_code ?? null
     return {
       projectId: project.id,
@@ -372,8 +375,9 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
       isLabel: isCodeLabel(code),
       product: textOf(code?.title),
       unit: textOf(code?.unit_of_is),
+      due,
       validity,
-      daysLeft: validity ? daysBetween(today, validity) : NaN,
+      daysLeft: due ? daysBetween(today, due) : NaN,
       paused: Boolean(project.renewal_reminders_paused),
     }
   }
@@ -390,9 +394,9 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
       const info = describe(project, today)
       const stage = dueStage(info.daysLeft, settings.stages)
       const mine = reminders.filter((r) => r.project_id === project.id)
-      const forValidity = mine.filter((r) => String(r.validity_date).slice(0, 10) === info.validity)
-      const sentStages = forValidity.filter((r) => r.stage > 0 && r.status === 'sent').map((r) => r.stage)
-      const existing = forValidity.find((r) => r.stage === stage)
+      const forThisYear = mine.filter((r) => String(r.validity_date).slice(0, 10) === info.due)
+      const sentStages = forThisYear.filter((r) => r.stage > 0 && r.status === 'sent').map((r) => r.stage)
+      const existing = forThisYear.find((r) => r.stage === stage)
       const recentManual = mine.find(
         (r) =>
           r.stage === 0 &&
@@ -417,7 +421,7 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
   }
 
   async function deliver(info, { stage, to, userId }) {
-    const period = productionPeriod(info.validity)
+    const period = productionPeriod(info.due)
     const message = reminderEmail({ ...info, period, stage })
     const workbook = await buildProductionWorkbook({ ...info, period })
     const attachment = {
@@ -458,7 +462,7 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
         method: 'POST',
         body: JSON.stringify({
           project_id: item.projectId,
-          validity_date: item.validity,
+          validity_date: item.due,
           stage: item.stage,
           status: 'sending',
           recipient: item.email,
@@ -538,7 +542,7 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
     }
     const today = istNow().date
     const info = describe(project, today)
-    if (!info.validity) {
+    if (!info.due) {
       const err = new Error('This licence has no validity date.')
       err.statusCode = 400
       throw err
@@ -556,7 +560,7 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
       headers: { Prefer: 'return=minimal' },
       body: JSON.stringify({
         project_id: info.projectId,
-        validity_date: info.validity,
+        validity_date: info.due,
         stage: 0,
         status: result.ok ? 'sent' : 'failed',
         recipient,
@@ -585,7 +589,7 @@ export function createRenewalReminders({ rest, sendResendEmail, logEmail }) {
       .filter((i) => i.action === 'send' && !i.existingId)
       .map((i) => ({
         project_id: i.projectId,
-        validity_date: i.validity,
+        validity_date: i.due,
         stage: i.stage,
         status: 'skipped',
         attempts: 0,

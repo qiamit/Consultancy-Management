@@ -65,7 +65,8 @@ export async function buildRenewalFormHtml(row: BisRenewalRow): Promise<string> 
     ${cell('Firm Name', client, true)}
     ${cell('CM/L Number', cmL)}
     ${cell('Title of IS', `${isLabel}${isTitle !== '—' ? ` — ${isTitle}` : ''}`, true)}
-    ${cell('Current Validity', dateVal(project?.license_validity_date))}
+    ${cell('Yearly Renewal Due', dateVal(project?.annual_renewal_due))}
+    ${cell('Valid Till', dateVal(project?.license_validity_date))}
     ${cell('Application Date', dateVal(row.application_date))}
     ${cell('Submission Mode', row.submission_mode ?? '')}
     ${cell('Acknowledgment No.', row.acknowledgment_number ?? '')}

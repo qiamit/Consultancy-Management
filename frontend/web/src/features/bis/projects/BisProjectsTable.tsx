@@ -4,6 +4,7 @@ import {
   ArrowUpDown,
   Building2,
   Calendar,
+  CheckCheck,
   ExternalLink,
   FileText,
   History,
@@ -42,6 +43,7 @@ import {
   formatInr,
   isCodeDisplayLabel,
   isFmcsProject,
+  licenceRenewalDate,
   licenseValidityState,
   RENEWAL_DEFERRED_DAYS,
   manakLoginFromProject,
@@ -160,6 +162,7 @@ function RowActions({
   onEmailDocument,
   renewalMode = false,
   onStartRenewal,
+  onRenewalDone,
   onRenewalReminder,
   onHistory,
   inclusionMode = false,
@@ -174,6 +177,8 @@ function RowActions({
   onEmailDocument?: (row: BisProjectRow, kind: BisPrintDocumentKind) => void
   renewalMode?: boolean
   onStartRenewal?: (row: BisProjectRow) => void
+  /** "Renewal Done": this year's renewal is complete (left off without edit rights). */
+  onRenewalDone?: (row: BisProjectRow) => void
   onRenewalReminder?: (row: BisProjectRow) => void
   /** BIS New Inclusion list: Manak Assist runs the inclusion flow, never the New Application fill. */
   inclusionMode?: boolean
@@ -194,6 +199,19 @@ function RowActions({
           >
             <RefreshCw size={16} />
           </Button>
+          {onRenewalDone && row.license_validity_date ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className={actionGhostBtnClass}
+              aria-label={`Renewal done for ${client}`}
+              title="Renewal Done — Next Due in One Year"
+              onClick={() => onRenewalDone(row)}
+            >
+              <CheckCheck size={16} />
+            </Button>
+          ) : null}
           <ManakLoginButton row={row} client={client} />
           <Button
             type="button"
@@ -516,6 +534,7 @@ export function BisProjectsTable({
   onStageChange,
   noticeCounts = {},
   onStartRenewal,
+  onRenewalDone,
   onRenewalReminder,
   onHistory,
   emailBusy = false,
@@ -544,6 +563,8 @@ export function BisProjectsTable({
   /** Open BIS notices (License Non-Conformity cases) per licence id. */
   noticeCounts?: Record<string, number>
   onStartRenewal?: (row: BisProjectRow) => void
+  /** "Renewal Done": this year's renewal is complete (left off without edit rights). */
+  onRenewalDone?: (row: BisProjectRow) => void
   onRenewalReminder?: (row: BisProjectRow) => void
   /** Change History of one licence (admins only; leave off to hide the button). */
   onHistory?: (row: BisProjectRow) => void
@@ -620,7 +641,7 @@ export function BisProjectsTable({
               const selected = selectedIds.has(r.id)
               const client = clientDisplayName(r) || '—'
               const isLabel = isCodeDisplayLabel(r)
-              const validity = licenseValidityState(r.license_validity_date, today)
+              const validity = licenseValidityState(licenceRenewalDate(r), today)
               const licStyle = LICENSE_STATE_STYLES[validity.state]
               const even = index % 2 === 0
               const tone = selected ? 'bg-[#fde68a]/70' : even ? 'bg-[#fffcf7]' : 'bg-white'
@@ -676,6 +697,7 @@ export function BisProjectsTable({
                             onEmailDocument={onEmailDocument}
                             renewalMode={renewalMode}
                             onStartRenewal={onStartRenewal}
+                            onRenewalDone={onRenewalDone}
                             onRenewalReminder={onRenewalReminder}
                             onHistory={onHistory}
                             inclusionMode={inclusionMode}
@@ -719,16 +741,17 @@ export function BisProjectsTable({
                     <div className={cn('grid gap-3 border-t border-stone-200 bg-[#faf8f3] px-3 py-2.5 sm:px-4', inclusionMode || applicationsMode ? 'grid-cols-1' : 'grid-cols-2')}>
                       {!applicationsMode ? (
                       <div className="min-w-0">
-                        <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-stone-500">Validity</p>
+                        <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-stone-500">Yearly Renewal</p>
                         <div className="mt-1 flex min-w-0 items-start gap-1.5 text-xs">
                           <Calendar className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden />
                           <p className="min-w-0 break-words tabular-nums text-stone-700">
-                            {formatDisplayDate(r.license_validity_date)}
+                            {formatDisplayDate(licenceRenewalDate(r))}
                             {validity.daysLeft != null && validity.state === 'expiring'
                               ? ` · ${validity.daysLeft}d left`
                               : validity.daysLeft != null && validity.state === 'deferred'
                                 ? ` · ${RENEWAL_DEFERRED_DAYS + validity.daysLeft}d left with late fee`
                                 : ''}
+                            {r.license_validity_date ? <span className="block text-stone-500">Valid Till {formatDisplayDate(r.license_validity_date)}</span> : null}
                           </p>
                         </div>
                       </div>
@@ -814,7 +837,7 @@ export function BisProjectsTable({
                         className={cn(thBase, inclusionMode ? 'w-[16%]' : 'w-[12%]')}
                       />
                       <SortableHeader
-                        label="License Validity"
+                        label="Yearly Renewal"
                         columnKey="validity"
                         sortKey={sortKey}
                         sortDir={sortDir}
@@ -841,7 +864,7 @@ export function BisProjectsTable({
                   const selected = selectedIds.has(r.id)
                   const client = clientDisplayName(r) || '—'
                   const isLabel = isCodeDisplayLabel(r)
-                  const validity = licenseValidityState(r.license_validity_date, today)
+                  const validity = licenseValidityState(licenceRenewalDate(r), today)
                   const licStyle = LICENSE_STATE_STYLES[validity.state]
                   return (
                     <TableRow
@@ -893,7 +916,7 @@ export function BisProjectsTable({
                       </TableCell>
                       <TableCell className="px-2 py-2 text-center align-middle text-sm">
                         <p className="tabular-nums font-medium text-[#292524]">
-                          {formatDisplayDate(r.license_validity_date)}
+                          {formatDisplayDate(licenceRenewalDate(r))}
                         </p>
                         {validity.daysLeft != null && validity.state === 'expiring' ? (
                           <p className="text-[11px] text-amber-700">{validity.daysLeft} Days Left</p>
@@ -907,6 +930,9 @@ export function BisProjectsTable({
                           <p className="text-[11px] text-red-700">
                             Expired {Math.abs(validity.daysLeft ?? 0)} Days
                           </p>
+                        ) : null}
+                        {r.license_validity_date ? (
+                          <p className="text-[11px] tabular-nums text-[#78716c]">Valid Till {formatDisplayDate(r.license_validity_date)}</p>
                         ) : null}
                       </TableCell>
                         </>
@@ -927,6 +953,7 @@ export function BisProjectsTable({
                           onEmailDocument={onEmailDocument}
                           renewalMode={renewalMode}
                           onStartRenewal={onStartRenewal}
+                          onRenewalDone={onRenewalDone}
                           onRenewalReminder={onRenewalReminder}
                           onHistory={onHistory}
                             inclusionMode={inclusionMode}

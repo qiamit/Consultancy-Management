@@ -294,7 +294,7 @@ export function BisRenewalsForm({
           <div className="relative flex min-w-0 items-center gap-2 pr-10">
           <DialogHeader className="min-w-0 flex-1 text-center">
             <DialogTitle className="text-center text-base font-semibold tracking-tight text-white sm:text-lg">
-              Renewal Sheet for {form.clientLabel || 'Firm Name'} of License No. {form.cmLDigits ? `CM/L-${form.cmLDigits}` : '—'} ({form.currentValidity ? `Valid till ${formatDisplayDate(form.currentValidity)}` : 'Validity not set'})
+              Renewal Sheet for {form.clientLabel || 'Firm Name'} of License No. {form.cmLDigits ? `CM/L-${form.cmLDigits}` : '—'} ({form.renewalDue ? `Renewal due ${formatDisplayDate(form.renewalDue)}` : 'Renewal date not set'}{form.licenceValidity ? `, valid till ${formatDisplayDate(form.licenceValidity)}` : ''})
             </DialogTitle>
           </DialogHeader>
           <BisQuickTools projectId={form.projectId} className="hidden sm:flex" />
@@ -321,7 +321,7 @@ export function BisRenewalsForm({
                     renewalPeriodFrom,
                     previous.renewalPeriodTo,
                     previous.productionRows,
-                    previous.currentValidity,
+                    previous.renewalDue,
                   ),
                 }))}
               />
@@ -339,7 +339,7 @@ export function BisRenewalsForm({
                     previous.renewalPeriodFrom,
                     renewalPeriodTo,
                     previous.productionRows,
-                    previous.currentValidity,
+                    previous.renewalDue,
                   ),
                 }))}
               />

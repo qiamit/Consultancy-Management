@@ -2,7 +2,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { formatIsCodeLabel } from '@/features/masters/is-codes/formatIsCodeLabel'
 import type { FilterComboboxOption } from '@/features/sample-handling/receiving/FilterCombobox'
 import { formatBisApiError } from '../projects/bisProjectsApi'
-import { LICENCE_KINDS } from '../projects/types'
+import { formatDisplayDate, LICENCE_KINDS, licenceRenewalDate } from '../projects/types'
 import {
   renewalClientName,
   coveredProductionExceedsTotal,
@@ -19,7 +19,7 @@ import { wordsLikePattern } from '@/components/global-search/searchFilter'
 export { formatBisApiError }
 
 const PROJECT_JOIN =
-  'project:bis_projects(id, title, cm_l_digits, license_validity_date, status, client_id, is_code:is_codes(is_number, title, revision_year, part_no, section_no, standard_prefix, unit_of_is, slab_1_quantity, slab_1_rate, slab_2_quantity, slab_2_rate, slab_3_quantity, slab_3_rate, mmf_large_scale, mmf_medium_scale, mmf_small_scale, mmf_micro_scale))'
+  'project:bis_projects(id, title, cm_l_digits, license_validity_date, annual_renewal_due, status, client_id, is_code:is_codes(is_number, title, revision_year, part_no, section_no, standard_prefix, unit_of_is, slab_1_quantity, slab_1_rate, slab_2_quantity, slab_2_rate, slab_3_quantity, slab_3_rate, mmf_large_scale, mmf_medium_scale, mmf_small_scale, mmf_micro_scale))'
 const SELECT_WITH_JOINS = `*, client:clients(company_name, address, email, company_scale), ${PROJECT_JOIN}`
 
 const LOOKUP_ID_LIMIT = 100
@@ -106,7 +106,7 @@ export async function searchRenewalProjectOptions(term: string): Promise<FilterC
   const clean = sanitizeSearchTerm(term)
   let query = supabase
     .from('bis_projects')
-    .select('id, title, cm_l_digits, license_validity_date')
+    .select('id, title, cm_l_digits, license_validity_date, annual_renewal_due')
     // Only granted licences are renewed (no Applications, no old Inclusion rows).
     .in('project_kind', LICENCE_KINDS)
     .order('title', { ascending: true })
@@ -124,11 +124,13 @@ export async function searchRenewalProjectOptions(term: string): Promise<FilterC
       title: string | null
       cm_l_digits: string | null
       license_validity_date: string | null
+      annual_renewal_due: string | null
     }
+    const due = licenceRenewalDate(row)
     return {
       id: String(row.id),
       label: (row.title ?? '').trim() || (row.cm_l_digits ? `CM/L-${row.cm_l_digits}` : 'BIS License'),
-      secondaryLabel: row.license_validity_date ? `Valid till ${row.license_validity_date}` : undefined,
+      secondaryLabel: due ? `Renewal due ${formatDisplayDate(due)}` : undefined,
     }
   })
 }
@@ -139,7 +141,8 @@ export type RenewalProjectSummary = {
   clientLabel: string
   clientAddress: string
   clientEmail: string
-  currentValidity: string
+  renewalDue: string
+  licenceValidity: string
   cmLDigits: string
   isCodeLabel: string
   isCodeTitle: string
@@ -187,7 +190,7 @@ export async function fetchRenewalProjectSummary(
   const { data, error } = await supabase
     .from('bis_projects')
     .select(
-      'id, title, client_id, is_code_id, cm_l_digits, license_validity_date, client:clients(company_name, address, email, company_scale), is_code:is_codes(id, is_number, title, revision_year, part_no, section_no, standard_prefix, unit_of_is, slab_1_quantity, slab_1_rate, slab_2_quantity, slab_2_rate, slab_3_quantity, slab_3_rate, mmf_large_scale, mmf_medium_scale, mmf_small_scale, mmf_micro_scale)',
+      'id, title, client_id, is_code_id, cm_l_digits, license_validity_date, annual_renewal_due, client:clients(company_name, address, email, company_scale), is_code:is_codes(id, is_number, title, revision_year, part_no, section_no, standard_prefix, unit_of_is, slab_1_quantity, slab_1_rate, slab_2_quantity, slab_2_rate, slab_3_quantity, slab_3_rate, mmf_large_scale, mmf_medium_scale, mmf_small_scale, mmf_micro_scale)',
     )
     .eq('id', projectId)
     .maybeSingle()
@@ -199,6 +202,7 @@ export async function fetchRenewalProjectSummary(
     is_code_id: string | null
     cm_l_digits: string | null
     license_validity_date: string | null
+    annual_renewal_due: string | null
     client: { company_name: string | null; address: string | null; email: string | null; company_scale?: string | null } | null
     is_code: {
       is_number: string | null
@@ -243,7 +247,8 @@ export async function fetchRenewalProjectSummary(
     clientLabel: renewalClientName({ client: row.client }),
     clientAddress: row.client?.address?.trim() ?? '',
     clientEmail: row.client?.email?.trim() ?? '',
-    currentValidity: row.license_validity_date ?? '',
+    renewalDue: licenceRenewalDate(row) ?? '',
+    licenceValidity: row.license_validity_date ?? '',
     cmLDigits,
     isCodeLabel: row.is_code
       ? formatIsCodeLabel(row.is_code)
@@ -339,26 +344,7 @@ export async function saveRenewal(
     if (error) throw error
   }
 
-  // Renewal records remain linked to the same BIS license/project. Update its current
-  // validity only after BIS has actually granted the renewal; draft target dates are not
-  // license history and must not make a license appear renewed prematurely.
-  const newValidity = dateOrNull(form.newValidityTo)
-  if (newValidity && form.renewalStatus === 'Renewal Granted') {
-    const { error } = await supabase
-      .from('bis_projects')
-      .update({
-        license_validity_date: newValidity,
-        status: 'completed',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', form.projectId)
-    if (error) {
-      throw new Error(
-        `Renewal saved, but the license validity could not be updated: ${formatBisApiError(error)}`,
-      )
-    }
-  }
-
+  // The licence itself moves on only with "Renewal Done" (yearlyRenewalApi): saving a sheet never changes its dates.
   return renewalId
 }
 

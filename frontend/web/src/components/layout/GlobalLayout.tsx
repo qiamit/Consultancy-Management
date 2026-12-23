@@ -29,6 +29,7 @@ import { GlobalSearch } from '@/components/global-search/GlobalSearch'
 import { ChangePasswordDialog } from '@/components/auth/ChangePasswordDialog'
 import { TwoStepLoginDialog } from '@/components/auth/TwoStepLoginDialog'
 import { OfflineBanner } from '@/components/OfflineBanner'
+import { WORK_TODAY_PATH, WorkForTodayBadge } from './WorkForTodayBadge'
 
 /** Expandable nav: starts closed; stays open until user collapses manually */
 function useNavSectionOpen(initialOpen = false) {
@@ -296,6 +297,7 @@ function NavItemLink({
       {!collapsed && (
         <span className="min-w-0 flex-1 truncate">{formatNavLabel(item.label)}</span>
       )}
+      {!collapsed && item.to === WORK_TODAY_PATH ? <WorkForTodayBadge /> : null}
     </NavLink>
   )
 

@@ -43,10 +43,10 @@ export type LicenceStatusCounts = {
 export type StatusKey = keyof LicenceStatusCounts
 
 export const STATUS_META: Array<{ key: StatusKey; label: string; color: string; hint: string }> = [
-  { key: 'operative', label: 'Operative', color: 'var(--dash-good)', hint: 'Validity More Than 90 Days Away' },
-  { key: 'renewal', label: 'Renewal Due', color: 'var(--dash-warning)', hint: 'Validity Within the Next 90 Days' },
-  { key: 'deferred', label: 'Deferred', color: 'var(--dash-serious)', hint: 'Up to 90 Days Past Validity, ₹5,000 Late Fee' },
-  { key: 'expired', label: 'Expired', color: 'var(--dash-critical)', hint: 'More Than 90 Days Past Validity' },
+  { key: 'operative', label: 'Operative', color: 'var(--dash-good)', hint: 'Yearly Renewal More Than 90 Days Away' },
+  { key: 'renewal', label: 'Renewal Due', color: 'var(--dash-warning)', hint: 'Yearly Renewal Within the Next 90 Days' },
+  { key: 'deferred', label: 'Deferred', color: 'var(--dash-serious)', hint: 'Up to 90 Days Past the Yearly Renewal, ₹5,000 Late Fee' },
+  { key: 'expired', label: 'Expired', color: 'var(--dash-critical)', hint: 'More Than 90 Days Past the Yearly Renewal' },
   { key: 'noValidity', label: 'No Validity', color: 'var(--dash-neutral)', hint: 'Validity Date Not Entered' },
 ]
 
@@ -249,7 +249,7 @@ export function topCounts(ids: Array<string | null>, limit: number): Array<{ id:
 
 type LicenceLightRow = {
   id: string
-  license_validity_date: string | null
+  annual_renewal_due: string | null
   granted_date: string | null
   is_code_id: string | null
 }
@@ -271,7 +271,7 @@ async function loadLicences(today: string): Promise<LicenceSummary> {
     (from, to) =>
       supabase
         .from('bis_projects')
-        .select('id, license_validity_date, granted_date, is_code_id')
+        .select('id, annual_renewal_due, granted_date, is_code_id')
         .in('project_kind', LICENCE_KINDS)
         .eq('is_qe_managed', true)
         .order('id', { ascending: true })
@@ -279,7 +279,8 @@ async function loadLicences(today: string): Promise<LicenceSummary> {
     { max: ROW_CAP, count: async () => ({ count: total, error: null }) },
   )
 
-  const validities = rows.map((r) => r.license_validity_date)
+  // The yearly renewal date, not the 5-year validity: that is the date the work is due.
+  const renewals = rows.map((r) => r.annual_renewal_due)
   const pipelineKeys = monthKeys(today, 0, 12)
   const lastYearKeys = monthKeys(today, -11, 12)
   const in30 = dueSoonEndIsoDate(today, 30)
@@ -301,13 +302,13 @@ async function loadLicences(today: string): Promise<LicenceSummary> {
   return {
     total,
     truncated: rows.length < total,
-    status: licenceStatusCounts(validities, today),
-    pipeline: countByMonth(validities, pipelineKeys, today),
+    status: licenceStatusCounts(renewals, today),
+    pipeline: countByMonth(renewals, pipelineKeys, today),
     granted: countByMonth(
       rows.map((r) => r.granted_date),
       lastYearKeys,
     ),
-    dueNext30: validities.filter((v) => {
+    dueNext30: renewals.filter((v) => {
       const d = (v ?? '').slice(0, 10)
       return d >= today && d <= in30
     }).length,

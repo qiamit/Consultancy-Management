@@ -126,7 +126,7 @@ export function RenewalRemindersDialog({ open, onOpenChange }: { open: boolean; 
                 </span>
               </p>
               <p className="text-xs text-stone-600">
-                Email to the client at {settings ? settings.stages.join(' / ') : '85 / 50 / 10'} days before validity, every day after{' '}
+                Email to the client at {settings ? settings.stages.join(' / ') : '85 / 50 / 10'} days before the yearly renewal, every day after{' '}
                 {settings?.sendHourIst ?? 9}:00 AM IST, with the Excel for month-wise production and consignee details.
                 {settings?.lastRunOn ? ` Last run: ${formatDisplayDate(settings.lastRunOn)}.` : ''}
               </p>
@@ -161,7 +161,7 @@ export function RenewalRemindersDialog({ open, onOpenChange }: { open: boolean; 
             </div>
           ) : null}
           {error ? <p role="alert" className="text-red-700">{error}</p> : null}
-          {plan && !plan.items.length ? <p className="text-stone-600">No licence is within {settings?.stages[0] ?? 85} days of validity.</p> : null}
+          {plan && !plan.items.length ? <p className="text-stone-600">No licence is within {settings?.stages[0] ?? 85} days of its yearly renewal.</p> : null}
 
           {plan?.items.length ? (
             <div className="overflow-x-auto">
@@ -170,7 +170,7 @@ export function RenewalRemindersDialog({ open, onOpenChange }: { open: boolean; 
                 <thead>
                   <tr>
                     <th className={th}>Firm / Licence</th>
-                    <th className={th}>Valid Till</th>
+                    <th className={th}>Renewal Due</th>
                     <th className={th}>Days Left</th>
                     <th className={th}>Today</th>
                     <th className={th}>Sent</th>
@@ -185,7 +185,7 @@ export function RenewalRemindersDialog({ open, onOpenChange }: { open: boolean; 
                         <div className="font-semibold">{item.firm || '—'}</div>
                         <div className="text-xs text-stone-600">CM/L-{item.cml} · {item.isLabel}</div>
                       </td>
-                      <td className={cn(td, 'whitespace-nowrap')}>{formatDisplayDate(item.validity)}</td>
+                      <td className={cn(td, 'whitespace-nowrap')}>{formatDisplayDate(item.due)}</td>
                       <td className={cn(td, 'tabular-nums', item.daysLeft <= 10 && 'font-bold text-red-700')}>{item.daysLeft}</td>
                       <td className={td}>
                         <span className={cn('inline-block border px-2 py-0.5 text-xs', ACTION_STYLE[item.action])}>{actionText(item, Boolean(settings?.enabled), serverOff)}</span>

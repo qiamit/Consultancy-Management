@@ -52,7 +52,7 @@ export const uuidSchema = (what) =>
   z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'Expected a uuid').describe(`${what} id (uuid)`)
 
 const PROJECT_LIST =
-  'id,title,project_kind,status,application_stage,license_number,cm_l_digits,application_number,application_date,granted_date,license_validity_date,branch_name,updated_at,client:clients(id,company_name),is_code:is_codes(id,is_number,revision_year,title)'
+  'id,title,project_kind,status,application_stage,license_number,cm_l_digits,application_number,application_date,granted_date,license_validity_date,annual_renewal_due,next_action,next_action_date,case_handled_by,branch_name,updated_at,client:clients(id,company_name),is_code:is_codes(id,is_number,revision_year,title)'
 
 async function clientIdsMatching(jwt, q) {
   const { data } = await userRest(
@@ -346,19 +346,19 @@ export const TOOLS = [
     name: 'licences_due',
     path: '/bis/projects',
     title: 'Licences due for renewal',
-    description: 'BIS licences whose validity ends within the next N days (default 60), oldest first. Set include_expired to also list licences already past validity.',
+    description: 'BIS licences whose yearly renewal (annual_renewal_due) falls within the next N days (default 60), oldest first. license_validity_date is the date on the licence, up to 5 years ahead. Set include_expired to also list licences already past their renewal date.',
     inputSchema: {
       days: z.number().int().min(1).max(365).optional().describe('Look-ahead window in days (default 60)'),
-      include_expired: z.boolean().optional().describe('Also list licences already expired'),
+      include_expired: z.boolean().optional().describe('Also list licences already past their renewal date'),
       limit: limitSchema,
     },
     run: async ({ days, include_expired, limit }, ctx) => {
       const today = istDate()
       const until = istDate((days ?? 60) * 86_400_000)
-      const from = include_expired ? '' : `&license_validity_date=gte.${today}`
+      const from = include_expired ? '' : `&annual_renewal_due=gte.${today}`
       const { data } = await userRest(
         ctx.jwt,
-        `/bis_projects?select=${PROJECT_LIST}&license_validity_date=lte.${until}${from}&order=license_validity_date.asc&limit=${limit ?? 50}`,
+        `/bis_projects?select=${PROJECT_LIST}&annual_renewal_due=lte.${until}${from}&order=annual_renewal_due.asc&limit=${limit ?? 50}`,
       )
       return asResult({ today, until, licences: data })
     },
