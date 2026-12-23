@@ -157,8 +157,6 @@ export function AddIsCodeDialog({
             saveLoading={saveLoading}
             onSave={handleSave}
             onPickFiles={() => {}}
-            onOpenFiles={() => {}}
-            onDeleteFiles={() => {}}
             aspectOptions={aspects}
             aspectDialogOpen={aspectDialogOpen}
             setAspectDialogOpen={setAspectDialogOpen}

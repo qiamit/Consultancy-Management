@@ -1,7 +1,6 @@
 import { supabase } from '@/lib/supabaseClient'
 import { LAB_SETTINGS_SINGLETON_ID, letterheadFromRow, resolveLabSettingsRowId } from '@/features/settings/lab-settings/labSettingsDb'
 import {
-  DEFAULT_LETTERHEAD_TEMPLATE_NAMES,
   EMPTY_REPORT_SCOPE_TEMPLATES,
   LETTERHEAD_TEMPLATE_NAME_ALIASES,
   parseReportScopeTemplates,

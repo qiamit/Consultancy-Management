@@ -443,9 +443,7 @@ export default function EquipmentMasterPage() {
     setSaveMessage(null)
     applyRowToForm(row, section)
     hydratedEditRef.current = row.id
-    if (section === 'details') setModule('details')
-    else if (section && section !== 'details') setModule(section)
-    else setModule(null)
+    setModule(section ?? null)
     setEdit(row.id)
   }
 

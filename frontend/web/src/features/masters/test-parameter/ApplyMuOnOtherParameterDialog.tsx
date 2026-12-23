@@ -81,7 +81,7 @@ export function ApplyMuOnOtherParameterDialog({
   calculationData: UncertaintyCalculationData
   savedByName: string
   onApplied: () => Promise<void> | void
-  layer?: 'base' | 'stacked'
+  layer?: 'default' | 'stacked'
 }) {
   const [peers, setPeers] = useState<PeerParameterRow[]>([])
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())

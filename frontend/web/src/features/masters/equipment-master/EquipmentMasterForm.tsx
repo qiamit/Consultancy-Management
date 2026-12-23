@@ -22,14 +22,13 @@ import {
   limsPrimaryBtnClass,
   limsFullscreenDialogClass,
 } from '@/lib/limsThemeUi'
-import { cn, formatDate, isCalibrationOverdue } from '@/lib/utils'
-import { evaluateFormula } from '@/lib/recordFormula'
+import { cn } from '@/lib/utils'
 import { MeasurementUnitSelect } from '@/features/masters/measurement-units/MeasurementUnitSelect'
 import {
   FilterCombobox,
   type FilterComboboxOption,
 } from '@/features/sample-handling/receiving/FilterCombobox'
-import { Trash2, Plus, CheckCircle, AlertTriangle, Activity, History, Wrench, ClipboardCheck, ListChecks, Thermometer } from 'lucide-react'
+import { Activity, History, Wrench, ClipboardCheck, ListChecks, Thermometer } from 'lucide-react'
 import {
   calculateNextDueDate,
   todayIsoDate,
@@ -66,7 +65,6 @@ import {
   isDateWithinLastYears,
   parseIntermediateCheckResultPayload,
 } from './intermediateCheckHistory'
-import { IqcMasterSearchSelect } from './IqcMasterSearchSelect'
 
 function parseAcceptanceLimit(criteria: string | null | undefined): number | null {
   if (!criteria) return null
@@ -76,30 +74,6 @@ function parseAcceptanceLimit(criteria: string | null | undefined): number | nul
     return isNaN(num) ? null : num
   }
   return null
-}
-
-function extractAcceptanceCriteriaUnit(
-  criteria: string | null | undefined,
-  parsedUnit?: string,
-): string {
-  if (parsedUnit?.trim()) return parsedUnit.trim()
-  if (!criteria?.trim()) return ''
-  return criteria.replace(/[\d.\s±+\-]+/g, '').trim()
-}
-
-function calcIntermediateCheckError(
-  std: string,
-  obs: string,
-  multiplier = 1,
-): number | null {
-  const stdNum = parseFloat(std)
-  const obsNum = parseFloat(obs)
-  if (Number.isNaN(stdNum) || Number.isNaN(obsNum)) return null
-  return Math.abs(obsNum * multiplier - stdNum * multiplier)
-}
-
-function formatIntermediateCheckError(err: number, unit: string): string {
-  return `${err.toFixed(4)}${unit ? ` ${unit}` : ''}`
 }
 
 type IntermediateCheckReading = {
@@ -124,23 +98,6 @@ function emptyIntermediateCheckReading(): IntermediateCheckReading {
 
 const DEFAULT_INTERMEDIATE_TEMPERATURE = '27'
 const DEFAULT_INTERMEDIATE_HUMIDITY = '65'
-
-/**
- * Quick Calculator: digits and + - * / . only, evaluated by the app's own formula parser (lib/recordFormula),
- * never by `new Function` / eval, so the page can run under a strict Content-Security-Policy.
- */
-function safeEvaluate(expr: string): string {
-  const sanitized = expr.replace(/\s+/g, '')
-  if (!/^[-+*/.0-9]+$/.test(sanitized)) {
-    return 'Error'
-  }
-  try {
-    const res = evaluateFormula(sanitized, {})
-    return typeof res === 'number' && Number.isFinite(res) ? String(res) : 'Error'
-  } catch {
-    return 'Error'
-  }
-}
 
 export function EquipmentMasterForm({
   form,
@@ -184,10 +141,6 @@ export function EquipmentMasterForm({
   iqcMasters?: any[]
 }) {
   const [confirm, confirmDialog] = useConfirmDialog({ layer: 'top' })
-  const [showCalcSteps, setShowCalcSteps] = useState(false)
-  const [showCalculator, setShowCalculator] = useState(false)
-  const [calcInput, setCalcInput] = useState('')
-  const [calcResult, setCalcResult] = useState('')
 
   // Applicability states
   const [calApplicable, setCalApplicable] = useState<'applicable' | 'not-applicable'>('applicable')
@@ -741,7 +694,6 @@ export function EquipmentMasterForm({
     <MaintenanceHistoryDialog
       open={maintenanceHistoryViewOpen}
       onOpenChange={setMaintenanceHistoryViewOpen}
-      equipmentName={form.equipmentName}
       assetCode={form.assetCode}
       history={form.maintenanceHistory}
       currentLastDate={form.lastMaintenanceDate}
@@ -790,7 +742,6 @@ export function EquipmentMasterForm({
     parsedIsEnRatioEnabled,
     parsedLabUncertainty,
     parsedMasterUncertainty,
-    isLegacy
   } = (() => {
     const match = form.intermediateCheckResult?.match(/\[DATA:([\s\S]+)\]/)
     if (match) {
@@ -798,7 +749,7 @@ export function EquipmentMasterForm({
         const parsed = JSON.parse(match[1])
         if (Array.isArray(parsed.readings)) {
           return {
-            parsedReadings: parsed.readings.map((row: Record<string, unknown>) =>
+            parsedReadings: (parsed.readings as unknown[]).map((row) =>
               normalizeIntermediateCheckReading(row),
             ),
             parsedDoneBy:
@@ -813,7 +764,6 @@ export function EquipmentMasterForm({
             parsedIsEnRatioEnabled: !!parsed.isEnRatioEnabled,
             parsedLabUncertainty: parsed.labUncertainty !== undefined ? String(parsed.labUncertainty) : '',
             parsedMasterUncertainty: parsed.masterUncertainty !== undefined ? String(parsed.masterUncertainty) : '',
-            isLegacy: false,
           }
         }
       } catch (e) {
@@ -832,7 +782,6 @@ export function EquipmentMasterForm({
       parsedIsEnRatioEnabled: false,
       parsedLabUncertainty: '',
       parsedMasterUncertainty: '',
-      isLegacy: !!form.intermediateCheckResult?.trim() && !form.intermediateCheckResult.includes('[DATA:'),
     }
   })()
 
@@ -1436,552 +1385,6 @@ export function EquipmentMasterForm({
       acceptanceCriteria={form.accuracyAcceptanceCriteria}
     />
   )
-
-  const _renderIntermediateCheckCalculator = () => {
-    return (
-      <div className="space-y-3">
-        <Label className="text-xs font-semibold text-slate-700">Intermediate Check Perform</Label>
-
-        {intermediateCompleteMessage ? (
-          <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            {intermediateCompleteMessage}
-          </div>
-        ) : null}
-        
-        {isLegacy && (
-          <div className="p-2 border border-amber-200 bg-amber-50 rounded-md text-[11px] text-amber-800 space-y-1">
-            <div className="font-semibold text-xs">Legacy Result Data:</div>
-            <div className="font-mono text-[10px] whitespace-pre-wrap">{form.intermediateCheckResult}</div>
-            <div className="text-[9px] text-amber-600">
-              * Performing a new calculation below will replace this legacy text.
-            </div>
-          </div>
-        )}
-
-        <div className="space-y-4 border border-slate-200 rounded-lg p-3 bg-white shadow-sm">
-          <div className="flex items-center justify-between border-b pb-2 text-xs">
-            <span className="font-bold text-slate-700 uppercase">Interactive Check Layout (ISO 17025)</span>
-            <span className="text-muted-foreground text-[11px]">
-              Criteria: <strong className="text-foreground">{form.accuracyAcceptanceCriteria || 'None'}</strong>
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 items-start">
-            <div className="space-y-1.5">
-              <Label htmlFor="eq-check-temperature" className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Temperature (°C)
-              </Label>
-              <Input
-                id="eq-check-temperature"
-                type="text"
-                inputMode="decimal"
-                placeholder="e.g. 23.5"
-                value={parsedTemperature || DEFAULT_INTERMEDIATE_TEMPERATURE}
-                onChange={(e) =>
-                  handleUpdateCheck(
-                    parsedReadings,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    e.target.value,
-                  )
-                }
-                className="h-9 text-xs"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="eq-check-humidity" className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Humidity (% RH)
-              </Label>
-              <Input
-                id="eq-check-humidity"
-                type="text"
-                inputMode="decimal"
-                placeholder="e.g. 55"
-                value={parsedHumidity || DEFAULT_INTERMEDIATE_HUMIDITY}
-                onChange={(e) =>
-                  handleUpdateCheck(
-                    parsedReadings,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    e.target.value,
-                  )
-                }
-                className="h-9 text-xs"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Master Standard(s) Used (IQC Masters)
-              </Label>
-              <IqcMasterSearchSelect
-                iqcMasters={iqcMasters ?? []}
-                selectedMasterIds={parsedMasters}
-                onSelectedMasterIdsChange={(ids) =>
-                  handleUpdateCheck(parsedReadings, undefined, ids)
-                }
-              />
-            </div>
-          </div>
-
-          {parsedMasters.length > 0 && iqcMasters ? (
-            <div className="space-y-2 bg-slate-50 p-3 rounded-lg border border-slate-150">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200 pb-1">
-                Selected Master Details (Intermediate Check Related)
-              </div>
-                {parsedMasters.map((id) => {
-                  const eq = iqcMasters.find((e) => e.id === id)
-                  if (!eq) return null
-                  const isOverdue =
-                    !!eq.next_calibration_due && isCalibrationOverdue(eq.next_calibration_due)
-                  const calPoints = Array.isArray(eq.calibration_points) ? eq.calibration_points : []
-                  return (
-                    <div
-                      key={id}
-                      className="rounded-md border border-slate-200 bg-white p-2.5 space-y-2 text-[11px]"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <div className="font-semibold text-slate-800">{eq.equipment_name}</div>
-                          <div className="font-mono text-[10px] text-muted-foreground">{eq.asset_code}</div>
-                        </div>
-                        <div className="flex flex-col items-end gap-1">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-7 px-2 text-[10px] text-destructive border-destructive/30 hover:bg-destructive/5"
-                            onClick={() =>
-                              handleUpdateCheck(
-                                parsedReadings,
-                                undefined,
-                                parsedMasters.filter((masterId) => masterId !== id),
-                              )
-                            }
-                          >
-                            Deselect
-                          </Button>
-                          <span
-                            className={
-                              isOverdue
-                                ? 'text-rose-600 font-bold text-[10px]'
-                                : 'text-slate-500 text-[10px]'
-                            }
-                          >
-                            {eq.next_calibration_due
-                              ? `Cal Due: ${formatDate(eq.next_calibration_due)}${isOverdue ? ' (Overdue!)' : ''}`
-                              : 'No Calibration Due Date'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-600 sm:grid-cols-3">
-                        <div>
-                          <span className="text-muted-foreground">Range / Capacity: </span>
-                          {eq.range_capacity || '-'}
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Resolution: </span>
-                          {eq.resolution_least_count || '-'}
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Acceptance Criteria: </span>
-                          {eq.accuracy_acceptance_criteria || '-'}
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Cal Frequency: </span>
-                          {eq.calibration_frequency || '-'}
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Last Calibration: </span>
-                          {eq.last_calibration_date
-                            ? formatDate(eq.last_calibration_date)
-                            : '-'}
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Certificate No: </span>
-                          {eq.calibration_certificate_number || '-'}
-                        </div>
-                      </div>
-
-                      {calPoints.length > 0 ? (
-                        <div className="overflow-x-auto rounded border border-slate-100">
-                          <table className="w-full text-left text-[10px] border-collapse">
-                            <thead>
-                              <tr className="bg-slate-50 text-slate-500 font-semibold uppercase border-b">
-                                <th className="py-1 px-1.5">Nominal / Std</th>
-                                <th className="py-1 px-1.5">Actual / Certified</th>
-                                <th className="py-1 px-1.5">Correction</th>
-                                <th className="py-1 px-1.5">Uncertainty</th>
-                                <th className="py-1 px-1.5 text-right">Actions</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {calPoints.map((pt: { id?: string; nominalValue?: string; actualValue?: string; correction?: string; uncertainty?: string }, ptIdx: number) => (
-                                <tr key={pt.id || ptIdx}>
-                                  <td className="py-1 px-1.5 font-mono">{pt.nominalValue || '-'}</td>
-                                  <td className="py-1 px-1.5 font-mono">{pt.actualValue || '-'}</td>
-                                  <td className="py-1 px-1.5 font-mono text-slate-600">{pt.correction || '-'}</td>
-                                  <td className="py-1 px-1.5 font-mono text-slate-600">
-                                    {pt.uncertainty ? `±${pt.uncertainty}` : '-'}
-                                  </td>
-                                  <td className="py-1 px-1.5 text-right">
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      className="h-5 px-1.5 text-[9px] font-semibold text-primary hover:bg-slate-100"
-                                      onClick={() => {
-                                        const emptyIdx = parsedReadings.findIndex(
-                                          (r: { checkPointValue?: string; std?: string; obs?: string }) => !r.checkPointValue && !r.std && !r.obs,
-                                        )
-                                        let nextReadings = [...parsedReadings]
-                                        if (emptyIdx >= 0) {
-                                          nextReadings[emptyIdx] = {
-                                            checkPointValue: pt.nominalValue || '',
-                                            std: pt.nominalValue || '',
-                                            obs: pt.actualValue || '',
-                                          }
-                                        } else {
-                                          nextReadings.push({
-                                            checkPointValue: pt.nominalValue || '',
-                                            std: pt.nominalValue || '',
-                                            obs: pt.actualValue || '',
-                                          })
-                                        }
-                                        handleUpdateCheck(nextReadings)
-                                      }}
-                                    >
-                                      Use Reading
-                                    </Button>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      ) : (
-                        <p className="text-[10px] text-muted-foreground">No Calibration Points Recorded for This Master.</p>
-                      )}
-                    </div>
-                  )
-                })}
-            </div>
-          ) : null}
-
-          {(() => {
-            const criteriaUnit = extractAcceptanceCriteriaUnit(
-              form.accuracyAcceptanceCriteria,
-              parsedUnit,
-            )
-            const readingMultiplier = parseFloat(parsedConversionMultiplier) || 1
-
-            return (
-          <div className="overflow-x-auto max-h-[200px] overflow-y-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 text-muted-foreground font-semibold text-[10px] uppercase bg-slate-50/50">
-                  <th className="py-1.5 px-2 w-[5%]">#</th>
-                  <th className="py-1.5 px-2 w-[22%] text-center">Check Point</th>
-                  <th className="py-1.5 px-2 w-[20%] text-center">Std Value</th>
-                  <th className="py-1.5 px-2 w-[20%] text-center">Obs Value</th>
-                  <th className="py-1.5 px-2 w-[18%] text-center">
-                    Error{criteriaUnit ? ` (${criteriaUnit})` : ''}
-                  </th>
-                  <th className="py-1.5 px-2 w-[7%]"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {parsedReadings.map((r, idx) => {
-                  const limitNum = defaultLimit
-                  const errValue = calcIntermediateCheckError(r.std, r.obs, readingMultiplier)
-                  
-                  let errText = '-'
-                  let isPass = true
-                  
-                  if (errValue !== null) {
-                    errText = formatIntermediateCheckError(errValue, criteriaUnit)
-                    if (limitNum !== null) {
-                      isPass = errValue <= limitNum
-                    }
-                  }
-                  
-                  const isLastRow = idx === parsedReadings.length - 1
-                  
-                  return (
-                    <tr key={idx} className="group hover:bg-slate-50/50">
-                      <td className="py-1.5 px-2 text-slate-500 font-mono align-middle">{idx + 1}</td>
-                      <td className="py-0.5 px-1 align-middle text-center">
-                        <Input
-                          type="text"
-                          placeholder="Check Point"
-                          value={r.checkPointValue}
-                          onChange={(e) => {
-                            const newR = [...parsedReadings]
-                            newR[idx] = { ...newR[idx], checkPointValue: e.target.value }
-                            handleUpdateCheck(newR)
-                          }}
-                          className="h-7 text-xs py-0.5 px-2 text-center"
-                        />
-                      </td>
-                      <td className="py-0.5 px-1 align-middle text-center">
-                        <Input
-                          type="text"
-                          placeholder="Std"
-                          value={r.std}
-                          onChange={(e) => {
-                            const newR = [...parsedReadings]
-                            newR[idx] = { ...newR[idx], std: e.target.value }
-                            handleUpdateCheck(newR)
-                          }}
-                          className="h-7 text-xs py-0.5 px-2 text-center"
-                        />
-                      </td>
-                      <td className="py-0.5 px-1 align-middle text-center">
-                        <Input
-                          type="text"
-                          placeholder="Obs"
-                          value={r.obs}
-                          onChange={(e) => {
-                            const newR = [...parsedReadings]
-                            newR[idx] = { ...newR[idx], obs: e.target.value }
-                            handleUpdateCheck(newR)
-                          }}
-                          className="h-7 text-xs py-0.5 px-2 text-center"
-                        />
-                      </td>
-                      <td className="py-1.5 text-center align-middle">
-                        {errValue !== null ? (
-                          <div className="space-y-0.5">
-                            <div className="font-mono font-medium text-slate-700 text-[11px]">{errText}</div>
-                            {isPass ? (
-                              <span className="inline-flex items-center font-semibold text-emerald-600 bg-emerald-50 px-1 py-0.5 rounded text-[9px]">
-                                Pass
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center font-semibold text-rose-600 bg-rose-50 px-1 py-0.5 rounded text-[9px]">
-                                Fail
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-slate-350 text-[10px]">-</span>
-                        )}
-                      </td>
-                      <td className="py-0.5 pl-1 align-middle text-right">
-                        <div className="flex items-center justify-end gap-0.5">
-                          {!isLastRow && parsedReadings.length > 1 ? (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="h-6 w-6 text-destructive hover:bg-rose-50"
-                              aria-label="Delete Reading"
-                              onClick={() => {
-                                const newR = parsedReadings.filter((_, i) => i !== idx)
-                                handleUpdateCheck(newR)
-                              }}
-                            >
-                              <Trash2 size={10} />
-                            </Button>
-                          ) : null}
-                          {isLastRow ? (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="h-6 w-6 text-primary hover:bg-primary/10"
-                              aria-label="Add Reading"
-                              onClick={() => {
-                                const newR = [...parsedReadings, emptyIntermediateCheckReading()]
-                                handleUpdateCheck(newR)
-                              }}
-                            >
-                              <Plus size={12} />
-                            </Button>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-              
-              {parsedReadings.some((r) => calcIntermediateCheckError(r.std, r.obs, readingMultiplier) !== null) && (
-                <tfoot className="border-t border-slate-200 bg-slate-50/40 text-[11px] text-slate-700">
-                  <tr>
-                    <td colSpan={4} className="py-2 px-2 font-semibold text-right">Combined Error (RSS):</td>
-                    <td className="py-2 text-center font-mono font-bold text-primary">
-                      {formatIntermediateCheckError(
-                        (() => {
-                        let sumSq = 0
-                        parsedReadings.forEach((r) => {
-                          const err = calcIntermediateCheckError(r.std, r.obs, readingMultiplier)
-                          if (err !== null) sumSq += err * err
-                        })
-                        return Math.sqrt(sumSq)
-                      })(),
-                        criteriaUnit,
-                      )}
-                    </td>
-                    <td></td>
-                  </tr>
-                  <tr>
-                    <td colSpan={4} className="py-1 px-2 font-semibold text-right">Max Error:</td>
-                    <td className="py-1 text-center font-mono font-semibold">
-                      {formatIntermediateCheckError(
-                        (() => {
-                        let maxE = 0
-                        parsedReadings.forEach((r) => {
-                          const err = calcIntermediateCheckError(r.std, r.obs, readingMultiplier)
-                          if (err !== null && err > maxE) maxE = err
-                        })
-                        return maxE
-                      })(),
-                        criteriaUnit,
-                      )}
-                    </td>
-                    <td></td>
-                  </tr>
-                </tfoot>
-              )}
-            </table>
-          </div>
-            )
-          })()}
-
-          {/* Action and Summary */}
-          <div className="flex items-center justify-between border-t pt-2 mt-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={`h-7 px-2 text-[11px] ${showCalcSteps ? 'bg-slate-100 text-primary font-semibold' : 'text-slate-600 hover:bg-slate-100'}`}
-                onClick={() => setShowCalcSteps(p => !p)}
-              >
-                Steps
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={`h-7 px-2 text-[11px] ${showCalculator ? 'bg-slate-100 text-primary font-semibold' : 'text-slate-600 hover:bg-slate-100'}`}
-                onClick={() => setShowCalculator(p => !p)}
-              >
-                Calculator
-              </Button>
-            </div>
-            
-            {/* Overall Verdict */}
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-muted-foreground">Result:</span>
-              {(() => {
-                let hasValid = false
-                let hasFail = false
-                const limitNum = defaultLimit
-                const readingMultiplier = parseFloat(parsedConversionMultiplier) || 1
-                
-                parsedReadings.forEach((r) => {
-                  const err = calcIntermediateCheckError(r.std, r.obs, readingMultiplier)
-                  if (err !== null) {
-                    hasValid = true
-                    if (limitNum !== null && err > limitNum) {
-                      hasFail = true
-                    }
-                  }
-                })
-                
-                if (!hasValid) {
-                  return <span className="text-[10px] font-semibold text-slate-400">No Readings</span>
-                }
-                if (hasFail) {
-                  return (
-                    <span className="inline-flex items-center gap-1 font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.2 rounded text-[10px]">
-                      <AlertTriangle size={10} /> Unsatisfactory
-                    </span>
-                  )
-                }
-                return (
-                  <span className="inline-flex items-center gap-1 font-bold text-emerald-700 bg-emerald-100 border border-emerald-200 px-1.5 py-0.2 rounded text-[10px]">
-                    <CheckCircle size={10} /> Satisfactory
-                  </span>
-                )
-              })()}
-            </div>
-          </div>
-
-          {/* Steps panel */}
-          {showCalcSteps && (
-            <div className="bg-slate-50 border border-slate-200 p-3 rounded-lg text-[11px] text-slate-700 space-y-2 mt-2">
-              <div className="font-bold uppercase text-[10px] text-slate-500 border-b pb-1">Calculation Method & Logic</div>
-              <div className="space-y-1.5">
-                <div>
-                  <span className="font-semibold block text-primary">1. Observed Error:</span>
-                  <code className="bg-white border px-1 py-0.2 rounded font-mono text-[10px]">Error = |Observed Value - Standard Value| * Multiplier</code>
-                  <span className="text-muted-foreground block mt-0.5">Calculates the absolute difference between what the equipment reads and the standard reference scaled by the unit conversion multiplier.</span>
-                </div>
-                <div>
-                  <span className="font-semibold block text-primary">2. Combined Error (RSS):</span>
-                  <code className="bg-white border px-1 py-0.2 rounded font-mono text-[10px]">RSS Error = sqrt( sum(Error_i²) )</code>
-                  <span className="text-muted-foreground block mt-0.5">Calculates the Root Sum Square (RSS) of errors across all test readings (ISO 17025 combined measurement estimation).</span>
-                </div>
-                <div>
-                  <span className="font-semibold block text-primary">3. Drift Evaluation (En Ratio):</span>
-                  <code className="bg-white border px-1 py-0.2 rounded font-mono text-[10px]">E_n = Error / sqrt(U_lab² + U_ref²)</code>
-                  <span className="text-muted-foreground block mt-0.5">If enabled, uses uncertainty of the lab and reference master standard to compute the E_n ratio. E_n ≤ 1.0 passes drift criteria.</span>
-                </div>
-                <div>
-                  <span className="font-semibold block text-primary">4. Criteria Evaluation:</span>
-                  <span className="text-muted-foreground block">
-                    If E_n ratio is disabled: <code className="bg-white border px-1 py-0.2 rounded font-mono text-[10px]">Error ≤ Acceptance Criteria Limit</code> → <strong className="text-emerald-600">Pass</strong><br />
-                    If E_n ratio is enabled: <code className="bg-white border px-1 py-0.2 rounded font-mono text-[10px]">E_n Ratio ≤ 1.0</code> → <strong className="text-emerald-600">Pass</strong>
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Calculator panel */}
-          {showCalculator && (
-            <div className="bg-slate-100 p-3 rounded-lg border border-slate-200 w-[240px] space-y-2 mt-2">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Quick Calculator</div>
-              <div className="bg-white border rounded p-1.5 text-right font-mono text-sm min-h-[44px] flex flex-col justify-between">
-                <div className="text-[10px] text-muted-foreground">{calcInput || '0'}</div>
-                <div className="font-bold text-slate-800">{calcResult || '0'}</div>
-              </div>
-              <div className="grid grid-cols-4 gap-1">
-                {['7', '8', '9', '/'].map(btn => (
-                  <Button key={btn} type="button" variant="outline" size="sm" className="h-8 text-xs font-semibold p-0" onClick={() => setCalcInput(p => p + btn)}>{btn}</Button>
-                ))}
-                {['4', '5', '6', '*'].map(btn => (
-                  <Button key={btn} type="button" variant="outline" size="sm" className="h-8 text-xs font-semibold p-0" onClick={() => setCalcInput(p => p + btn)}>{btn}</Button>
-                ))}
-                {['1', '2', '3', '-'].map(btn => (
-                  <Button key={btn} type="button" variant="outline" size="sm" className="h-8 text-xs font-semibold p-0" onClick={() => setCalcInput(p => p + btn)}>{btn}</Button>
-                ))}
-                {['0', '.', '=', '+'].map(btn => (
-                  <Button key={btn} type="button" variant="outline" size="sm" className="h-8 text-xs font-semibold p-0" onClick={() => {
-                    if (btn === '=') {
-                      setCalcResult(safeEvaluate(calcInput))
-                    } else {
-                      setCalcInput(p => p + btn)
-                    }
-                  }}>{btn}</Button>
-                ))}
-                <Button type="button" variant="destructive" size="sm" className="h-8 text-xs font-semibold col-span-2 p-0" onClick={() => { setCalcInput(''); setCalcResult(''); }}>Clear</Button>
-                <Button type="button" variant="secondary" size="sm" className="h-8 text-xs font-semibold col-span-2 p-0" onClick={() => setCalcInput(p => p.slice(0, -1))}>Back</Button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    )
-  }
 
   // Handle auto calculation of Next Calibration Due when Last Calibration Date or Frequency changes
   useEffect(() => {

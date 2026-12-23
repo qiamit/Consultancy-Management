@@ -787,16 +787,6 @@ export default function IsCodesMasterPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  const handleCopy = (row: IsCodeRow) => {
-    setSaveMessage(null)
-    setForm(rowToIsCodeForm(row))
-    setFormSavedFiles([])
-    setFormFilesStatus(null)
-    hydratedEditRef.current = 'new'
-    setEdit('new')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
   const handlePickFiles = (files: File[]) => {
     setForm((prev) => ({ ...prev, files }))
   }
@@ -899,53 +889,6 @@ export default function IsCodesMasterPage() {
         setSaveMessage(msg)
       } finally {
         setSaveLoading(false)
-      }
-    })()
-  }
-
-  const handleDeleteFiles = () => {
-    void (async () => {
-      const hasPending = form.files.length > 0
-      const isCodeId = editingId
-
-      if (!hasPending && !isCodeId) return
-
-      const ok = await confirmAction(
-        isCodeId
-          ? 'Delete All Files for This IS Code? Pending Uploads Will Also Be Cleared.'
-          : 'Clear Selected Files for Upload?',
-        isCodeId
-          ? { title: 'Delete Files', confirmLabel: 'Delete', destructive: true }
-          : { title: 'Clear Files', confirmLabel: 'Clear', destructive: true },
-      )
-      if (!ok) return
-
-      setForm((prev) => ({ ...prev, files: [] }))
-
-      if (!isCodeId) return
-
-      try {
-        const { data, error } = await supabase
-          .from('is_code_files')
-          .select('id, file_name, storage_path')
-          .eq('is_code_id', isCodeId)
-        if (error) throw error
-
-        const fileRows = (Array.isArray(data) ? data : []) as Array<{
-          id: string
-          file_name: string
-          storage_path: string
-        }>
-        for (const file of fileRows) {
-          await deletePopupFile(file)
-        }
-
-        if (viewId === isCodeId) {
-          setFilesDialogFiles([])
-          setFilesDialogStatus('All files deleted.')
-        }
-      } catch (err) {
-        setSaveMessage(formatSupabaseError(err))
       }
     })()
   }
@@ -1109,7 +1052,7 @@ export default function IsCodesMasterPage() {
 
   type PopupFile = IsCodeViewFile
 
-  const buildPopupFilesForIsCode = async (row: IsCodeRow): Promise<IsCodeViewFile[]> => {
+  const buildPopupFilesForIsCode = async (row: Pick<IsCodeRow, 'id'>): Promise<IsCodeViewFile[]> => {
     const { data, error } = await supabase
       .from('is_code_files')
       .select('*')
@@ -1184,15 +1127,7 @@ export default function IsCodesMasterPage() {
 
   const refreshFilesDialog = async (isCodeId: string) => {
     if (viewId !== isCodeId) return
-    const row =
-      rows.find((r) => r.id === isCodeId) ??
-      ({
-        id: isCodeId,
-        is_number: filesDialogTitle,
-        revision_year: null,
-        title: '',
-        aspect: 'Specification' as IsCodeRow['aspect'],
-      } satisfies IsCodeRow)
+    const row = rows.find((r) => r.id === isCodeId) ?? { id: isCodeId, is_number: filesDialogTitle, revision_year: null }
     try {
       const files = await buildPopupFilesForIsCode(row)
       setFilesDialogFiles(files)
