@@ -152,6 +152,17 @@ SELECT pg_temp.eq('a notice counts from 3 days before the reply is due', public.
 SELECT pg_temp.eq('a notice without a reply date counts', public.bis_work_for_today('Other Person'), 1);
 UPDATE public.bis_stop_marking_cases SET status = 'replied' WHERE id = '00000000-0000-4000-8000-00000000b301';
 SELECT pg_temp.eq('an answered notice does not', public.bis_work_for_today('Test Person'), 2);
+-- FMCS bank guarantee: counts from 30 days before it ends; a wrong date is left out and stops nothing.
+UPDATE public.bis_projects SET annual_renewal_due = pg_temp.day(200) WHERE id = '00000000-0000-4000-8000-00000000b104';
+INSERT INTO public.bis_project_module_data (bis_project_id, module_kind, payload) VALUES
+  ('00000000-0000-4000-8000-00000000b104', 'fmcs-follow-up', jsonb_build_object('guaranteeValidUntil', pg_temp.day(31)));
+SELECT pg_temp.eq('a bank guarantee with 31 days left does not count', public.bis_work_for_today('Test Person'), 2);
+UPDATE public.bis_project_module_data SET payload = jsonb_build_object('guaranteeValidUntil', pg_temp.day(30)) WHERE module_kind = 'fmcs-follow-up';
+SELECT pg_temp.eq('a bank guarantee that ends within 30 days counts', public.bis_work_for_today('Test Person'), 3);
+UPDATE public.bis_project_module_data SET payload = '{"guaranteeValidUntil": "2026-13-99"}' WHERE module_kind = 'fmcs-follow-up';
+SELECT pg_temp.eq('a date that does not exist stops nothing', public.bis_work_for_today('Test Person') >= 2, true);
+UPDATE public.bis_project_module_data SET payload = '{"guaranteeValidUntil": ""}' WHERE module_kind = 'fmcs-follow-up';
+SELECT pg_temp.eq('no guarantee date, no count', public.bis_work_for_today('Test Person'), 2);
 
 -- 6) Access -----------------------------------------------------------------------------------------------------
 SELECT pg_temp.sign_in('00000000-0000-4000-8000-00000000b003', 'aal1');

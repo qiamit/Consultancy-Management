@@ -1,4 +1,5 @@
-import { ACTION_DAYS, DUE_DAYS, IDLE_DAYS, type DailyWorkList, type DailyWorkRow, type MissingDetail } from './dailyWorkApi'
+import { GUARANTEE_NOTICE_DAYS } from '../fmcs/fmcsFollowUp'
+import { ACTION_DAYS, DUE_DAYS, GUARANTEE_TODAY_DAYS, IDLE_DAYS, type DailyWorkList, type DailyWorkRow, type MissingDetail } from './dailyWorkApi'
 
 export type ListMeta = {
   key: DailyWorkList
@@ -16,7 +17,7 @@ export const LISTS: ListMeta[] = [
     key: 'today',
     label: 'Today',
     color: '#AF52DE',
-    hint: 'Next Actions Due, BIS Replies Due Within 3 Days and Renewals About to Run Out.',
+    hint: `Next Actions Due, BIS Replies Due Within 3 Days, Renewals About to Run Out and FMCS Bank Guarantees That End Within ${GUARANTEE_TODAY_DAYS} Days.`,
     dateLabel: 'Date',
     statusLabel: 'Work',
     empty: 'Nothing Is Due Today',
@@ -25,7 +26,7 @@ export const LISTS: ListMeta[] = [
     key: 'actions',
     label: 'Next Actions',
     color: '#34C759',
-    hint: `Planned Work That Is Late or Due Within ${ACTION_DAYS} Days. Use Plan to Set the Person, the Work and the Date.`,
+    hint: `Planned Work That Is Late or Due Within ${ACTION_DAYS} Days. Use Plan to Set the Person, the Work and the Date. FMCS Bank Guarantees Come ${GUARANTEE_NOTICE_DAYS} Days Before They End.`,
     dateLabel: 'Date',
     statusLabel: 'Status',
     empty: `No Next Action Within ${ACTION_DAYS} Days`,
@@ -93,6 +94,7 @@ export const missingText = (row: DailyWorkRow) => row.missing.map((m) => MISSING
 export function workText(row: DailyWorkRow): string {
   if (row.list === 'actions') return row.nextAction || 'Next Action'
   if (row.list === 'notices') return 'BIS Notice'
+  if (row.list === 'guarantee') return 'Renew the Bank Guarantee'
   return 'Yearly Renewal'
 }
 
@@ -108,6 +110,7 @@ export function timing(row: DailyWorkRow): { text: string; urgent: boolean } {
   if (row.list === 'idle') return n == null ? { text: 'Never Updated', urgent: true } : { text: `Idle ${days(-n)}`, urgent: n < -90 }
   if (n == null) return { text: '—', urgent: false }
   if (row.list === 'actions') return n < 0 ? { text: `${days(-n)} Late`, urgent: true } : { text: n === 0 ? 'Today' : `${days(n)} Left`, urgent: n === 0 }
+  if (row.list === 'guarantee') return n < 0 ? { text: `Ended ${days(-n)} Ago`, urgent: true } : { text: n === 0 ? 'Ends Today' : `${days(n)} Left`, urgent: n <= GUARANTEE_TODAY_DAYS }
   if (row.list === 'late') return { text: n === 0 ? 'Last Day Today' : `${days(n)} to Last Date`, urgent: n <= 15 }
   if (row.list === 'expired') return { text: `${days(-n)} Past the Renewal Date`, urgent: true }
   return { text: n === 0 ? 'Due Today' : `${days(n)} Left`, urgent: n <= 7 }

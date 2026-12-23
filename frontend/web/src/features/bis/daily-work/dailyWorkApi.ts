@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { fetchAllRows } from '@/lib/fetchAllRows'
 import { addDaysIso, diffDaysIso } from '@/lib/localDate'
 import { formatIsCodeLabel } from '@/features/masters/is-codes/formatIsCodeLabel'
+import { FMCS_FOLLOW_UP_KIND, GUARANTEE_NOTICE_DAYS, guaranteeReminderDate, parseFollowUp } from '../fmcs/fmcsFollowUp'
 import { LICENCE_KINDS, RENEWAL_DEFERRED_DAYS, formatCmL, licenceRenewalDate, projectStatusLabel } from '../projects/types'
 import { noticeTypeLabel, stopMarkingStatusLabel } from '../stop-marking/types'
 
@@ -16,6 +17,8 @@ export type DailyWorkList = 'today' | 'actions' | 'late' | 'due' | 'expired' | '
 export const DUE_DAYS = 30
 /** Next actions due within this many days (or already late) are on the list. */
 export const ACTION_DAYS = 7
+/** FMCS: a bank guarantee that ends within this many days is work for today (it is listed GUARANTEE_NOTICE_DAYS before). */
+export const GUARANTEE_TODAY_DAYS = 30
 /** An open application counts as idle after this many days without any change. */
 export const IDLE_DAYS = 30
 
@@ -27,8 +30,8 @@ export type DailyWorkRow = {
   /** The row's id in its own table. */
   id: string
   table: 'bis_projects' | 'bis_stop_marking_cases' | 'clients'
-  /** Where the row belongs; the list "Today" gathers rows of the others. */
-  list: Exclude<DailyWorkList, 'today'>
+  /** Where the row belongs; "Today" gathers rows of the others, and bank guarantees come with the next actions. */
+  list: Exclude<DailyWorkList, 'today'> | 'guarantee'
   isApplication: boolean
   client: string
   handledBy: string
@@ -224,16 +227,41 @@ export function actionRows(projects: ActionSource[], notices: NoticeSource[], to
   return sortRows(out)
 }
 
+export type GuaranteeSource = { payload: Record<string, unknown> | null; project: ActionSource | null }
+
+/** FMCS bank guarantees that end within GUARANTEE_NOTICE_DAYS or have ended: BIS needs a new one in time. */
+export function guaranteeRows(sources: GuaranteeSource[], today: string): DailyWorkRow[] {
+  const out: DailyWorkRow[] = []
+  for (const { payload, project } of sources) {
+    const { guaranteeValidUntil: until } = parseFollowUp(payload)
+    if (!project || !guaranteeReminderDate(until) || (project.status ?? '').trim().toLowerCase() === 'cancelled') continue
+    const left = diffDaysIso(today, until)
+    if (left == null || left > GUARANTEE_NOTICE_DAYS) continue
+    out.push({
+      ...common(project),
+      isApplication: (project.project_kind ?? '').trim().toLowerCase() === 'application',
+      list: 'guarantee',
+      date: until,
+      days: left,
+      lastDate: null,
+      status: 'Renew the Bank Guarantee',
+      detail: 'FMCS',
+    })
+  }
+  return sortRows(out)
+}
+
 /**
  * What has to be done today: a next action that is due, a notice whose reply is due within 3 days or has no date, a
- * yearly renewal due within 3 days or within 7 days of its last date. The database counts the same for the number in
- * the menu (bis_work_for_today).
+ * yearly renewal due within 3 days or within 7 days of its last date, a bank guarantee that ends within 30 days or has
+ * ended. The database counts the same for the number in the menu (bis_work_for_today).
  */
 export function isForToday(row: DailyWorkRow): boolean {
   if (row.list === 'actions') return row.days != null && row.days <= 0
   if (row.list === 'notices') return row.days == null || row.days <= 3
   if (row.list === 'due') return row.days != null && row.days <= 3
   if (row.list === 'late') return row.days != null && row.days <= 7
+  if (row.list === 'guarantee') return row.days != null && row.days <= GUARANTEE_TODAY_DAYS
   return false
 }
 
@@ -313,7 +341,7 @@ async function loadNotices(today: string): Promise<DailyWorkRow[]> {
 
 async function loadActions(today: string, access: DailyWorkAccess): Promise<DailyWorkRow[]> {
   const until = addDaysIso(today, ACTION_DAYS)
-  const [projects, notices] = await Promise.all([
+  const [projects, notices, guarantees] = await Promise.all([
     access.licences || access.applications
       ? fetchAllRows<ActionSource>((from, to) =>
           supabase
@@ -338,8 +366,19 @@ async function loadActions(today: string, access: DailyWorkAccess): Promise<Dail
             .returns<NoticeSource[]>(),
         )
       : [],
+    access.licences || access.applications
+      ? fetchAllRows<GuaranteeSource>((from, to) =>
+          supabase
+            .from('bis_project_module_data')
+            .select(`payload, project:bis_projects!inner(id, project_kind, status, application_stage, cm_l_digits, license_validity_date, ${WORK_COLUMNS}, ${CLIENT_JOIN}, ${IS_CODE_JOIN})`)
+            .eq('module_kind', FMCS_FOLLOW_UP_KIND)
+            .order('id', { ascending: true })
+            .range(from, to)
+            .returns<GuaranteeSource[]>(),
+        )
+      : [],
   ])
-  return actionRows(projects, notices, today)
+  return sortRows([...actionRows(projects, notices, today), ...guaranteeRows(guarantees, today)])
 }
 
 type WorkClient = { client_id: string | null; project_kind: string | null; status: string | null; case_handled_by: string | null }

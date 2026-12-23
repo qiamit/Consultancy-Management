@@ -15,6 +15,7 @@ import {
   TEST_REPORT_COMPONENTS_KIND,
   TESTING_COMPONENTS_KIND,
 } from './manakModuleKinds'
+import { isFollowUpFileKind } from '../fmcs/fmcsFollowUp'
 import { isFmcsProject, rowToBisApplicationDetailsForm, type BisProjectRow } from './types'
 
 type Rec = Record<string, unknown>
@@ -176,6 +177,7 @@ export function buildApplicationDocumentRows(
         : ''
     const seenLegal = new Set<string>()
     files.forEach((file) => {
+      if (isFollowUpFileKind(file.doc_kind)) return
       const staffKey = STAFF_FILE_KEYS[file.doc_kind]
       if (staffKey && staffLoaded && !staffRows.some((sr) => String(sr[staffKey] ?? '').trim() === file.storage_path)) return
       const lk = legalKey(file)

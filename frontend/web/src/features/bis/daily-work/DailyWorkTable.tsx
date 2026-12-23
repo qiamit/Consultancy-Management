@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
+import { FmcsFollowUpButton } from '../fmcs/FmcsFollowUpDialog'
 import { formatDisplayDate } from '../projects/types'
 import type { DailyWorkRow } from './dailyWorkApi'
 import { missingText, timing, workText, type ListMeta } from './dailyWorkLists'
@@ -85,7 +86,7 @@ export function DailyWorkTable({
               const edit = editHref(r)
               const name = `${r.client}, ${r.isCode}`
               return (
-                <TableRow key={`${r.table}/${r.id}`}>
+                <TableRow key={`${r.list}/${r.table}/${r.id}`}>
                   {canTick ? (
                     <TableCell className="lc-check text-center align-middle">
                       <input type="checkbox" className="size-4 accent-amber-700" aria-label={`Select ${name}`} checked={ticked.has(r.id)} onChange={() => toggle(r.id)} />
@@ -114,7 +115,7 @@ export function DailyWorkTable({
                   <TableCell data-label={list.statusLabel} className="text-center align-middle text-sm">
                     {list.key === 'today' ? workText(r) : r.status}
                     {list.key === 'today' || r.detail ? (
-                      <span className="block text-xs text-muted-foreground">{list.key === 'today' ? r.status : r.detail}</span>
+                      <span className="block text-xs text-muted-foreground">{list.key === 'today' ? (r.list === 'guarantee' ? r.detail : r.status) : r.detail}</span>
                     ) : null}
                   </TableCell>
                   <TableCell data-label="Plan" className="text-center align-middle text-sm">
@@ -141,6 +142,9 @@ export function DailyWorkTable({
                         <Button type="button" size="sm" variant="ghost" className={cn(ACTION, 'w-10 px-0')} onClick={() => navigate(`/bis/license-renewals?projectId=${encodeURIComponent(r.id)}`)} aria-label={`Renewal Sheet of ${name}`} title="Renewal Sheet">
                           <RefreshCw className="h-4 w-4" aria-hidden="true" />
                         </Button>
+                      ) : null}
+                      {r.list === 'guarantee' ? (
+                        <FmcsFollowUpButton row={{ id: r.id, client: r.client, isCode: r.isCode }} canEdit={canEdit(r)} className={cn(ACTION, 'w-10 px-0')} />
                       ) : null}
                       {edit ? (
                         <Button type="button" size="sm" variant="ghost" className={cn(ACTION, 'w-10 px-0')} onClick={() => navigate(edit)} aria-label={`Edit ${name}`} title="Open the Record">

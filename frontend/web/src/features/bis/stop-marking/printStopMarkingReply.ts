@@ -1,5 +1,6 @@
 import { fetchBisProjectById } from '../projects/bisProjectsApi'
 import { loadBisProjectPrintPageSettings } from '../projects/bisPrintPageSettingsApi'
+import { buildWordDocx, combineWordHtml } from '../projects/bisWordExport'
 import { applyBisDocumentPrintPageSettings, DEFAULT_BIS_DOCUMENT_PRINT_PAGE_SETTINGS } from '../print/bisDocumentPrintPageSettings'
 import { paginateHtmlForDownload } from '../print/bisPreviewPagination'
 import { formatDisplayDate } from '../projects/types'
@@ -60,12 +61,15 @@ export function defaultReplyRef(row: Pick<StopMarkingRow, 'cm_l_digits' | 'reply
   return `${row.cm_l_digits ? `CM/L-${row.cm_l_digits}` : 'BIS'}/NC/${d.slice(8, 10)}${d.slice(5, 7)}${d.slice(0, 4)}`
 }
 
+/** A little space between two blocks. It is a line of its own, because Word leaves the margins of the blocks out. */
+const GAP = '<div class="rl-gap">&nbsp;</div>'
+
 /** One block per line, so the letter breaks across pages like the other documents (a block never splits). */
 const para = (text: string) =>
   text
     .trim()
     .split('\n')
-    .map((l) => (l.trim() ? `<div class="rl-line">${esc(l)}</div>` : '<div class="rl-gap"></div>'))
+    .map((l) => (l.trim() ? `<div class="rl-line">${esc(l)}</div>` : GAP))
     .join('')
 
 /**
@@ -101,36 +105,37 @@ export async function buildStopMarkingReplyHtml(row: StopMarkingRow): Promise<st
     : ''
   const headed = REPLY_BODY_SECTIONS.filter(({ key }) => !['subject', 'general'].includes(key) && (sections[key].trim() || (key === 'newSamples' && sampleTable)))
   const bodyHtml = headed
-    .map(({ key, title }, i) => `<div class="rl-h rl-sec">${i + 1}. ${esc(title)}</div>${sections[key].trim() ? para(sections[key]) : ''}${key === 'newSamples' ? sampleTable : ''}`)
+    .map(({ key, title }, i) => `${GAP}<div class="rl-h">${i + 1}. ${esc(title)}</div>${sections[key].trim() ? para(sections[key]) : ''}${key === 'newSamples' ? sampleTable : ''}`)
     .join('')
   const styles = `
-    .rl-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 10px; }
-    .rl-ref { font-size: 12.5px; }
+    .rl-top { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
+    .rl-top > tbody > tr > td { width: 50%; padding: 0; vertical-align: top; }
+    .rl-ref { margin-left: auto; font-size: 12.5px; }
     .rl-ref td { padding: 1px 8px 1px 0; vertical-align: top; }
-    .rl-subject { font-weight: 700; margin: 10px 0; }
+    .rl-subject { font-weight: 700; margin: 6px 0; }
     .rl-p { text-align: justify; margin: 3px 0 0; }
     .rl-line { text-align: justify; margin: 1px 0; }
-    .rl-gap { height: 6px; }
-    .rl-sec { margin-top: 9px; }
+    .rl-gap { font-size: 7px; line-height: 8px; }
     .rl-h { font-weight: 700; }
     .rl-table { width: 100%; border-collapse: collapse; margin-top: 5px; font-size: 12px; }
     .rl-table th, .rl-table td { border: 1px solid #000; padding: 3px 5px; text-align: left; }
-    .rl-close { margin-top: 12px; }
     .rl-seal { margin-top: 6px; min-height: 22mm; display: flex; justify-content: space-between; align-items: flex-end; }
     .rl-seal span { font-size: 11px; color: #555; }
   `
   const body = `<div class="pd-sheet">
     ${letterheadHtml(ctx)}
-    <div class="rl-top">
-      <div>${toBlockHtml(ctx.bisBranchName, ctx.bisBranchState)}</div>
-      <div class="rl-ref"><table><tbody>${refRows.filter(([, v]) => v).map(([k, v]) => `<tr><td>${esc(k)}</td><td>: ${esc(v)}</td></tr>`).join('')}<tr><td>Date</td><td>: ${esc(date)}</td></tr></tbody></table></div>
-    </div>
+    <table class="rl-top"><tbody><tr>
+      <td><div>${toBlockHtml(ctx.bisBranchName, ctx.bisBranchState)}</div></td>
+      <td><table class="rl-ref"><tbody>${refRows.filter(([, v]) => v).map(([k, v]) => `<tr><td>${esc(k)}</td><td>: ${esc(v)}</td></tr>`).join('')}<tr><td>Date</td><td>: ${esc(date)}</td></tr></tbody></table></td>
+    </tr></tbody></table>
+    ${GAP}
     ${otherRefs ? `<div class="rl-h">Other references:</div>${para(otherRefs)}` : ''}
     ${sections.subject.trim() ? `<div class="rl-subject">Subject: ${esc(sections.subject.replace(/^subject\s*:\s*/i, '').trim())}</div>` : ''}
     <div class="rl-p">Sir / Madam,</div>
     ${sections.general.trim() ? para(sections.general) : ''}
     ${draftOnly ? para(row.reply_draft ?? '') : bodyHtml}
-    <div class="rl-close">Yours faithfully,</div>
+    ${GAP}${GAP}
+    <div>Yours faithfully,</div>
     <div class="rl-seal"><span>(Seal)</span></div>
     ${signatoryHtml({ firmName: ctx.applicantName, name: sections.signatoryName.trim() || sig.signatoryName, designation: sections.signatoryDesignation.trim() || sig.signatoryDesignation, signatureImageUrl: sig.signatureImageUrl })}
   </div>`
@@ -138,30 +143,31 @@ export async function buildStopMarkingReplyHtml(row: StopMarkingRow): Promise<st
 }
 
 /** The letter with the licence's Page & Print settings applied and paginated (every page gets its border and letterhead). */
-export async function buildStopMarkingReplyPrintHtml(row: StopMarkingRow): Promise<string> {
+async function printReadyReply(row: StopMarkingRow) {
   const project = row.bis_project_id ? await fetchBisProjectById(row.bis_project_id).catch(() => null) : null
   const settings = project ? await loadBisProjectPrintPageSettings(project.id).catch(() => DEFAULT_BIS_DOCUMENT_PRINT_PAGE_SETTINGS) : DEFAULT_BIS_DOCUMENT_PRINT_PAGE_SETTINGS
-  return paginateHtmlForDownload(applyBisDocumentPrintPageSettings(await buildStopMarkingReplyHtml(row), settings))
+  return { html: await paginateHtmlForDownload(applyBisDocumentPrintPageSettings(await buildStopMarkingReplyHtml(row), settings)), settings }
 }
 
 export async function printStopMarkingReply(row: StopMarkingRow): Promise<string | null> {
   const target = openPendingPrintWindow('Preparing reply…')
   if (!target) return 'Popup blocked. Allow popups to print.'
   try {
-    return openPrintHtml(await buildStopMarkingReplyPrintHtml(row), { target })
+    return openPrintHtml((await printReadyReply(row)).html, { target })
   } catch (err) {
     try { target.close() } catch { /* ignore */ }
     return err instanceof Error ? err.message : 'Unable to prepare the reply.'
   }
 }
 
-/** Word opens an HTML .doc, so the same letter becomes an editable Word file. */
+/** The same letter as an editable Word file (a real .docx, like the application's documents). */
 export async function downloadStopMarkingReplyWord(row: StopMarkingRow): Promise<void> {
-  const html = await buildStopMarkingReplyPrintHtml(row)
-  const url = URL.createObjectURL(new Blob(['﻿', html], { type: 'application/msword' }))
+  const { html, settings } = await printReadyReply(row)
+  const title = 'Reply Letter to BIS'
+  const url = URL.createObjectURL(await buildWordDocx(await combineWordHtml(title, [html], settings), title, settings))
   const a = document.createElement('a')
   a.href = url
-  a.download = `Reply_to_BIS_${(row.cm_l_digits ?? 'licence').replace(/\W+/g, '')}.doc`
+  a.download = `Reply_to_BIS_${(row.cm_l_digits ?? 'licence').replace(/\W+/g, '')}.docx`
   document.body.appendChild(a)
   a.click()
   a.remove()
@@ -170,7 +176,7 @@ export async function downloadStopMarkingReplyWord(row: StopMarkingRow): Promise
 
 /** Emails the reply letter to the client's master email. */
 export async function emailStopMarkingReplyToClient(row: StopMarkingRow): Promise<string> {
-  const html = await buildStopMarkingReplyPrintHtml(row)
+  const { html } = await printReadyReply(row)
   const title = `Reply to BIS — ${noticeTypeLabel(row.case_type)}`
   return emailHtmlDocumentToClient({
     clientId: row.client_id,

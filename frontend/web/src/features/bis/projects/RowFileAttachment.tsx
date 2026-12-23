@@ -13,7 +13,7 @@ import {
   type BisProjectViewFile,
 } from './bisProjectFilesApi'
 
-const btn = 'inline-flex h-8 w-8 items-center justify-center rounded-none border p-0 text-white shadow-sm transition-colors disabled:opacity-60'
+const btn = 'inline-flex h-8 w-8 items-center justify-center rounded-none border p-0 !text-white shadow-sm transition-colors disabled:opacity-60'
 
 /** One icon button: red "Upload" until a PDF is attached, then green — click to view, double-click to delete. */
 export function FileAttachButton({
@@ -137,7 +137,7 @@ const SHARED_FILE_EVENT = 'bis-shared-project-file-changed'
  * One project-level PDF shared by several screens (e.g. the SIT consent letter on Step 1 and on Step 5):
  * the same red / green button, reading and writing the same bis_project_files kind. A new upload replaces the old one.
  */
-export function SharedProjectFileButton({ projectId, docKind, label }: { projectId: string; docKind: string; label: string }) {
+export function SharedProjectFileButton({ projectId, docKind, label, disabled }: { projectId: string; docKind: string; label: string; disabled?: boolean }) {
   const [file, setFile] = useState<BisProjectViewFile | null>(null)
   const [tick, setTick] = useState(0)
 
@@ -170,6 +170,7 @@ export function SharedProjectFileButton({ projectId, docKind, label }: { project
       docKind={docKind}
       label={label}
       file={file}
+      disabled={disabled}
       onChange={async (next) => {
         if (next) {
           // Keep only the newest letter.
