@@ -23,6 +23,7 @@ const DIRECTOR_ONLY_PROFILE_PATHS = new Set([
   '/settings/module-access',
   '/settings/ai',
   '/settings/email-log',
+  '/settings/change-history',
   '/settings/standards-library',
 ])
 

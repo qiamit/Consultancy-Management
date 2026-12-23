@@ -72,6 +72,7 @@ CREATE FUNCTION vault.update_secret(i uuid, a text DEFAULT NULL, b text DEFAULT 
 RETURNS void LANGUAGE sql AS $$ UPDATE vault.secrets SET secret = COALESCE(a, secret) WHERE id = i $$;
 
 GRANT USAGE ON SCHEMA public, auth, storage, extensions TO anon, authenticated, service_role;
+GRANT ALL ON storage.buckets, storage.objects TO authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;

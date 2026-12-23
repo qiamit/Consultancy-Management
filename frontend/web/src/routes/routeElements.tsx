@@ -5,6 +5,7 @@ import UserManagementPage from '@/features/settings/UserManagementPage'
 import ModuleAccessPage from '@/features/settings/ModuleAccessPage'
 import AiSettingsPage from '@/features/settings/AiSettingsPage'
 import EmailLogPage from '@/features/settings/email-log/EmailLogPage'
+import ChangeHistoryPage from '@/features/settings/change-history/ChangeHistoryPage'
 import StandardsLibraryPage from '@/features/settings/standards-library/StandardsLibraryPage'
 import ApiKeysPage from '@/features/settings/api-keys/ApiKeysPage'
 import HelpPage from '@/features/help/HelpPage'
@@ -219,6 +220,14 @@ export function EmailLogRoute() {
   return (
     <RequireLaboratoryDirector>
       <EmailLogPage />
+    </RequireLaboratoryDirector>
+  )
+}
+
+export function ChangeHistoryRoute() {
+  return (
+    <RequireLaboratoryDirector>
+      <ChangeHistoryPage />
     </RequireLaboratoryDirector>
   )
 }
