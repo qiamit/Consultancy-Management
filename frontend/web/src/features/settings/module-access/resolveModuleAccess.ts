@@ -6,6 +6,7 @@ import {
   type UserAccessContext,
 } from '@/lib/moduleAccess'
 import {
+  INHERITED_ACCESS,
   MODULE_CATALOG,
   normalizeAccessKey,
   resolveLevelFromSubjectRules,
@@ -136,6 +137,13 @@ export function resolveModuleAccessLevel(
   if (isPublicSupportPath(pathname)) return 'view'
 
   const path = pathname.replace(/\/+$/, '') || '/'
+  // Daily Work and the like: open with any of the modules they gather from.
+  const inherited = INHERITED_ACCESS.get(path)
+  if (inherited) {
+    return inherited
+      .map((from) => resolveSinglePathAccessLevel(from, ctx, rules))
+      .reduce(maxAccessLevel, 'none')
+  }
   // Unified CAPA hub: allow if either NCW Corrective Action or Audit Non Conformities is granted.
   if (path === CAPA_HUB_PATH || path.startsWith(`${CAPA_HUB_PATH}/`)) {
     return maxAccessLevel(
@@ -188,6 +196,8 @@ export function canAccessNavItemWithRules(
   if (!to) return false
   if (isLaboratoryDirector(ctx.role)) return true
   if (isPublicSupportPath(to)) return true
+
+  if (INHERITED_ACCESS.has(to)) return canAccessPathWithRules(to, ctx, rules)
 
   const configured = resolveConfiguredAccessLevel(to, ctx, rules)
   if (configured !== null) return configured !== 'none'

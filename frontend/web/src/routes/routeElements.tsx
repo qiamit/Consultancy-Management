@@ -37,6 +37,7 @@ import BisLicenseLifecyclePage from '@/features/bis/renewals/BisLicenseLifecycle
 import type { ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
 import BisSurveillanceMasterPage from '@/features/bis/surveillance/BisSurveillanceMasterPage'
+import DailyWorkPage from '@/features/bis/daily-work/DailyWorkPage'
 import StopMarkingMasterPage from '@/features/bis/stop-marking/StopMarkingMasterPage'
 import BisKnowledgeSearchPage from '@/features/bis/knowledge-search/BisKnowledgeSearchPage'
 import EmailToolsPage from '@/features/tools/email/EmailToolsPage'
@@ -138,6 +139,10 @@ export {
   JournalPage as JournalRoute,
   StatementsPage as StatementsRoute,
   ReportsPage as ReportsRoute,
+}
+
+export function BisDailyWorkRoute() {
+  return <DailyWorkPage />
 }
 
 export function BisNewApplicationsRoute() {
