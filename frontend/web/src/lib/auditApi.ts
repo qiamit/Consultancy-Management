@@ -1,3 +1,5 @@
+import { formatDateByPreference } from '@/lib/appDateFormat'
+import { AUDIT_TABLES } from '@/lib/auditTables'
 import { supabase } from '@/lib/supabaseClient'
 
 export type AuditHistoryEntry = {
@@ -114,6 +116,32 @@ async function fetchNames(table: string, nameColumn: string, ids: string[]): Pro
   return names
 }
 
+/** Names for "who" and for the records that changed columns point to. */
+async function fetchReferences(rows: Record<string, unknown>[]): Promise<Record<string, string>> {
+  const wanted = new Map<string, { table: string; nameColumn: string; ids: Set<string> }>()
+  const want = (table: string, nameColumn: string, id: unknown) => {
+    if (typeof id !== 'string' || !UUID_RE.test(id)) return
+    const key = `${table}:${nameColumn}`
+    const entry = wanted.get(key) ?? { table, nameColumn, ids: new Set<string>() }
+    entry.ids.add(id)
+    wanted.set(key, entry)
+  }
+  for (const row of rows) {
+    want('user_profiles', 'full_name', row.changed_by)
+    for (const side of [asRecord(row.old_data), asRecord(row.new_data)]) {
+      if (!side) continue
+      for (const [column, target] of Object.entries(REFERENCE_COLUMNS)) want(target.table, target.nameColumn, side[column])
+    }
+  }
+  const references: Record<string, string> = {}
+  await Promise.all(
+    [...wanted.values()].map(async (entry) => {
+      Object.assign(references, await fetchNames(entry.table, entry.nameColumn, [...entry.ids]))
+    }),
+  )
+  return references
+}
+
 /** True when the signed-in user may not read change history (admins with a verified session only). */
 export function isAuditForbiddenError(err: unknown): boolean {
   const anyErr = err as { code?: string; message?: string }
@@ -180,28 +208,7 @@ export async function fetchAuditTimelinePage(
   const rawRows = (Array.isArray(data) ? data : []) as unknown as Record<string, unknown>[]
   const pageRows = rawRows.slice(0, limit)
 
-  // Names for "who" and for the records that changed columns point to.
-  const wanted = new Map<string, { table: string; nameColumn: string; ids: Set<string> }>()
-  const want = (table: string, nameColumn: string, id: unknown) => {
-    if (typeof id !== 'string' || !UUID_RE.test(id)) return
-    const key = `${table}:${nameColumn}`
-    const entry = wanted.get(key) ?? { table, nameColumn, ids: new Set<string>() }
-    entry.ids.add(id)
-    wanted.set(key, entry)
-  }
-  for (const row of pageRows) {
-    want('user_profiles', 'full_name', row.changed_by)
-    for (const side of [asRecord(row.old_data), asRecord(row.new_data)]) {
-      if (!side) continue
-      for (const [column, target] of Object.entries(REFERENCE_COLUMNS)) want(target.table, target.nameColumn, side[column])
-    }
-  }
-  const references: Record<string, string> = {}
-  await Promise.all(
-    [...wanted.values()].map(async (entry) => {
-      Object.assign(references, await fetchNames(entry.table, entry.nameColumn, [...entry.ids]))
-    }),
-  )
+  const references = await fetchReferences(pageRows)
 
   const entries = pageRows.map((row): AuditTimelineEntry => {
     const tableName = String(row.table_name ?? '')
@@ -239,4 +246,134 @@ export async function fetchAuditTimelinePage(
     nextBeforeId: rawRows.length > limit && last ? last.id : null,
     references,
   }
+}
+
+export type RecentChangesFilter = {
+  /** Only these tables; empty means every table. */
+  tables: string[]
+  /** A user's id, 'system' for changes no user made, or empty for everyone. */
+  userId: string
+  /** Local days (YYYY-MM-DD), both included. */
+  from: string
+  to: string
+}
+
+const dayStart = (iso: string, addDays = 0) => {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y!, m! - 1, d! + addDays).toISOString()
+}
+
+/** One page of everything that changed in the app, newest first (admins only, by RLS). */
+export async function fetchRecentChanges(
+  filter: RecentChangesFilter,
+  options: { limit?: number; beforeId?: number | null } = {},
+): Promise<AuditTimelinePage> {
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 200)
+  const beforeId = options.beforeId ?? null
+  if (beforeId == null) {
+    // Without access the list would be empty; this call says so instead.
+    const probe = await supabase.rpc('get_audit_history', { p_table: 'clients', p_row_id: '-', p_limit: 1 })
+    if (probe.error) throw probe.error
+  }
+  let query = supabase
+    .from('audit_log')
+    .select('id, table_name, row_id, action, changed_at, changed_by, changed_via, old_data, new_data')
+    .order('id', { ascending: false })
+    .limit(limit + 1)
+  if (filter.tables.length) query = query.in('table_name', filter.tables)
+  if (filter.userId === 'system') query = query.is('changed_by', null)
+  else if (filter.userId) query = query.eq('changed_by', filter.userId)
+  if (filter.from) query = query.gte('changed_at', dayStart(filter.from))
+  if (filter.to) query = query.lt('changed_at', dayStart(filter.to, 1))
+  if (beforeId != null) query = query.lt('id', beforeId)
+  const { data, error } = await query
+  if (error) throw error
+
+  const rawRows = (data ?? []) as unknown as Record<string, unknown>[]
+  const rows = rawRows.slice(0, limit)
+  const [references, contexts] = await Promise.all([fetchReferences(rows), fetchContexts(rows)])
+  const entries = rows.map((row): AuditTimelineEntry => {
+    const changedBy = row.changed_by == null ? null : String(row.changed_by)
+    return {
+      id: Number(row.id ?? 0),
+      table_name: String(row.table_name ?? ''),
+      row_id: row.row_id == null ? null : String(row.row_id),
+      action: String(row.action ?? ''),
+      changed_at: String(row.changed_at ?? ''),
+      changed_by: changedBy,
+      changed_by_name: changedBy ? (references[changedBy] ?? 'Unknown User') : 'System',
+      changed_via: row.changed_via == null ? null : String(row.changed_via),
+      old_data: asRecord(row.old_data),
+      new_data: asRecord(row.new_data),
+      context: contexts[Number(row.id)] ?? null,
+    }
+  })
+  return { entries, nextBeforeId: rawRows.length > limit ? entries[entries.length - 1]!.id : null, references }
+}
+
+/**
+ * "Tax Invoice — SL-330, Client Name" for each audit row. An update stores only the changed columns, so the row's own
+ * name and the record it belongs to are read from the live table; a deleted row carries both itself.
+ */
+async function fetchContexts(rows: Record<string, unknown>[]): Promise<Record<number, string>> {
+  type Item = { id: number; table: string; rowId: string; name: string; parentId: string }
+  const items = rows.map((row): Item => {
+    const table = String(row.table_name ?? '')
+    const config = AUDIT_TABLES[table]
+    const newData = asRecord(row.new_data)
+    const oldData = asRecord(row.old_data)
+    const stored = (column?: string) => (column ? String(newData?.[column] ?? oldData?.[column] ?? '').trim() : '')
+    return { id: Number(row.id), table, rowId: String(row.row_id ?? ''), name: stored(config?.name), parentId: stored(config?.parent) }
+  })
+
+  const toRead = new Map<string, Set<string>>()
+  for (const item of items) {
+    const config = AUDIT_TABLES[item.table]
+    if (!UUID_RE.test(item.rowId) || !((config?.name && !item.name) || (config?.parent && !item.parentId))) continue
+    toRead.set(item.table, (toRead.get(item.table) ?? new Set()).add(item.rowId))
+  }
+  await Promise.all(
+    [...toRead].map(async ([table, ids]) => {
+      const { name, parent } = AUDIT_TABLES[table]!
+      const { data, error } = await supabase.from(table).select(['id', name, parent].filter(Boolean).join(', ')).in('id', [...ids])
+      // Without the live row (deleted, or a table without an id) the entry only lacks its name.
+      if (error) return
+      const live = new Map(((data ?? []) as unknown as Record<string, unknown>[]).map((r) => [String(r.id), r]))
+      for (const item of items) {
+        const row = item.table === table ? live.get(item.rowId) : undefined
+        if (!row) continue
+        item.name ||= name ? String(row[name] ?? '').trim() : ''
+        item.parentId ||= parent ? String(row[parent] ?? '') : ''
+      }
+    }),
+  )
+
+  const parentTableOf = (table: string) => AUDIT_TABLES[table]?.parentTable ?? 'clients'
+  const parents = new Map<string, Set<string>>()
+  for (const item of items) {
+    if (UUID_RE.test(item.parentId)) parents.set(parentTableOf(item.table), (parents.get(parentTableOf(item.table)) ?? new Set()).add(item.parentId))
+  }
+  const parentNames: Record<string, string> = {}
+  await Promise.all(
+    [...parents].map(async ([table, ids]) => Object.assign(parentNames, await fetchNames(table, AUDIT_TABLES[table]!.name!, [...ids]))),
+  )
+
+  const out: Record<number, string> = {}
+  for (const item of items) {
+    const label = AUDIT_TABLES[item.table]?.label ?? humanizeName(item.table)
+    // Dates are shown the usual way, slugs ("factory-layout") as words, names as saved.
+    const name = /^\d{4}-\d{2}-\d{2}$/.test(item.name) ? (formatDateByPreference(item.name) ?? item.name)
+      : /^[a-z0-9]+([_-][a-z0-9]+)+$/.test(item.name) ? humanizeName(item.name)
+      : item.name
+    const about = [name, parentNames[item.parentId]].filter(Boolean).join(', ')
+    out[item.id] = about ? `${label} — ${about}` : label
+  }
+  return out
+}
+
+/** People to filter by: every login, by name. */
+export async function fetchAuditUsers(): Promise<Array<{ id: string; name: string }>> {
+  const { data, error } = await supabase.from('user_profiles').select('id, full_name, email').order('full_name', { ascending: true })
+  if (error) throw error
+  return (data ?? []).map((u) => ({ id: String(u.id), name: String(u.full_name ?? '').trim() || String(u.email ?? '') }))
 }

@@ -23,6 +23,7 @@ import PortalRecordsPage from '@/features/portal/PortalRecordsPage'
 import {
   AiSettingsRoute,
   EmailLogRoute,
+  ChangeHistoryRoute,
   StandardsLibraryRoute,
   ApiKeysRoute,
   AuthenticatedShell,
@@ -160,6 +161,7 @@ export default function App() {
           <Route path="/settings/module-access" element={<ModuleAccessRoute />} />
           <Route path="/settings/ai" element={<AiSettingsRoute />} />
           <Route path="/settings/email-log" element={<EmailLogRoute />} />
+          <Route path="/settings/change-history" element={<ChangeHistoryRoute />} />
           <Route path="/settings/standards-library" element={<StandardsLibraryRoute />} />
           <Route path="/settings/api-keys" element={<ApiKeysRoute />} />
           <Route path="/help" element={<HelpRoute />} />

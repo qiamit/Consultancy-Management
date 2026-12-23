@@ -162,7 +162,33 @@ SELECT pg_temp.refused('no list without BIS rights',
 SELECT pg_temp.eq('no number without BIS rights', public.bis_work_for_today('Test Person'), 0);
 SELECT pg_temp.eq('no history without BIS rights', (SELECT count(*)::int FROM public.bis_licence_yearly_renewals), 0);
 
+-- 7) Files of the old sample-failure module ---------------------------------------------------------------------
+SELECT pg_temp.refused('no upload without BIS rights',
+  $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('bis-sample-failure-files', 'test/a.pdf')$q$, 'row-level security');
+SELECT pg_temp.sign_in('00000000-0000-4000-8000-00000000b002', 'aal1');
+INSERT INTO storage.objects (bucket_id, name) VALUES ('bis-sample-failure-files', 'test/b.pdf');
+SELECT pg_temp.eq('BIS staff see the file', (SELECT count(*)::int FROM storage.objects WHERE bucket_id = 'bis-sample-failure-files'), 1);
+SELECT pg_temp.sign_in('00000000-0000-4000-8000-00000000b003', 'aal1');
+SELECT pg_temp.eq('other staff do not', (SELECT count(*)::int FROM storage.objects WHERE bucket_id = 'bis-sample-failure-files'), 0);
+
+-- 8) Change history ---------------------------------------------------------------------------------------------
 RESET ROLE;
+INSERT INTO public.laboratories (id, name) VALUES ('00000000-0000-4000-8000-00000000be01', 'Test Laboratory');
+UPDATE public.laboratories SET name = 'Test Laboratory 2' WHERE id = '00000000-0000-4000-8000-00000000be01';
+SELECT pg_temp.eq('a laboratory: old and new name',
+  (SELECT old_data->>'name' || ' > ' || (new_data->>'name') FROM public.audit_log
+    WHERE table_name = 'laboratories' AND row_id = '00000000-0000-4000-8000-00000000be01' AND action = 'U'), 'Test Laboratory > Test Laboratory 2');
+INSERT INTO public.portal_customers (user_id, client_id) VALUES ('00000000-0000-4000-8000-00000000b003', '00000000-0000-4000-8000-00000000bc01');
+SELECT pg_temp.eq('a portal login is found by its user',
+  (SELECT count(*)::int FROM public.audit_log WHERE table_name = 'portal_customers' AND row_id = '00000000-0000-4000-8000-00000000b003'), 1);
+INSERT INTO public.bis_renewal_reminder_settings (id) VALUES (1) ON CONFLICT DO NOTHING;
+SELECT set_config('t.n', (SELECT count(*) FROM public.audit_log WHERE table_name = 'bis_renewal_reminder_settings')::text, true);
+UPDATE public.bis_renewal_reminder_settings SET last_run_on = current_date - 1;
+SELECT pg_temp.eq('the daily reminder run is no history',
+  (SELECT count(*)::text FROM public.audit_log WHERE table_name = 'bis_renewal_reminder_settings'), current_setting('t.n'));
+UPDATE public.bis_renewal_reminder_settings SET enabled = NOT enabled;
+SELECT pg_temp.eq('switching reminders is',
+  (SELECT count(*)::text FROM public.audit_log WHERE table_name = 'bis_renewal_reminder_settings'), (current_setting('t.n')::int + 1)::text);
 SELECT pg_temp.eq('renewals have a change history',
   (SELECT count(*) > 0 FROM public.audit_log WHERE table_name = 'bis_licence_yearly_renewals'), true);
 

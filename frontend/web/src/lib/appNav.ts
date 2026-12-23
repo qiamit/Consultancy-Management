@@ -23,6 +23,7 @@ import {
   Plug,
   Settings,
   HelpCircle,
+  History,
   Library,
   KeyRound,
   ListChecks,
@@ -350,6 +351,12 @@ export const PROFILE_MENU_SECTIONS: NavSection[] = [
         to: '/settings/email-log',
         icon: Mail,
         clause: 'email-log',
+      },
+      {
+        label: 'Change History',
+        to: '/settings/change-history',
+        icon: History,
+        clause: 'change-history',
       },
       {
         label: 'Standards Library',
