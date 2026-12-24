@@ -10,7 +10,7 @@ export type TopManagementModulePayload = {
   authorizedSignatoryMode?: 'table'
   signatoryName: string
   signatoryDesignation: string
-  /** When true, Authorized Signatory section is enabled (prints Authorization Letter too). */
+  /** When true, Authorized Signatory section is enabled (the person the Authorization Letter authorizes). */
   includeAuthorizedSignatory: boolean
   authorizedSignatoryName: string
   authorizedSignatoryDesignation: string

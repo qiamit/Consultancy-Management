@@ -25,7 +25,7 @@ export type TopManagementRow = {
   signatureStoragePath: string
   /** When true, this person's signature is applied on all BIS documents. */
   applySignatureToDocuments: boolean
-  /** Chosen as Authorized Signatory in the Top Management table (adds the Authorization Letter). */
+  /** Chosen as Authorized Signatory in the Top Management table (the person the Authorization Letter authorizes). */
   isAuthorizedSignatory?: boolean
 }
 
