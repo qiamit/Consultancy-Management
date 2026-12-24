@@ -273,7 +273,7 @@ export const ALL_BIS_PRINT_KINDS: BisPrintDocumentKind[] = [
   'process-flow-chart',
   'manufacturing-scope',
   'osl-sample-requirements',
-  // Authorization Letter → Top Management; Appointment Letter → Technical Staff annex.
+  // Authorization Letter: a document of its own (Step 7 of the application). Appointment Letter: Technical Staff annex.
   // Process Description is edited inside Process Flow Chart (not a separate list row).
   // Factory Test Report is generated per sample inside Sample Requirements (not a list row).
   ...EXTRA_PRINT_KINDS.filter(
@@ -816,12 +816,6 @@ export async function buildBisDocumentHtml(
     }
   }
 
-  // Top Management + Authorized Signatory ON → also generate Authorization Letter (2nd page).
-  if (kind === 'top-management' && tm && shouldIncludeAuthorizationLetter(tm)) {
-    const authHtml = buildAuthorizationLetterHtml(authorizationLetterDataFromPrintData(data))
-    html = appendPrintHtmlDocument(html, authHtml)
-  }
-
   // Technical Staff preview includes generated letters, but uploaded files remain download-only.
   if (kind === 'technical-staff') {
     html = appendGeneratedTechnicalStaffLetters(html, data)
@@ -846,57 +840,33 @@ export async function buildBisDocumentHtml(
     }
   }
 
-  // Authorization Letter: two signatures — Authorized Person + Authorized By.
-  if (tm && (kind === 'top-management' || kind === 'authorization-letter')) {
-    // Top Management keeps its own embedded letter defaults. The standalone letter has its own selections.
-    const sources = authorizationLetterSources(kind === 'authorization-letter' ? data.modulePayload : null, tm)
-    const standalone = kind === 'authorization-letter'
-    const personPath = sources.person?.signature?.storagePath || (standalone ? '' : String(tm.authorizedSignatureStoragePath ?? '').trim())
-    const personFile =
-      sources.person?.signature?.fileName || String(tm.authorizedSignatureFileName ?? '').trim() || 'authorized-signature'
-    const personUrl = !standalone || sources.settings.includePersonSignature ? await resolveSignatureUrl(personPath, personFile) : undefined
-
-    const authorizedByName = String(tm.authorizedBy ?? '').trim()
-    const byRow = Array.isArray(tm.rows)
-      ? (tm.rows.find(
-          (item) =>
-            item &&
-            typeof item === 'object' &&
-            String((item as Record<string, unknown>).personName ?? '').trim() ===
-              authorizedByName,
-        ) as Record<string, unknown> | undefined)
-      : undefined
-    const byPath = sources.authorizer?.signature?.storagePath || (standalone ? '' : String(byRow?.signatureStoragePath ?? '').trim())
-    const byFile = sources.authorizer?.signature?.fileName || String(byRow?.signatureFileName ?? '').trim() || 'signature'
-    const byUrl = !standalone || sources.settings.includeBySignature ?
-      (await resolveSignatureUrl(byPath, byFile)) ||
-      // Fallback: if Authorized By is the same person currently applied to documents.
-      (!standalone && data.documentSignatory?.name.trim() === authorizedByName
-        ? data.documentSignatory.signatureImageUrl
-        : undefined) : undefined
-
-    if (standalone && ((personPath && sources.settings.includePersonSignature && !personUrl) || (byPath && sources.settings.includeBySignature && !byUrl))) {
+  // Authorization Letter: two signatures (Authorized Person and Authorized By) and the firm seal, as chosen on Step 7.
+  if (tm && kind === 'authorization-letter') {
+    const { settings, person, authorizer } = authorizationLetterSources(data.modulePayload, tm)
+    const personSignature = settings.includePersonSignature ? person?.signature : null
+    const bySignature = settings.includeBySignature ? authorizer?.signature : null
+    const personUrl = personSignature ? await resolveSignatureUrl(personSignature.storagePath, personSignature.fileName) : undefined
+    const byUrl = bySignature ? await resolveSignatureUrl(bySignature.storagePath, bySignature.fileName) : undefined
+    if ((personSignature && !personUrl) || (bySignature && !byUrl)) {
       throw new Error('A selected signature could not be loaded. Re-upload it or turn off Include Signature for that person.')
     }
-    if (standalone && sources.settings.includeFirmSeal && sources.settings.sealFile) {
-      const seal = sources.settings.sealFile
-      const sealUrl = await resolveSignatureUrl(seal.storagePath, seal.fileName)
+    if (settings.includeFirmSeal && settings.sealFile) {
+      const sealUrl = await resolveSignatureUrl(settings.sealFile.storagePath, settings.sealFile.fileName)
       if (!sealUrl) throw new Error('The firm seal could not be loaded. Re-upload it or turn off Include Firm Seal.')
       html = html.replace('<div class="al-firm-seal"></div>', `<div class="al-firm-seal">${toSafeImg(sealUrl, 'Firm seal').replace('pd-sign-img', 'al-seal-img')}</div>`)
     }
-
+    const signatureImg = (url: string, alt: string) =>
+      toSafeImg(url, alt).replace('class="pd-sign-img"', 'class="pd-sign-img al-selected-signature"')
     if (personUrl) {
-      const imgTag = toSafeImg(personUrl, 'Authorized person signature').replace('class="pd-sign-img"', standalone ? 'class="pd-sign-img al-selected-signature"' : 'class="pd-sign-img"')
       html = html.replace(
         /<div class="al-sign-space al-sign-space-person"><\/div>/g,
-        `<div class="al-sign-space al-sign-space-person">${imgTag}</div>`,
+        `<div class="al-sign-space al-sign-space-person">${signatureImg(personUrl, 'Authorized person signature')}</div>`,
       )
     }
     if (byUrl) {
-      const imgTag = toSafeImg(byUrl, 'Authorized by signature').replace('class="pd-sign-img"', standalone ? 'class="pd-sign-img al-selected-signature"' : 'class="pd-sign-img"')
       html = html.replace(
         /<div class="al-sign-space al-sign-space-by"><\/div>/g,
-        `<div class="al-sign-space al-sign-space-by">${imgTag}</div>`,
+        `<div class="al-sign-space al-sign-space-by">${signatureImg(byUrl, 'Authorized by signature')}</div>`,
       )
     }
   }
@@ -929,22 +899,6 @@ function appendGeneratedTechnicalStaffLetters(
   }
 
   return html
-}
-
-function shouldIncludeAuthorizationLetter(tm: Record<string, unknown>): boolean {
-  // Authorized Signatory chosen in the Top Management table: the letter follows that tick only.
-  if (tm.authorizedSignatoryMode === 'table') {
-    const rows = Array.isArray(tm.rows) ? tm.rows : []
-    return rows.some((r) => r && typeof r === 'object' && Boolean((r as Record<string, unknown>).isAuthorizedSignatory))
-  }
-  if (Boolean(tm.includeAuthorizedSignatory)) return true
-  return Boolean(
-    String(tm.authorizedSignatoryName ?? '').trim() ||
-      String(tm.authorizedSignatoryDesignation ?? '').trim() ||
-      String(tm.authorizedBy ?? '').trim() ||
-      String(tm.authorizedSignatureStoragePath ?? '').trim() ||
-      Boolean(tm.applyAuthorizedSignatureToDocuments),
-  )
 }
 
 /**

@@ -131,7 +131,7 @@ function AuthorizedSignatoryCell({
     setBusy(true)
     try {
       await patchPayload(projectId, 'top-management' as BisPrintDocumentKind, (p) => withAuthorizedSignatory(p, next ? rowIndex : null))
-      toast.success(next ? 'Authorized Signatory set — the Authorization Letter is included in the documents' : 'Authorized Signatory removed')
+      toast.success(next ? 'Authorized Signatory set — the Authorization Letter is on Step 7' : 'Authorized Signatory removed')
       onChanged()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save')
@@ -142,7 +142,7 @@ function AuthorizedSignatoryCell({
   return (
     <label
       className="inline-flex items-center justify-center"
-      title="Make this person the Authorized Signatory (the Authorization Letter is added to Preview / PDF / Word)"
+      title="Make this person the Authorized Signatory (the person authorized in the Authorization Letter on Step 7)"
     >
       <input
         type="checkbox"
