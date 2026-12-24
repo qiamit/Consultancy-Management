@@ -6,6 +6,7 @@ import { ocrPdfPages } from '@/lib/ocrPdf'
 import { createBisProjectFileUrls } from './bisProjectFilesApi'
 import { sizeTableRows } from './sampleSizeTable'
 import { gradeTablePages } from './sampleGradeTable'
+import { addUnlistedReportTests, nameWords, normName, NUMBER, PENDING_RESULT, stripUnitPowers } from './conformityReportTests'
 import { designationRows, ROLLED_SECTION } from './sampleDesignationTable'
 import { parseOslConformityCheck, type OslConformityCheck, type OslSampleRequirementRow } from './oslSampleRequirementsModel'
 import {
@@ -178,6 +179,8 @@ METHOD (follow every step):
 2f. NOMINAL ONLY: when the documents give only a nominal value for a parameter (e.g. t, R1, R2 in the DESIGNATION ROW) and the tolerance standard has no tolerance for it for this product form, first look in the tolerance standard's clause for this product form; then give requirement exactly "Nominal <value> <unit> — No Tolerance Specified (IS <number> cl. <clause you checked>)" and verdict "Pass" when the result is within ±5 % of the nominal, else "Not Clear". Never "Fail" on a nominal-only value. When the documents give a tolerance (±, min / max, a percentage such as mass +5 / −3 %), apply it to the nominal instead.
 2g. BY AGREEMENT: a requirement the Standard leaves to agreement between purchaser and manufacturer (exact length, coating, finish, end type …) with no agreed value in the Test Request or the declared values: requirement "By Agreement — Not Declared", verdict "Pass" (it is not Not Clear and not a failure).
 3. Go through the LABORATORY REPORT PAGES and take EVERY test with its observed value, in the laboratory's order, one row each (the same test reported twice is one row). The Manak summary pages only list tests with "Test Report Attached": that text is never a result — take the value from the laboratory pages (chemical results may be on a separate laboratory page from the mechanical / dimensional ones; read all of them). Compare the reported value with the limit from step 2 yourself; never rely on the lab's own "conforms" remark. The report's own "specified requirement" column is a cross-check: where your limit differs from it, re-read the Standard's table row for this grade (for example Table 4 gives tensile strength, yield stress and elongation as separate columns) and say in notes which is right.
+3a. COMPONENT AND RAW-MATERIAL TESTS: tests the laboratory reports on a component or raw material sent with the sample (e.g. "Aluminium Alloy Sheets", "Polymer Granules", a coil, a coupon) are part of the report: give EVERY one of them a row, with the component first in the parameter ("Aluminium Sheet Tensile Strength", "Aluminium Sheet Thickness"). Their limits come from the Standard's clause for that component and the REFERENCED STANDARD's row for its declared designation and condition (e.g. IS 737 Table 2, designation 31500B, condition H16 or H26: tensile strength range, elongation for the thickness band, bend radius). A limit that depends on a value not declared (e.g. the sheet's thickness band) follows step 2c. A measured dimension of the component that a requirement of the Standard applies to (e.g. the aluminium sheet's thickness against the grade's minimum aluminium skin / base metal thickness) is checked against it; when it is not clear that the requirement applies to that piece, verdict "Not Clear" with a note. A dimension of a specimen piece that no requirement covers (e.g. a 500 mm × 500 mm sheet's length and width): requirement "Not Applicable — Specimen Size", verdict "Pass". Never leave a reported test out of the table because it is not on the finished product.
+3b. A test the laboratory reports as "Not applicable" (e.g. lot and sampling, information by the manufacturer, optional tests): one row, requirement "Not Applicable — As Reported", verdict "Pass" (unless the Standard requires it for this sample: then it is missing). A line with no result and no specification ("-", e.g. an element the grade does not limit) needs no row.
 4. Missing tests: tests the Product Manual / Standard require the LABORATORY to do on THIS sample (its conditions from step 1a) that are not in the report. A test whose requirement does not apply to this sample's conditions (other grade / size / killed type / coating) is NOT missing: if the report gives it anyway, give the row requirement "Not Applicable — <reason>" and verdict "Pass". Tests the Product Manual leaves to the factory (for example on every pipe during production) are not missing.
 4a. Sample Stage "SS": the Marking clause is not applicable — give the Marking row requirement "Not Applicable — SS Sample (No Licence Yet)", verdict "Pass", never list Marking as missing or as a failure.
 4b. PENDING AT THE LABORATORY: a test the report lists as under process / in progress / awaited / to be reported later (often a long-duration test such as accelerated weathering, salt spray or ageing) is NOT missing. Give it one row with the result as written (e.g. "Under Process — Expected 19/04/2027") and verdict "Not Clear". The properties measured by that test (e.g. gloss retention, colour retention and chalk resistance of the accelerated weathering test) are rows of it with the same result — never list them as missing tests.
@@ -195,29 +198,25 @@ FIELD FORMATS (keep each cell short, no sentences in the table):
 - chosen_because: with "options", the exact words from the sample's description / declared values / Test Request that decide the option ("" when the sample does not state it).
 - evidence: for every "Fail" row, the exact words copied from the documents (Standard, amendment, referenced standard, Product Manual or SIZE TABLE ROWS) that set the limit it fails — the table row or the clause sentence with the number, up to 200 characters, copied character for character; "" for other rows. A Fail without evidence that the app finds in the documents is not accepted.
 - missing_tests: "Test Name (Clause x)".
+- report_tests: EVERY test line of the LABORATORY REPORT PAGES, in the laboratory's order, each {"test": its name as written (with its group, e.g. "Aluminium Alloy Sheets — Tensile Strength"), "result": its value as written}; lines with "-" as result left out. The app checks that each one has a row in "results".
 - summary: one sentence with the verdict and the deciding reason.
 - KEEP THE ANSWER SHORT: nothing outside the JSON, no reasoning written out, "requirement" and "result" cells under 60 characters each, no note that repeats a table row.
 - notes: at most 8, one short sentence each: whether the sample matches the Test Request, every failure with its reason, missing tests, disagreement with the lab's remark, anything else the reviewer must know. OCR corrections: ONE note listing only the values you changed.
 Before answering, re-check every row: for "≥ X" the result must be at least X; for "≤ X" at most X. Compare the numbers, not the words.
 - sample: values as written in the report ("" when not given).
 
-SELF-CHECK before answering: no result is "Test Report Attached"; every laboratory test appears once; each "≥ X" result is at least X and each "≤ X" at most X; the verdict follows step 5.
+SELF-CHECK before answering: no result is "Test Report Attached"; every laboratory test (also those on a component or raw material, and those reported "Not applicable") appears once in "results" and in "report_tests"; each "≥ X" result is at least X and each "≤ X" at most X; the verdict follows step 5.
 
 ANSWER: JSON only, no other text, exactly these keys. Example of the format (values are only an example):
-{"sample":{"description":"ERW, Black, Fe 410, 168.3 mm OD × 4.5 mm","declared_values":"Silicon killed","batch_number":"B-12","date_of_manufacture":"12-10-2026"},"verdict":"No","summary":"Does not conform: Yield Strength 231 MPa is below the 235 MPa minimum.","results":[{"parameter":"Carbon","clause":"8.1, Table 2","requirement":"≤ 0.25 %","result":"0.18 %","verdict":"Pass"},{"parameter":"Yield Strength","clause":"9.1, Table 4","requirement":"≥ 235 MPa","result":"231 MPa","verdict":"Fail","evidence":"Fe 410 410 235 23"},{"parameter":"Straightness","clause":"10.7","requirement":"≤ 1/200 of length (5.0 mm)","result":"0.30 mm","verdict":"Pass","options":[{"condition":"mill straightened","requirement":"1/200 of length"},{"condition":"other than mill straightened","requirement":"1/600 of length"}],"chosen_because":"Mill Straightened"}],"missing_tests":["Flattening Test (Clause 9.2.1)"],"notes":["Sample details match the Test Request.","Yield Strength 231 MPa is below the 235 MPa minimum of Table 4.","Flattening Test required by the Product Manual is not reported."]}`
+{"sample":{"description":"ERW, Black, Fe 410, 168.3 mm OD × 4.5 mm","declared_values":"Silicon killed","batch_number":"B-12","date_of_manufacture":"12-10-2026"},"verdict":"No","summary":"Does not conform: Yield Strength 231 MPa is below the 235 MPa minimum.","results":[{"parameter":"Carbon","clause":"8.1, Table 2","requirement":"≤ 0.25 %","result":"0.18 %","verdict":"Pass"},{"parameter":"Yield Strength","clause":"9.1, Table 4","requirement":"≥ 235 MPa","result":"231 MPa","verdict":"Fail","evidence":"Fe 410 410 235 23"},{"parameter":"Straightness","clause":"10.7","requirement":"≤ 1/200 of length (5.0 mm)","result":"0.30 mm","verdict":"Pass","options":[{"condition":"mill straightened","requirement":"1/200 of length"},{"condition":"other than mill straightened","requirement":"1/600 of length"}],"chosen_because":"Mill Straightened"}],"missing_tests":["Flattening Test (Clause 9.2.1)"],"report_tests":[{"test":"Carbon","result":"0.18"},{"test":"Yield Strength","result":"231"},{"test":"Straightness","result":"0.30 mm"}],"notes":["Sample details match the Test Request.","Yield Strength 231 MPa is below the 235 MPa minimum of Table 4.","Flattening Test required by the Product Manual is not reported."]}`
 
 type CheckResult = OslConformityCheck['results'][number]
-
-const NUMBER = /-?\d+(?:\.\d+)?/g
 
 /**
  * Re-does the arithmetic of a one-sided numeric limit ("≥ 450 MPa", "≤ 0.25 %", "450 Minimum", "Max 0.040") against
  * the reported value(s) — every number of a range such as "2.61 - 2.65 mm" must meet it. Returns the verdict the
  * numbers give, or null when the requirement or result is not a simple numeric limit.
  */
-/** Units with a power ("N/mm2", "mm²", "g/m2", "m³") must not count as numbers: "545 N/mm2" is one value, 545. */
-const stripUnitPowers = (v: string) => v.replace(/([A-Za-z])[23²³](?![\d.])/g, '$1')
-
 export function numericVerdict(r: CheckResult): 'Pass' | 'Fail' | null {
   const req = stripUnitPowers(r.requirement.replace(/,/g, ''))
   const min = /≥|>=|\bmin(?:imum)?\b|\bnot less than\b|\bat least\b/i.test(req)
@@ -262,15 +261,6 @@ export function setResultByHand(
     needsChoice: false,
   }
 }
-
-/** A result the laboratory has not given yet: "Under process; expected 19/04/2027", "Result awaited", "In progress". */
-export const PENDING_RESULT = /\bunder\s*process\b|\bin\s*progress\b|\bawaited\b|\bpending\b|\bto\s+be\s+reported\b|\bresult\s+(?:will\s+be\s+)?(?:sent|submitted)\s+later\b/i
-
-const NAME_STOP = new Set(['test', 'tests', 'and', 'the', 'for', 'with', 'clause', 'table', 'amd', 'determination', 'of'])
-const nameWords = (v: string) =>
-  normName(v.split(' (Clause')[0].split(' — ')[0])
-    .split(' ')
-    .filter((w) => w.length >= 3 && !NAME_STOP.has(w))
 
 /**
  * A test the laboratory lists as under process is in the report, not missing: a missing test that names a pending row
@@ -404,8 +394,6 @@ export function requiredTestsBlock(list: RequiredTest[]): string {
     .map((t, i) => `${i + 1}. ${t.testName}${t.clause ? ` | Clause ${t.clause}` : ''}${t.requirement ? ` | ${t.requirement}` : ''}${t.appliesTo ? ` | Applies To: ${t.appliesTo}` : ''}`)
     .join('\n')
 }
-
-const normName = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
 /**
  * Missing tests from the locked list, decided by the app: every applicable listed test the AI did not confirm as
@@ -602,14 +590,15 @@ async function readFromStandardsIndex(
   // "hollow section") and dimension words, never by chemistry words.
   const tolerance = cited.filter((c) => c.role === 'tolerance').slice(0, REFERENCED_LIMITS.tolerance.standards)
   const form = productFormWords(declaredText)
-  const plan: Array<{ key: string; why: string; words: string; limits: { pages: number; chars: number }; nextPage?: boolean }> = [
+  const plan: Array<{ key: string; why: string; words: string; limits: { pages: number; chars: number }; nextPage?: boolean; grades?: boolean }> = [
     ...named.map((key) => ({
       key,
       why: "named in the sample's declared values — its row for the declared grade and its notes set the raw material's chemical limits",
       words: `${REFERENCED_WORDS} ${conditionWords}`,
       limits: REFERENCED_LIMITS.named,
+      grades: true,
     })),
-    ...material.map((c) => ({ key: c.key, why: 'the material the Standard says the product is made from', words: `${REFERENCED_WORDS} ${conditionWords}`, limits: REFERENCED_LIMITS.material })),
+    ...material.map((c) => ({ key: c.key, why: 'the material the Standard says the product is made from', words: `${REFERENCED_WORDS} ${conditionWords}`, limits: REFERENCED_LIMITS.material, grades: true })),
     ...coating.map((c) => ({ key: c.key, why: 'zinc coating requirements the Standard points to', words: `${COATING_WORDS} ${conditionWords}`, limits: REFERENCED_LIMITS.coating })),
     ...tolerance.map((c) => ({
       key: c.key,
@@ -647,10 +636,18 @@ async function readFromStandardsIndex(
     }
     // The grade-wise chemistry / mechanical / coating tables decide the limits: those pages first, then the rest by rank.
     const isTable = (p: StandardPage) => /table\s*\d+[^\n]{0,120}(chemical composition|mechanical properties|coating|zinc)/i.test(p.text)
-    const read = indexPagesText([...pages.filter(isTable), ...pages.filter((p) => !isTable(p))], ref.limits.chars)
-    if (!read.text) continue
-    referencedText += `--- ${ref.key} (${ref.why}) ---\n${read.text}`
-    sources.push(`Referenced Standard (Standards Index, ${ref.key}): ${read.count} Pages — ${pageList(read.refs)}`)
+    // A material standard's own row for the sample's declared designation (IS 737 "31500B": chemistry in Table 1,
+    // tensile in Table 2) sits on numbers-only table pages the word search misses: the app reads those pages first.
+    const rows = ref.grades
+      ? await gradeTablePages(refPick.standards, declaredText, new Set(), Math.round(ref.limits.chars * 0.6)).catch(() => ({ text: '', pages: [] as string[] }))
+      : { text: '', pages: [] as string[] }
+    const rowRefs = new Set(rows.pages)
+    const rest = pages.filter((p) => !rowRefs.has(`${p.relpath.split('/').pop()} p${p.page}`))
+    const read = indexPagesText([...rest.filter(isTable), ...rest.filter((p) => !isTable(p))], ref.limits.chars - rows.text.length)
+    if (!read.text && !rows.text) continue
+    const rowsBlock = rows.text ? `[Designation rows for the sample's declared grade — read by the app]\n${rows.text}\n\n` : ''
+    referencedText += `--- ${ref.key} (${ref.why}) ---\n${rowsBlock}${read.text}`
+    sources.push(`Referenced Standard (Standards Index, ${ref.key}): ${read.count + rows.pages.length} Pages — ${pageList([...rows.pages, ...read.refs])}`)
   }
   // Nominal dimensions and mass of the sample's rolled section from a dimension standard (IS 808 for ISA / ISMB / ISMC
   // designations, or one the Standard cites as a dimension standard).
@@ -1226,7 +1223,9 @@ export async function checkSampleConformity(input: {
       manufactureDate: parsed.sample.manufactureDate,
     },
   }
-  const settled = settleCheck(applyRequiredTests(check, requiredTests, raw.required_check ?? raw.requiredCheck), row)
+  // Every test of the laboratory report keeps a row, also one the AI left out of its table.
+  const listed = addUnlistedReportTests(check, raw.report_tests ?? raw.reportTests)
+  const settled = settleCheck(applyRequiredTests(listed, requiredTests, raw.required_check ?? raw.requiredCheck), row)
 
   // A Fail must rest on a rule found in the documents; failed rows (and the AI's own missing tests when there is no
   // locked list) get one short second look by the same model.
